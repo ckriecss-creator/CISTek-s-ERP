@@ -18,6 +18,11 @@ import {
 import { apiRequest, buildUploadUrl, uploadFile } from '../lib/api';
 import { syncTransactionToCloud } from '../lib/cloudMirror';
 import { enqueueOfflineOp, isOfflineNetworkError, makeClientTxId } from '../lib/offlineSync';
+import {
+  DEFAULT_SOUND_BY_CATEGORY,
+  playSoundForCategory,
+  SOUND_CATALOG,
+} from '../lib/soundCatalog';
 import type {
   AlertItem,
   CustomAlertButton,
@@ -69,6 +74,7 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
   const [btnName, setBtnName] = useState('');
   const [btnPriority, setBtnPriority] = useState<'Baja' | 'Media' | 'Alta'>('Media');
   const [btnColor, setBtnColor] = useState('#2563eb');
+  const [btnSound, setBtnSound] = useState<string>(DEFAULT_SOUND_BY_CATEGORY.alert);
 
   // Personal & Admin tasks
   const [ownDesc, setOwnDesc] = useState('');
@@ -116,8 +122,19 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
     asunto: string;
     prioridad: 'Baja' | 'Media' | 'Alta';
     destinatarios: string[];
+    sonido?: string;
     adjunto?: string;
   }) => {
+    const resolvedSound =
+      payload.sonido ||
+      (payload.prioridad === 'Alta'
+        ? prefs.sound_urgent || DEFAULT_SOUND_BY_CATEGORY.urgent
+        : prefs.sound_alert || DEFAULT_SOUND_BY_CATEGORY.alert);
+    playSoundForCategory({
+      category: payload.prioridad === 'Alta' ? 'urgent' : 'alert',
+      soundId: resolvedSound,
+    });
+    const finalPayload = { ...payload, sonido: resolvedSound };
     const clientTxId = makeClientTxId('alert');
     const queueOffline = () => {
       const nowD = new Date();
@@ -129,7 +146,7 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
         kind: 'alert',
         endpoint: '/api/alerts',
         method: 'POST',
-        payload,
+        payload: finalPayload,
         summary: `Alerta: ${payload.asunto}`,
         total: 0,
         registradoPor: username,
@@ -141,6 +158,7 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
         destinatarios: payload.destinatarios,
         asunto: payload.asunto,
         prioridad: payload.prioridad,
+        sonido: resolvedSound,
         adjunto: payload.adjunto,
         hora,
         fecha_creacion: fecha,
@@ -158,7 +176,7 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
     try {
       await apiRequest('/api/alerts', {
         method: 'POST',
-        body: JSON.stringify({ ...payload, clientTxId }),
+        body: JSON.stringify({ ...finalPayload, clientTxId }),
       });
       void syncTransactionToCloud({
         companyId,
@@ -190,11 +208,13 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
           nombre: btnName,
           prioridad: btnPriority,
           color: btnColor,
+          sonido: btnSound || DEFAULT_SOUND_BY_CATEGORY.alert,
         }),
       });
       setBtnModalOpen(false);
       setBtnEditId('');
       setBtnName('');
+      setBtnSound(DEFAULT_SOUND_BY_CATEGORY.alert);
     } catch (err) {
       notify('Error', (err as Error).message);
     }
@@ -457,6 +477,7 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
                     setBtnName('');
                     setBtnPriority('Media');
                     setBtnColor('#2563eb');
+                    setBtnSound(DEFAULT_SOUND_BY_CATEGORY.alert);
                     setBtnModalOpen(true);
                   }}
                   className="flex min-h-[38px] w-full items-center justify-center gap-1.5 rounded-lg bg-slate-100 text-xs font-semibold text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
@@ -502,6 +523,7 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
                           sendAlert({
                             asunto: b.nombre,
                             prioridad: b.prioridad,
+                            sonido: b.sonido,
                             destinatarios: quickDest,
                           })
                         }
@@ -518,6 +540,7 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
                               setBtnName(b.nombre);
                               setBtnPriority(b.prioridad);
                               setBtnColor(b.color);
+                              setBtnSound(b.sonido || DEFAULT_SOUND_BY_CATEGORY.alert);
                               setBtnModalOpen(true);
                             }}
                             className="flex h-[38px] w-9 items-center justify-center rounded-lg bg-amber-500 text-white hover:bg-amber-600"
@@ -806,6 +829,7 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
                     setBtnName('');
                     setBtnPriority('Media');
                     setBtnColor('#2563eb');
+                    setBtnSound(DEFAULT_SOUND_BY_CATEGORY.alert);
                     setBtnModalOpen(true);
                   }}
                   className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-slate-200 px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
@@ -850,6 +874,7 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
                         sendAlert({
                           asunto: b.nombre,
                           prioridad: b.prioridad,
+                          sonido: b.sonido,
                           destinatarios: quickDest,
                         })
                       }
@@ -866,6 +891,7 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
                             setBtnName(b.nombre);
                             setBtnPriority(b.prioridad);
                             setBtnColor(b.color);
+                            setBtnSound(b.sonido || DEFAULT_SOUND_BY_CATEGORY.alert);
                             setBtnModalOpen(true);
                           }}
                           className="flex h-[42px] w-10 items-center justify-center rounded-xl border border-slate-200 text-amber-600 hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-slate-800"
@@ -1114,6 +1140,23 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
               <option value="Media">Prioridad Media</option>
               <option value="Alta">Prioridad Alta</option>
             </select>
+            <div>
+              <label className="mb-1 block text-xs text-slate-500">Sonido del botón</label>
+              <select
+                value={btnSound}
+                onChange={(e) => {
+                  setBtnSound(e.target.value);
+                  playSoundForCategory({ category: 'alert', soundId: e.target.value });
+                }}
+                className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs dark:border-slate-700 dark:bg-slate-950"
+              >
+                {SOUND_CATALOG.map((snd) => (
+                  <option key={snd.id} value={snd.id}>
+                    {snd.label}
+                  </option>
+                ))}
+              </select>
+            </div>
             <div>
               <label className="mb-1 block text-xs text-slate-500">Color del botón</label>
               <input

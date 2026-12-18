@@ -1,4 +1,4 @@
-const { app, BrowserWindow, session } = require('electron');
+const { app, BrowserWindow, Notification, ipcMain, session } = require('electron');
 const { spawn } = require('child_process');
 const path = require('path');
 const http = require('http');
@@ -82,6 +82,40 @@ async function createWindow() {
 }
 
 app.whenReady().then(() => {
+  ipcMain.on('cistek-show-notification', (_event, payload = {}) => {
+    try {
+      if (!Notification.isSupported()) return;
+      const durationSec = Math.max(3, Math.min(60, Number(payload.durationSeconds || 10)));
+      const notif = new Notification({
+        title: String(payload.title || "CISTek's ERP"),
+        body: String(payload.body || ''),
+        icon: path.join(__dirname, '..', 'public', 'pwa-512x512.png'),
+        silent: false,
+        urgency: payload.urgent ? 'critical' : 'normal',
+        timeoutType: 'never',
+      });
+      notif.on('click', () => {
+        if (mainWindow) {
+          if (mainWindow.isMinimized()) mainWindow.restore();
+          mainWindow.show();
+          mainWindow.focus();
+        }
+      });
+      notif.show();
+      if (!payload.urgent) {
+        setTimeout(() => {
+          try {
+            notif.close();
+          } catch {
+            // Ignore
+          }
+        }, durationSec * 1000);
+      }
+    } catch (err) {
+      console.error('Notification error:', err);
+    }
+  });
+
   startEmbeddedServer();
   createWindow();
 

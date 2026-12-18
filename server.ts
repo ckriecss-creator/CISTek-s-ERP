@@ -1100,6 +1100,7 @@ app.get('/api/bootstrap', requireUserAuth, (req: AuthedRequest, res) => {
           plan: comp.plan || 'Corporativo',
           almacenaje: comp.almacenaje,
           modulos: comp.modulos,
+          rentas: buildNormalizedRentas(comp),
         }
       : null,
     me: me ? sanitizeUserPublic(me) : null,
@@ -1193,7 +1194,7 @@ app.post('/api/alerts', requireUserAuth, (req: AuthedRequest, res) => {
     destinatarios: resolvedDest,
     asunto: asunto.trim(),
     prioridad: prioridad || 'Media',
-    sonido: sonido || '',
+    sonido: sonido || (prioridad === 'Alta' ? 'alarma_urgente' : 'campana_clasica'),
     adjunto: adjunto || '',
     hora: formatTime12h(now),
     fecha_creacion: formatDate10(now),
@@ -1285,14 +1286,14 @@ app.post('/api/alert-buttons', requireAdmin, (req: AuthedRequest, res) => {
     existing.nombre = nombre.trim();
     existing.prioridad = prioridad || 'Media';
     existing.color = color || '#2563eb';
-    existing.sonido = sonido || '';
+    existing.sonido = sonido || (prioridad === 'Alta' ? 'alarma_urgente' : 'campana_clasica');
   } else {
     btns.push({
       id: id || `${Date.now()}`,
       nombre: nombre.trim(),
       prioridad: prioridad || 'Media',
       color: color || '#2563eb',
-      sonido: sonido || '',
+      sonido: sonido || (prioridad === 'Alta' ? 'alarma_urgente' : 'campana_clasica'),
     });
   }
   saveJson(p, btns);
@@ -1561,16 +1562,18 @@ app.post('/api/calendar', requireUserAuth, (req: AuthedRequest, res) => {
   }
   const p = getCompanyFile(companyId, 'scheduled/prog.json');
   const events = loadJson<CalendarEvent[]>(p, []);
-  events.push({
+  const newEv: CalendarEvent = {
     id: `${Date.now()}`,
     fecha_hora,
     descripcion: descripcion.trim(),
     usuarios_asignados: usuarios_asignados || ['GENERAL'],
     completada: false,
     creado_por: username,
-  });
+  };
+  events.push(newEv);
   saveJson(p, events);
   broadcastToCompany(companyId, 'actualizar_calendario', events);
+  broadcastToCompany(companyId, 'alerta_calendario', newEv);
   res.json(events);
 });
 
@@ -1721,6 +1724,29 @@ app.delete('/api/files/folders/:folderId/files/:filename', requireAdmin, (req: A
 // ==========================================
 // POINT OF SALE (POS)
 // ==========================================
+// Enforce independent paid subscriptions for Tienda/POS vs Restaurante
+app.use('/api/pos', requireUserAuth, (req: AuthedRequest, res, next) => {
+  const comp = loadCompanies().find((c) => c.id === req.auth!.companyId);
+  if (comp && !isRentaActive(comp, 'punto_venta')) {
+    res.status(403).json({
+      error: 'Tu empresa no tiene activa la renta de Tienda / Punto de Venta.',
+    });
+    return;
+  }
+  next();
+});
+
+app.use('/api/restaurant', requireUserAuth, (req: AuthedRequest, res, next) => {
+  const comp = loadCompanies().find((c) => c.id === req.auth!.companyId);
+  if (comp && !isRentaActive(comp, 'restaurante')) {
+    res.status(403).json({
+      error: 'Tu empresa no tiene activa la renta de Restaurante.',
+    });
+    return;
+  }
+  next();
+});
+
 app.post('/api/pos/products', requireUserAuth, (req: AuthedRequest, res) => {
   const companyId = req.auth!.companyId;
   const username = req.auth!.username!;
@@ -2448,11 +2474,12 @@ app.get('/api/admin/users', requireAdmin, (req: AuthedRequest, res) => {
 app.post('/api/admin/users', requireAdmin, (req: AuthedRequest, res) => {
   const companyId = req.auth!.companyId;
   const actor = req.auth!.username!;
-  const { idOriginal, nombre, password, role, telefono, correo, direccion, modulos } = req.body as {
+  const { idOriginal, nombre, password, role, puesto, telefono, correo, direccion, modulos } = req.body as {
     idOriginal?: string;
     nombre: string;
     password?: string;
     role: UserRole;
+    puesto?: UserRecord['puesto'];
     telefono?: string;
     correo?: string;
     direccion?: string;
@@ -2469,16 +2496,30 @@ app.post('/api/admin/users', requireAdmin, (req: AuthedRequest, res) => {
     assignedRole = 'admin';
   }
 
+  // Enforce rented activities strictly based on the company's active subscriptions
+  const compRecord = loadCompanies().find((c) => c.id === companyId);
+  const canRentPos = compRecord ? isRentaActive(compRecord, 'punto_venta') : true;
+  const canRentRest = compRecord ? isRentaActive(compRecord, 'restaurante') : false;
+
+  const sanitizeModulesByRenta = (m: UserRecord['modulos']): UserRecord['modulos'] => ({
+    ...m,
+    punto_venta: canRentPos ? Boolean(m.punto_venta) : false,
+    ventas: canRentPos ? m.ventas !== false : false,
+    inventario_compras: canRentPos ? Boolean(m.inventario_compras) : false,
+    restaurante: canRentRest ? Boolean(m.restaurante) : false,
+  });
+
   const users = loadCompanyUsers(companyId);
   const existing = idOriginal ? users.find((u) => u.id === idOriginal || u.nombre === idOriginal) : undefined;
 
   if (existing) {
     existing.nombre = nombre.trim();
     existing.role = assignedRole;
+    if (puesto) existing.puesto = puesto;
     existing.telefono = telefono ?? existing.telefono ?? '';
     existing.correo = (correo ?? existing.correo ?? '').trim().toLowerCase();
     existing.direccion = direccion ?? existing.direccion ?? '';
-    if (modulos) existing.modulos = modulos;
+    if (modulos) existing.modulos = sanitizeModulesByRenta(modulos);
     if (password?.trim()) existing.passwordHash = hashPassword(password.trim());
     saveUser(companyId, existing);
     const audit = appendAudit(companyId, actor, 'Gestión Usuarios', `Editó perfil/permisos de: ${existing.nombre}`);
@@ -2499,26 +2540,38 @@ app.post('/api/admin/users', requireAdmin, (req: AuthedRequest, res) => {
       res.status(409).json({ error: 'El nombre o correo Gmail ya pertenece a otro usuario' });
       return;
     }
+    const baseMods = modulos || {
+      archivos: true,
+      punto_venta: canRentPos,
+      restaurante: canRentRest && !canRentPos,
+      contabilidad: false,
+      configuracion: false,
+      ventas: canRentPos,
+      inventario_compras: canRentPos,
+    };
     const newUser: UserRecord = {
       id: `usr_${Date.now()}`,
       nombre: nombre.trim(),
       correo: cleanEmail,
       passwordHash: hashPassword(password.trim()),
       role: assignedRole,
+      puesto: puesto || (assignedRole === 'admin' ? 'admin' : canRentRest && !canRentPos ? 'restaurante_mesero' : 'tienda_ventas'),
       telefono: (telefono || '').trim(),
       direccion: (direccion || '').trim(),
       status: 'activo',
-      modulos: modulos || {
-        archivos: true,
-        punto_venta: true,
-        restaurante: false,
-        contabilidad: false,
-        configuracion: false,
-        ventas: true,
-        inventario_compras: true,
-      },
+      modulos: sanitizeModulesByRenta(baseMods),
       notas: [],
-      prefs: { tema: 'dark', layout: 'layout-left', chat_size: 13, formato_hora: '12' },
+      prefs: {
+        tema: 'dark',
+        layout: 'layout-left',
+        chat_size: 13,
+        formato_hora: '12',
+        notif_duration: 10,
+        sound_alert: 'campana_clasica',
+        sound_urgent: 'alarma_urgente',
+        sound_calendar: 'timbre_calendario',
+        sound_chat: 'chime_mensajes',
+      },
     };
     saveUser(companyId, newUser);
     const audit = appendAudit(companyId, actor, 'Gestión Usuarios', `Creó al usuario: ${newUser.nombre}`);
@@ -2606,19 +2659,50 @@ app.post('/api/admin/renew-internal', requireAdmin, (req: AuthedRequest, res) =>
   res.json({ vencimiento: comp.vencimiento });
 });
 
+function buildNormalizedRentas(c: CompanyRecord): NonNullable<CompanyRecord['rentas']> {
+  return {
+    punto_venta: c.rentas?.punto_venta || {
+      activo: Boolean(c.modulos?.punto_venta),
+      vencimiento: c.vencimiento,
+      plan: c.plan || (c.id === 'master' ? 'Master Ilimitado' : 'Renta Tienda / POS'),
+    },
+    restaurante: c.rentas?.restaurante || {
+      activo: Boolean(c.modulos?.restaurante),
+      vencimiento: c.vencimiento,
+      plan: c.plan || (c.id === 'master' ? 'Master Ilimitado' : 'Renta Restaurante'),
+    },
+  };
+}
+
+function isRentaActive(c: CompanyRecord, modulo: 'punto_venta' | 'restaurante'): boolean {
+  if (c.id === 'master') return true;
+  if (c.status === 'inactivo') return false;
+  const sub = c.rentas?.[modulo];
+  if (sub) {
+    if (!sub.activo) return false;
+    if (sub.vencimiento && sub.vencimiento < formatDate10(new Date())) return false;
+    return true;
+  }
+  return Boolean(c.modulos?.[modulo]);
+}
+
 function sanitizeCompanyList(companies: CompanyRecord[]) {
-  return companies.map((c) => ({
-    id: c.id,
-    nombre: c.nombre,
-    rfc: c.rfc,
-    correo: c.correo,
-    almacenaje: c.almacenaje,
-    vencimiento: c.vencimiento,
-    status: c.status,
-    plan: c.plan || (c.id === 'master' ? 'Master Ilimitado' : 'Corporativo'),
-    createdViaGoogle: Boolean(c.createdViaGoogle),
-    modulos: c.modulos,
-  }));
+  return companies.map((c) => {
+    const rentas = buildNormalizedRentas(c);
+    return {
+      id: c.id,
+      nombre: c.nombre,
+      rfc: c.rfc,
+      correo: c.correo,
+      almacenaje: c.almacenaje,
+      vencimiento: c.vencimiento,
+      status: c.status,
+      plan: c.plan || (c.id === 'master' ? 'Master Ilimitado' : 'Corporativo'),
+      createdViaGoogle: Boolean(c.createdViaGoogle),
+      modulos: c.modulos,
+      rentas,
+    };
+  });
 }
 
 // MASTER SUPERADMIN ENDPOINTS
@@ -2769,9 +2853,87 @@ app.post('/api/master/companies/:id/subscription', requireCkriecsSuperAdmin, (re
       status: target.status,
       plan: target.plan,
       modulos: target.modulos,
+      rentas: buildNormalizedRentas(target),
     },
     companies: sanitizeCompanyList(companies),
   });
+});
+
+// Independent per-activity billing endpoint (Tienda/POS vs Restaurante — ckriecss@gmail.com only)
+app.post('/api/master/companies/:id/renta', requireCkriecsSuperAdmin, (req, res) => {
+  const companies = loadCompanies();
+  const target = companies.find((c) => c.id === req.params.id);
+  if (!target) {
+    res.status(404).json({ error: 'Empresa no encontrada' });
+    return;
+  }
+  if (target.id === 'master') {
+    res.status(400).json({ error: 'La empresa Master tiene todas las actividades activas' });
+    return;
+  }
+
+  const { modulo, activo, meses, dias, vencimiento, plan, precioMensual } = req.body as {
+    modulo: 'punto_venta' | 'restaurante';
+    activo?: boolean;
+    meses?: number;
+    dias?: number;
+    vencimiento?: string;
+    plan?: string;
+    precioMensual?: number;
+  };
+  if (modulo !== 'punto_venta' && modulo !== 'restaurante') {
+    res.status(400).json({ error: 'Actividad inválida (usa punto_venta o restaurante)' });
+    return;
+  }
+
+  const currentRentas = buildNormalizedRentas(target);
+  const sub = { ...(currentRentas[modulo] || { activo: false, vencimiento: formatDate10(new Date()) }) };
+
+  const now = new Date();
+  let baseDate = sub.vencimiento ? new Date(`${sub.vencimiento}T00:00:00`) : now;
+  if (Number.isNaN(baseDate.getTime()) || baseDate < now) {
+    baseDate = now;
+  }
+
+  if (vencimiento && /^\d{4}-\d{2}-\d{2}$/.test(vencimiento)) {
+    sub.vencimiento = vencimiento;
+  } else if (meses && Number(meses) > 0) {
+    const nextDate = new Date(baseDate.getTime());
+    nextDate.setMonth(nextDate.getMonth() + Number(meses));
+    sub.vencimiento = formatDate10(nextDate);
+    sub.plan =
+      plan ||
+      (Number(meses) >= 12
+        ? 'Anual (12 Meses)'
+        : Number(meses) === 6
+        ? 'Semestral (6 Meses)'
+        : 'Mensual (1 Mes)');
+  } else if (dias && Number(dias) > 0) {
+    const nextDate = new Date(baseDate.getTime());
+    nextDate.setDate(nextDate.getDate() + Number(dias));
+    sub.vencimiento = formatDate10(nextDate);
+    sub.plan = plan || `+${Number(dias)} Días`;
+  } else if (plan) {
+    sub.plan = plan;
+  }
+
+  if (precioMensual !== undefined) {
+    sub.precioMensual = Math.max(0, Number(precioMensual || 0));
+  }
+
+  if (activo !== undefined) {
+    sub.activo = Boolean(activo);
+  } else if (meses || dias || vencimiento) {
+    sub.activo = true;
+  }
+
+  target.rentas = { ...currentRentas, [modulo]: sub };
+  target.modulos = { ...target.modulos, [modulo]: sub.activo };
+  saveCompanies(companies);
+
+  const sanitizedList = sanitizeCompanyList(companies);
+  const updated = sanitizedList.find((c) => c.id === target.id)!;
+  res.json({ updated, companies: sanitizedList });
 });
 
 app.delete('/api/master/companies/:id', requireMasterCreator, (req, res) => {

@@ -1,5 +1,14 @@
 export type UserRole = 'creador' | 'admin' | 'usuario/ventas' | 'user';
 
+export type UserPuesto =
+  | 'admin'
+  | 'general'
+  | 'tienda_ventas'
+  | 'tienda_inventario'
+  | 'restaurante_mesero'
+  | 'restaurante_cocina'
+  | 'restaurante_caja';
+
 export interface ModulePermissions {
   archivos: boolean;
   punto_venta: boolean;
@@ -8,6 +17,18 @@ export interface ModulePermissions {
   configuracion: boolean;
   ventas?: boolean;
   inventario_compras?: boolean;
+}
+
+export interface ModuleSubscription {
+  activo: boolean;
+  vencimiento?: string; // YYYY-MM-DD
+  plan?: string;
+  precioMensual?: number;
+}
+
+export interface CompanyRentas {
+  punto_venta?: ModuleSubscription;
+  restaurante?: ModuleSubscription;
 }
 
 export interface CompanyRecord {
@@ -22,6 +43,7 @@ export interface CompanyRecord {
   plan?: string;
   createdViaGoogle?: boolean;
   modulos: ModulePermissions;
+  rentas?: CompanyRentas;
 }
 
 export interface UserPreferences {
@@ -31,6 +53,11 @@ export interface UserPreferences {
   chat_snd?: string;
   font?: string;
   formato_hora?: '12' | '24';
+  notif_duration?: number;
+  sound_alert?: string;
+  sound_urgent?: string;
+  sound_calendar?: string;
+  sound_chat?: string;
 }
 
 export interface PostItNote {
@@ -47,6 +74,7 @@ export interface UserRecord {
   correo: string; // Gmail / email for login & notifications
   passwordHash: string;
   role: UserRole;
+  puesto?: UserPuesto;
   telefono?: string;
   direccion?: string;
   status: 'activo' | 'baja';

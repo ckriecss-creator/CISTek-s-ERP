@@ -3,11 +3,13 @@ import { Calculator, CloudUpload, Coffee, MessageSquare, RefreshCw, WifiOff, X }
 import { apiRequest, buildUploadUrl, getAuthToken, setAuthToken, setCompanyToken } from './lib/api';
 import { logoutGoogle } from './lib/googleAuth';
 import {
+  DEFAULT_NOTIFICATION_DURATION_SECONDS,
   dispatchSystemNotification,
   getNotificationPermissionState,
   requestMobileNotificationAuthorization,
   setScreenWakeLock,
 } from './lib/notifications';
+import { DEFAULT_SOUND_BY_CATEGORY } from './lib/soundCatalog';
 import {
   flushOfflineQueue,
   getOfflineQueue,
@@ -75,21 +77,37 @@ export default function App() {
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimerRef = useRef<number | null>(null);
   const currentUserNameRef = useRef<string | undefined>(undefined);
+  const currentUserIdRef = useRef<string | undefined>(undefined);
+  const currentPrefsRef = useRef<UserPreferences>({});
+  const firedCalendarIdsRef = useRef<Set<string>>(new Set());
   const lastCompanyIdRef = useRef<string | null>(null);
   const prevOnlineRef = useRef<boolean>(isOnline);
 
-  const notify = useCallback((title: string, message: string) => {
+  const notify = useCallback((title: string, message: string, durationOverrideSec?: number) => {
     const id = `${Date.now()}_${Math.random()}`;
-    setToasts((prev) => [...prev.slice(-3), { id, title, message }]);
+    const durationSec = Math.max(
+      3,
+      Math.min(
+        60,
+        Number(
+          durationOverrideSec ||
+            currentPrefsRef.current?.notif_duration ||
+            DEFAULT_NOTIFICATION_DURATION_SECONDS
+        )
+      )
+    );
+    setToasts((prev) => [...prev.slice(-4), { id, title, message }]);
     window.setTimeout(() => {
       setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 4500);
+    }, durationSec * 1000);
   }, []);
 
   // Apply light/dark theme to <html>
   const currentTheme = state?.me?.prefs?.tema || 'dark';
   useEffect(() => {
     currentUserNameRef.current = state?.me?.nombre;
+    currentUserIdRef.current = state?.me?.id;
+    currentPrefsRef.current = state?.me?.prefs || {};
     if (state?.company?.id) {
       lastCompanyIdRef.current = state.company.id;
       saveBootstrapCache(state.company.id, state);
@@ -99,6 +117,91 @@ export default function App() {
   useEffect(() => {
     document.documentElement.classList.toggle('dark', currentTheme !== 'light');
   }, [currentTheme]);
+
+  // Guard activeModule against unrented/expired paid activities (Tienda/POS vs Restaurante)
+  useEffect(() => {
+    const c = state?.company;
+    if (!c || c.id === 'master') return;
+    const todayStr = new Date().toISOString().slice(0, 10);
+    const checkRenta = (key: 'punto_venta' | 'restaurante') => {
+      const sub = c.rentas?.[key];
+      if (sub) return sub.activo && (!sub.vencimiento || sub.vencimiento >= todayStr);
+      return Boolean(c.modulos?.[key]);
+    };
+    if (activeModule === 'punto_venta' && !checkRenta('punto_venta')) {
+      setActiveModule('inicio');
+    } else if (activeModule === 'restaurante' && !checkRenta('restaurante')) {
+      setActiveModule('inicio');
+    }
+  }, [state?.company, activeModule]);
+
+  // Global Calendar Alert Scheduler (triggers sound + vibration + lock-screen notification)
+  useEffect(() => {
+    if (!state?.tareasCal || !state?.me?.id) return;
+    const storageKey = `cistek_cal_fired_${state.company.id}_${state.me.id}`;
+    try {
+      const saved = JSON.parse(localStorage.getItem(storageKey) || '[]') as string[];
+      if (Array.isArray(saved)) {
+        saved.forEach((id) => firedCalendarIdsRef.current.add(id));
+      }
+    } catch {
+      // Ignore
+    }
+
+    const checkDueEvents = () => {
+      const now = new Date();
+      const nowMs = now.getTime();
+      const prefs = currentPrefsRef.current || {};
+      const durationSec = prefs.notif_duration || DEFAULT_NOTIFICATION_DURATION_SECONDS;
+      const myName = currentUserNameRef.current || '';
+      let changed = false;
+
+      for (const ev of state.tareasCal) {
+        if (ev.completada) continue;
+        const fireKey = `${ev.id}_${ev.fecha_hora}`;
+        if (firedCalendarIdsRef.current.has(fireKey)) continue;
+
+        const assigned = ev.usuarios_asignados || ['GENERAL'];
+        const isForMe =
+          assigned.includes('GENERAL') ||
+          assigned.some((u) => u.toLowerCase() === myName.toLowerCase());
+        if (!isForMe) continue;
+
+        // Parse 'YYYY-MM-DD HH:MM' as local time
+        const parsedMs = new Date(ev.fecha_hora.replace(' ', 'T')).getTime();
+        if (Number.isNaN(parsedMs)) continue;
+
+        // Trigger when due (up to 15 min grace window so freshly opened devices still ring)
+        if (nowMs >= parsedMs && nowMs - parsedMs <= 15 * 60 * 1000) {
+          firedCalendarIdsRef.current.add(fireKey);
+          changed = true;
+          notify(`Calendario · ${ev.fecha_hora.slice(11, 16) || 'Ahora'}`, ev.descripcion, durationSec);
+          void dispatchSystemNotification({
+            title: `Recordatorio de Calendario`,
+            body: `${ev.descripcion} (${ev.fecha_hora})`,
+            priority: 'calendar',
+            soundId: prefs.sound_calendar || DEFAULT_SOUND_BY_CATEGORY.calendar,
+            userId: currentUserIdRef.current,
+            durationSeconds: durationSec,
+            tag: `calendar-${ev.id}`,
+          });
+        }
+      }
+
+      if (changed) {
+        try {
+          const list = Array.from(firedCalendarIdsRef.current).slice(-200);
+          localStorage.setItem(storageKey, JSON.stringify(list));
+        } catch {
+          // Ignore
+        }
+      }
+    };
+
+    checkDueEvents();
+    const timer = window.setInterval(checkDueEvents, 15000);
+    return () => window.clearInterval(timer);
+  }, [state?.tareasCal, state?.company?.id, state?.me?.id, notify]);
 
   useEffect(() => {
     const handler = (ev: Event) => {
@@ -294,23 +397,58 @@ export default function App() {
 
           if (event === 'recibir_alerta_sonido') {
             const al = payload as AlertItem;
-            notify(`Alerta (${al.prioridad})`, `${al.emisor}: ${al.asunto}`);
+            const prefs = currentPrefsRef.current || {};
+            const durationSec = prefs.notif_duration || DEFAULT_NOTIFICATION_DURATION_SECONDS;
+            const chosenSound =
+              al.sonido && al.sonido !== 'default'
+                ? al.sonido
+                : al.prioridad === 'Alta'
+                ? prefs.sound_urgent || DEFAULT_SOUND_BY_CATEGORY.urgent
+                : prefs.sound_alert || DEFAULT_SOUND_BY_CATEGORY.alert;
+            notify(`Alerta (${al.prioridad})`, `${al.emisor}: ${al.asunto}`, durationSec);
             void dispatchSystemNotification({
               title: `Alerta (${al.prioridad}) · ${al.emisor}`,
               body: al.asunto,
               priority: al.prioridad,
+              soundId: chosenSound,
+              userId: currentUserIdRef.current,
+              durationSeconds: durationSec,
               tag: `alerta-${al.id}`,
+            });
+          } else if (event === 'alerta_calendario') {
+            const ev = payload as { id: string; descripcion: string; fecha_hora: string; creado_por?: string };
+            const prefs = currentPrefsRef.current || {};
+            const durationSec = prefs.notif_duration || DEFAULT_NOTIFICATION_DURATION_SECONDS;
+            notify('Agenda · Nuevo Evento', `${ev.descripcion} (${ev.fecha_hora})`, durationSec);
+            void dispatchSystemNotification({
+              title: ev.creado_por ? `Calendario · ${ev.creado_por}` : 'Evento de Calendario',
+              body: `${ev.descripcion} — ${ev.fecha_hora}`,
+              priority: 'calendar',
+              soundId: prefs.sound_calendar || DEFAULT_SOUND_BY_CATEGORY.calendar,
+              userId: currentUserIdRef.current,
+              durationSeconds: durationSec,
+              tag: `cal-new-${ev.id}`,
             });
           } else if (event === 'recibir_mensaje_chat') {
             const msg = payload as ChatMessage;
             const myName = currentUserNameRef.current;
             if (myName && msg.emisor !== myName) {
+              const prefs = currentPrefsRef.current || {};
+              const durationSec = prefs.notif_duration || DEFAULT_NOTIFICATION_DURATION_SECONDS;
               const preview = msg.mensaje.includes('<audio') ? 'Nota de voz' : msg.mensaje;
+              const title =
+                msg.destino === 'GENERAL'
+                  ? `Chat General · ${msg.emisor}`
+                  : `Mensaje de ${msg.emisor}`;
+              notify(title, preview, durationSec);
               void dispatchSystemNotification({
-                title: `Mensaje de ${msg.emisor}`,
+                title,
                 body: preview,
                 priority: 'chat',
-                tag: `chat-${msg.emisor}`,
+                soundId: prefs.sound_chat || DEFAULT_SOUND_BY_CATEGORY.chat,
+                userId: currentUserIdRef.current,
+                durationSeconds: durationSec,
+                tag: msg.destino === 'GENERAL' ? 'chat-general' : `chat-${msg.emisor}`,
               });
             }
           }
@@ -528,7 +666,12 @@ export default function App() {
         )}
 
         {activeModule === 'calendario' && (
-          <CalendarModule events={state.tareasCal} notify={notify} />
+          <CalendarModule
+            userId={me.id}
+            prefs={me.prefs || {}}
+            events={state.tareasCal}
+            notify={notify}
+          />
         )}
 
         {activeModule === 'punto_venta' && (
@@ -641,6 +784,7 @@ export default function App() {
 
       <PreferencesModal
         open={prefsOpen}
+        userId={me.id}
         prefs={me.prefs || {}}
         onSave={handleSavePrefs}
         onClose={() => setPrefsOpen(false)}

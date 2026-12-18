@@ -16,7 +16,6 @@ import {
   Settings,
   ShoppingCart,
   ShieldCheck,
-  TrendingUp,
   UserCircle,
   Utensils,
   X,
@@ -114,8 +113,22 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
     inventario_compras: false,
   };
 
+  const todayStr = new Date().toISOString().slice(0, 10);
+  const hasRentedPos =
+    company.id === 'master' ||
+    (company.rentas?.punto_venta
+      ? company.rentas.punto_venta.activo &&
+        (!company.rentas.punto_venta.vencimiento || company.rentas.punto_venta.vencimiento >= todayStr)
+      : Boolean(cMods.punto_venta));
+  const hasRentedRest =
+    company.id === 'master' ||
+    (company.rentas?.restaurante
+      ? company.rentas.restaurante.activo &&
+        (!company.rentas.restaurante.vencimiento || company.rentas.restaurante.vencimiento >= todayStr)
+      : Boolean(cMods.restaurante));
+
   const hasPosAccess =
-    cMods.punto_venta &&
+    hasRentedPos &&
     (isAdmin ||
       user.role === 'usuario/ventas' ||
       uMods.punto_venta ||
@@ -157,10 +170,10 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
     },
     {
       key: 'restaurante',
-      label: 'Restaurante & Menú',
-      shortLabel: 'Cocina',
+      label: hasRentedRest && !hasRentedPos ? 'Restaurante & POS' : 'Restaurante & Menú',
+      shortLabel: hasRentedRest && !hasRentedPos ? 'Rest./POS' : 'Cocina',
       icon: Utensils,
-      visible: cMods.restaurante && (uMods.restaurante || isAdmin),
+      visible: hasRentedRest && (uMods.restaurante || isAdmin),
       pcColorClass: 'text-red-400',
     },
     {
@@ -529,11 +542,17 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
                 <button
                   type="button"
                   onClick={() => setCollapsed((c) => !c)}
-                  className="flex flex-col items-center justify-center gap-1 text-center"
+                  className="flex flex-col items-center justify-center gap-1.5 text-center"
                 >
-                  <TrendingUp className="h-7 w-7 text-blue-500 drop-shadow-xs" />
+                  <img
+                    src="/company-logo.png"
+                    alt="CISTek's"
+                    className={`object-cover shadow-xs ${
+                      collapsed ? 'h-10 w-10 rounded-xl' : 'h-16 w-16 rounded-2xl'
+                    }`}
+                  />
                   {!collapsed && (
-                    <span className="text-xl font-black tracking-wide text-slate-900 dark:text-white">
+                    <span className="text-lg font-black tracking-wide text-slate-900 dark:text-white">
                       CISTek&apos;s
                     </span>
                   )}

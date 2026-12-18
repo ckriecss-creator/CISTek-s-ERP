@@ -12,10 +12,12 @@ import {
   PauseCircle,
   Plus,
   Shield,
+  Store,
   Trash2,
   Upload,
   UserPlus,
   Users,
+  Utensils,
 } from 'lucide-react';
 import { apiRequest, buildUploadUrl, uploadFile } from '../lib/api';
 import { syncSubscriptionToCloud } from '../lib/cloudMirror';
@@ -25,6 +27,7 @@ import type {
   PublicCompany,
   PublicUser,
   SystemConfig,
+  UserPuesto,
   UserRole,
 } from '../types/erp';
 
@@ -47,6 +50,27 @@ const DEFAULT_MODS: ModulePermissions = {
   inventario_compras: false,
 };
 
+const PUESTO_LABELS: Record<UserPuesto, string> = {
+  admin: 'Admin General',
+  general: 'Usuario General',
+  tienda_ventas: 'Tienda · Solo Ventas',
+  tienda_inventario: 'Tienda · Inventario / Compras',
+  restaurante_mesero: 'Restaurante · Mesero',
+  restaurante_cocina: 'Restaurante · Cocina',
+  restaurante_caja: 'Restaurante · Caja',
+};
+
+const isActivityRented = (c: PublicCompany, key: 'punto_venta' | 'restaurante', todayStr: string): boolean => {
+  if (c.id === 'master') return true;
+  const sub = c.rentas?.[key];
+  if (sub) {
+    if (!sub.activo) return false;
+    if (sub.vencimiento && sub.vencimiento < todayStr) return false;
+    return true;
+  }
+  return Boolean(c.modulos?.[key]);
+};
+
 export const AdminModule: React.FC<AdminModuleProps> = ({
   company,
   user,
@@ -55,9 +79,12 @@ export const AdminModule: React.FC<AdminModuleProps> = ({
   onCompanyUpdated,
   notify,
 }) => {
+  const todayStr = new Date().toISOString().slice(0, 10);
   const isMasterCreator = company.id === 'master' && user.role === 'creador';
   const isCkriecsSuperAdmin =
     isMasterCreator && user.correo?.trim().toLowerCase() === 'ckriecss@gmail.com';
+  const hasRentedPos = isActivityRented(company, 'punto_venta', todayStr);
+  const hasRentedRest = isActivityRented(company, 'restaurante', todayStr);
 
   // Users CRUD
   const [usersList, setUsersList] = useState<PublicUser[]>([]);
@@ -66,9 +93,17 @@ export const AdminModule: React.FC<AdminModuleProps> = ({
   const [uEmail, setUEmail] = useState('');
   const [uPass, setUPass] = useState('');
   const [uRole, setURole] = useState<UserRole>('usuario/ventas');
+  const [uPuesto, setUPuesto] = useState<UserPuesto>(() =>
+    hasRentedPos ? 'tienda_ventas' : hasRentedRest ? 'restaurante_mesero' : 'general'
+  );
   const [uPhone, setUPhone] = useState('');
   const [uAddress, setUAddress] = useState('');
-  const [uMods, setUMods] = useState<ModulePermissions>(DEFAULT_MODS);
+  const [uMods, setUMods] = useState<ModulePermissions>(() => ({
+    ...DEFAULT_MODS,
+    punto_venta: hasRentedPos,
+    ventas: hasRentedPos,
+    restaurante: hasRentedRest,
+  }));
 
   // Branding & Sys Config
   const [colorBg, setColorBg] = useState(sys.color_bg || '#0f172a');
@@ -128,14 +163,27 @@ export const AdminModule: React.FC<AdminModuleProps> = ({
     setUEmail('');
     setUPass('');
     setURole('usuario/ventas');
+    setUPuesto(hasRentedPos ? 'tienda_ventas' : hasRentedRest ? 'restaurante_mesero' : 'general');
     setUPhone('');
     setUAddress('');
-    setUMods(DEFAULT_MODS);
+    setUMods({
+      ...DEFAULT_MODS,
+      punto_venta: hasRentedPos,
+      ventas: hasRentedPos,
+      restaurante: hasRentedRest,
+    });
   };
 
   const saveEmployee = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
+      const sanitizedMods: ModulePermissions = {
+        ...uMods,
+        punto_venta: hasRentedPos ? Boolean(uMods.punto_venta) : false,
+        ventas: hasRentedPos ? Boolean(uMods.ventas) : false,
+        inventario_compras: hasRentedPos ? Boolean(uMods.inventario_compras) : false,
+        restaurante: hasRentedRest ? Boolean(uMods.restaurante) : false,
+      };
       const updated = await apiRequest<PublicUser[]>('/api/admin/users', {
         method: 'POST',
         body: JSON.stringify({
@@ -144,9 +192,10 @@ export const AdminModule: React.FC<AdminModuleProps> = ({
           correo: uEmail,
           password: uPass || undefined,
           role: uRole,
+          puesto: uPuesto,
           telefono: uPhone,
           direccion: uAddress,
-          modulos: uMods,
+          modulos: sanitizedMods,
         }),
       });
       setUsersList(updated);
@@ -291,6 +340,39 @@ export const AdminModule: React.FC<AdminModuleProps> = ({
     }
   };
 
+  const updateCompanyRenta = async (
+    targetCompanyId: string,
+    payload: {
+      actividad: 'punto_venta' | 'restaurante';
+      activo?: boolean;
+      meses?: number;
+      dias?: number;
+      vencimiento?: string;
+      plan?: string;
+      precioMensual?: number;
+    }
+  ) => {
+    try {
+      const res = await apiRequest<{ updated: PublicCompany; companies: PublicCompany[] }>(
+        `/api/master/companies/${encodeURIComponent(targetCompanyId)}/renta`,
+        {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        }
+      );
+      setMasterCompanies(res.companies);
+      void syncSubscriptionToCloud(res.updated);
+      const actLabel = payload.actividad === 'punto_venta' ? 'Tienda / POS' : 'Restaurante';
+      const sub = res.updated.rentas?.[payload.actividad];
+      notify(
+        `Renta ${actLabel} Actualizada`,
+        `${res.updated.nombre}: ${sub?.activo ? 'Activa' : 'Suspendida'}${sub?.vencimiento ? ` · Vence ${sub.vencimiento}` : ''}`
+      );
+    } catch (err) {
+      notify('Error de Renta', (err as Error).message);
+    }
+  };
+
   const deleteEmployee = async (targetUser: PublicUser) => {
     try {
       const updated = await apiRequest<PublicUser[]>(
@@ -386,59 +468,158 @@ export const AdminModule: React.FC<AdminModuleProps> = ({
             />
 
             <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-slate-950">
+              <div className="mb-2.5 flex flex-wrap items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-[11px] dark:border-slate-800 dark:bg-slate-900">
+                <span className="font-semibold text-slate-600 dark:text-slate-300">
+                  Actividades rentadas:
+                </span>
+                <span
+                  className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 font-semibold ${
+                    hasRentedPos
+                      ? 'bg-sky-500/15 text-sky-700 dark:text-sky-300'
+                      : 'bg-slate-200 text-slate-500 line-through dark:bg-slate-800'
+                  }`}
+                >
+                  <Store className="h-3 w-3" />
+                  Tienda / POS
+                </span>
+                <span
+                  className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 font-semibold ${
+                    hasRentedRest
+                      ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
+                      : 'bg-slate-200 text-slate-500 line-through dark:bg-slate-800'
+                  }`}
+                >
+                  <Utensils className="h-3 w-3" />
+                  Restaurante
+                </span>
+                {hasRentedPos && hasRentedRest && (
+                  <span className="ml-auto text-[10px] font-semibold text-amber-600 dark:text-amber-400">
+                    Rentas independientes
+                  </span>
+                )}
+              </div>
+
               <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">
-                  Perfil Rápido y Permisos
+                  Perfil Rápido ({PUESTO_LABELS[uPuesto]})
                 </span>
                 <div className="flex flex-wrap gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setURole('usuario/ventas');
-                      setUMods({
-                        archivos: true,
-                        punto_venta: true,
-                        restaurante: true,
-                        contabilidad: false,
-                        configuracion: false,
-                        ventas: true,
-                        inventario_compras: false,
-                      });
-                    }}
-                    className="rounded-lg border border-blue-500/40 bg-blue-500/10 px-2 py-1 text-[11px] font-semibold text-blue-600 hover:bg-blue-500/20 dark:text-blue-400"
-                  >
-                    Solo Ventas
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setURole('user');
-                      setUMods({
-                        archivos: true,
-                        punto_venta: true,
-                        restaurante: false,
-                        contabilidad: false,
-                        configuracion: false,
-                        ventas: false,
-                        inventario_compras: true,
-                      });
-                    }}
-                    className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-[11px] font-semibold text-amber-700 hover:bg-amber-500/20 dark:text-amber-300"
-                  >
-                    Inventario / Compras
-                  </button>
+                  {hasRentedPos && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setURole('usuario/ventas');
+                          setUPuesto('tienda_ventas');
+                          setUMods({
+                            archivos: true,
+                            punto_venta: true,
+                            restaurante: false,
+                            contabilidad: false,
+                            configuracion: false,
+                            ventas: true,
+                            inventario_compras: false,
+                          });
+                        }}
+                        className="rounded-lg border border-blue-500/40 bg-blue-500/10 px-2 py-1 text-[11px] font-semibold text-blue-600 hover:bg-blue-500/20 dark:text-blue-400"
+                      >
+                        Solo Ventas (Tienda)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setURole('user');
+                          setUPuesto('tienda_inventario');
+                          setUMods({
+                            archivos: true,
+                            punto_venta: true,
+                            restaurante: false,
+                            contabilidad: false,
+                            configuracion: false,
+                            ventas: false,
+                            inventario_compras: true,
+                          });
+                        }}
+                        className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-[11px] font-semibold text-amber-700 hover:bg-amber-500/20 dark:text-amber-300"
+                      >
+                        Inventario / Compras
+                      </button>
+                    </>
+                  )}
+                  {hasRentedRest && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setURole('user');
+                          setUPuesto('restaurante_mesero');
+                          setUMods({
+                            archivos: false,
+                            punto_venta: false,
+                            restaurante: true,
+                            contabilidad: false,
+                            configuracion: false,
+                            ventas: false,
+                            inventario_compras: false,
+                          });
+                        }}
+                        className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-2 py-1 text-[11px] font-semibold text-rose-600 hover:bg-rose-500/20 dark:text-rose-300"
+                      >
+                        Mesero / Atención
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setURole('user');
+                          setUPuesto('restaurante_cocina');
+                          setUMods({
+                            archivos: false,
+                            punto_venta: false,
+                            restaurante: true,
+                            contabilidad: false,
+                            configuracion: false,
+                            ventas: false,
+                            inventario_compras: false,
+                          });
+                        }}
+                        className="rounded-lg border border-orange-500/40 bg-orange-500/10 px-2 py-1 text-[11px] font-semibold text-orange-600 hover:bg-orange-500/20 dark:text-orange-300"
+                      >
+                        Cocina / Preparación
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setURole('usuario/ventas');
+                          setUPuesto('restaurante_caja');
+                          setUMods({
+                            archivos: true,
+                            punto_venta: false,
+                            restaurante: true,
+                            contabilidad: false,
+                            configuracion: false,
+                            ventas: false,
+                            inventario_compras: false,
+                          });
+                        }}
+                        className="rounded-lg border border-pink-500/40 bg-pink-500/10 px-2 py-1 text-[11px] font-semibold text-pink-600 hover:bg-pink-500/20 dark:text-pink-300"
+                      >
+                        Caja Restaurante
+                      </button>
+                    </>
+                  )}
                   <button
                     type="button"
                     onClick={() => {
                       setURole('admin');
+                      setUPuesto('admin');
                       setUMods({
                         archivos: true,
-                        punto_venta: true,
-                        restaurante: true,
+                        punto_venta: hasRentedPos,
+                        restaurante: hasRentedRest,
                         contabilidad: true,
                         configuracion: true,
-                        ventas: true,
-                        inventario_compras: true,
+                        ventas: hasRentedPos,
+                        inventario_compras: hasRentedPos,
                       });
                     }}
                     className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2 py-1 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300"
@@ -450,30 +631,47 @@ export const AdminModule: React.FC<AdminModuleProps> = ({
               <div className="grid grid-cols-2 gap-2 text-xs">
                 {(
                   [
-                    ['ventas', 'Realizar Ventas (POS)'],
-                    ['inventario_compras', 'Ingresar Inventario / Compras'],
-                    ['punto_venta', 'Módulo Punto de Venta'],
-                    ['restaurante', 'Restaurante'],
-                    ['archivos', 'Archivos'],
-                    ['contabilidad', 'Contabilidad'],
-                    ['configuracion', 'Admin / Configuración'],
+                    ['ventas', 'Realizar Ventas (Tienda)', !hasRentedPos],
+                    ['inventario_compras', 'Ingresar Inventario / Compras', !hasRentedPos],
+                    ['punto_venta', 'Módulo Punto de Venta', !hasRentedPos],
+                    ['restaurante', 'Restaurante (Mesas/Cocina/Caja)', !hasRentedRest],
+                    ['archivos', 'Archivos', false],
+                    ['contabilidad', 'Contabilidad', false],
+                    ['configuracion', 'Admin / Configuración', false],
                   ] as const
-                ).map(([key, label]) => (
-                  <label key={key} className="flex min-h-[32px] items-center gap-2">
+                ).map(([key, label, disabled]) => (
+                  <label
+                    key={key}
+                    className={`flex min-h-[32px] items-center gap-2 ${
+                      disabled ? 'cursor-not-allowed opacity-45' : ''
+                    }`}
+                  >
                     <input
                       type="checkbox"
-                      checked={Boolean(uMods[key])}
+                      disabled={disabled}
+                      checked={!disabled && Boolean(uMods[key])}
                       onChange={(e) =>
                         setUMods((prev) => {
                           const next = { ...prev, [key]: e.target.checked };
-                          if ((key === 'ventas' || key === 'inventario_compras') && e.target.checked) {
+                          if (
+                            hasRentedPos &&
+                            (key === 'ventas' || key === 'inventario_compras') &&
+                            e.target.checked
+                          ) {
                             next.punto_venta = true;
                           }
                           return next;
                         })
                       }
                     />
-                    <span>{label}</span>
+                    <span>
+                      {label}
+                      {disabled && (
+                        <span className="ml-1 block text-[10px] text-amber-600 dark:text-amber-400">
+                          No contratado — requiere renta
+                        </span>
+                      )}
+                    </span>
                   </label>
                 ))}
               </div>
@@ -516,12 +714,24 @@ export const AdminModule: React.FC<AdminModuleProps> = ({
                     {u.telefono ? `· ${u.telefono}` : ''}
                   </div>
                   <div className="mt-1 flex flex-wrap gap-1.5 text-[10px] font-medium text-slate-500">
+                    {u.puesto && (
+                      <span className="rounded bg-slate-200/80 px-1.5 py-0.5 font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-200">
+                        {PUESTO_LABELS[u.puesto] || u.puesto}
+                      </span>
+                    )}
                     {u.role === 'creador' || u.role === 'admin' ? (
                       <span className="text-emerald-600 dark:text-emerald-400">Admin General</span>
                     ) : (
                       <>
-                        {u.modulos?.ventas !== false && <span className="text-blue-600 dark:text-blue-400">Ventas</span>}
-                        {u.modulos?.inventario_compras && <span className="text-amber-600 dark:text-amber-400">Inventario/Compras</span>}
+                        {u.modulos?.punto_venta && u.modulos?.ventas !== false && (
+                          <span className="text-blue-600 dark:text-blue-400">Ventas Tienda</span>
+                        )}
+                        {u.modulos?.punto_venta && u.modulos?.inventario_compras && (
+                          <span className="text-amber-600 dark:text-amber-400">Inventario/Compras</span>
+                        )}
+                        {u.modulos?.restaurante && (
+                          <span className="text-rose-600 dark:text-rose-400">Restaurante</span>
+                        )}
                       </>
                     )}
                   </div>
@@ -535,13 +745,25 @@ export const AdminModule: React.FC<AdminModuleProps> = ({
                       setUEmail(u.correo || '');
                       setUPass('');
                       setURole(u.role);
+                      setUPuesto(
+                        u.puesto ||
+                          (u.role === 'admin' || u.role === 'creador'
+                            ? 'admin'
+                            : u.modulos?.restaurante && !u.modulos?.punto_venta
+                            ? 'restaurante_mesero'
+                            : 'tienda_ventas')
+                      );
                       setUPhone(u.telefono || '');
                       setUAddress(u.direccion || '');
                       setUMods({
                         ...DEFAULT_MODS,
                         ...(u.modulos || {}),
-                        ventas: u.modulos?.ventas ?? true,
-                        inventario_compras: u.modulos?.inventario_compras ?? (u.role === 'admin' || u.role === 'creador'),
+                        punto_venta: hasRentedPos ? (u.modulos?.punto_venta ?? false) : false,
+                        restaurante: hasRentedRest ? (u.modulos?.restaurante ?? false) : false,
+                        ventas: hasRentedPos ? (u.modulos?.ventas ?? true) : false,
+                        inventario_compras: hasRentedPos
+                          ? (u.modulos?.inventario_compras ?? (u.role === 'admin' || u.role === 'creador'))
+                          : false,
                       });
                     }}
                     className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold hover:border-blue-500 dark:border-slate-700 dark:bg-slate-900"
@@ -1071,6 +1293,109 @@ export const AdminModule: React.FC<AdminModuleProps> = ({
                             >
                               Fijar Fecha
                             </button>
+                          </div>
+
+                          {/* Independent Rentas per Activity (Tienda/POS vs Restaurante) */}
+                          <div className="mt-3 grid grid-cols-1 gap-2.5 border-t border-slate-200 pt-3 md:grid-cols-2 dark:border-slate-800">
+                            {(
+                              [
+                                ['punto_venta', 'Renta Tienda / Punto de Venta', Store, 'sky'],
+                                ['restaurante', 'Renta Restaurante (Mesas/Cocina)', Utensils, 'rose'],
+                              ] as const
+                            ).map(([actKey, actTitle, ActIcon, tone]) => {
+                              const sub = c.rentas?.[actKey];
+                              const activeFlag = sub ? sub.activo : Boolean(c.modulos?.[actKey]);
+                              const subExp = sub?.vencimiento || c.vencimiento;
+                              const subExpired = Boolean(activeFlag && subExp && subExp < todayStr);
+                              const bothActive =
+                                Boolean(c.rentas?.punto_venta?.activo ?? c.modulos?.punto_venta) &&
+                                Boolean(c.rentas?.restaurante?.activo ?? c.modulos?.restaurante);
+                              return (
+                                <div
+                                  key={`${c.id}-${actKey}`}
+                                  className="rounded-xl border border-slate-200 bg-white p-3 text-xs dark:border-slate-800 dark:bg-slate-900"
+                                >
+                                  <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <div className="flex items-center gap-1.5 font-bold text-slate-900 dark:text-white">
+                                      <ActIcon
+                                        className={`h-4 w-4 ${
+                                          tone === 'sky' ? 'text-sky-500' : 'text-rose-500'
+                                        }`}
+                                      />
+                                      <span>{actTitle}</span>
+                                    </div>
+                                    <span
+                                      className={`font-mono text-[10px] font-bold ${
+                                        !activeFlag
+                                          ? 'text-slate-400'
+                                          : subExpired
+                                          ? 'text-amber-600 dark:text-amber-400'
+                                          : 'text-emerald-600 dark:text-emerald-400'
+                                      }`}
+                                    >
+                                      {!activeFlag ? 'NO ACTIVA' : subExpired ? 'VENCIDA' : 'ACTIVA'}
+                                    </span>
+                                  </div>
+                                  <div className="mt-1 flex flex-wrap items-center justify-between gap-1 font-mono text-[11px] text-slate-500">
+                                    <span>
+                                      {sub?.plan || (activeFlag ? 'Plan Estándar' : 'Sin contratar')} · Vence:{' '}
+                                      <strong>{subExp}</strong>
+                                    </span>
+                                    {bothActive && (
+                                      <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700 dark:text-amber-300">
+                                        Pago independiente
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="mt-2 flex flex-wrap gap-1.5">
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        updateCompanyRenta(c.id, {
+                                          actividad: actKey,
+                                          activo: !activeFlag,
+                                        })
+                                      }
+                                      className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold ${
+                                        activeFlag
+                                          ? 'border border-red-500/40 bg-red-500/10 text-red-600 dark:text-red-400'
+                                          : 'bg-emerald-600 text-white'
+                                      }`}
+                                    >
+                                      {activeFlag ? 'Suspender' : 'Activar'}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        updateCompanyRenta(c.id, {
+                                          actividad: actKey,
+                                          activo: true,
+                                          meses: 1,
+                                          plan: 'Mensualidad (1 Mes)',
+                                        })
+                                      }
+                                      className="rounded-lg bg-blue-600/10 px-2.5 py-1 text-[11px] font-semibold text-blue-600 hover:bg-blue-600/20 dark:text-blue-400"
+                                    >
+                                      +1 Mes
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        updateCompanyRenta(c.id, {
+                                          actividad: actKey,
+                                          activo: true,
+                                          meses: 12,
+                                          plan: 'Anualidad (12 Meses)',
+                                        })
+                                      }
+                                      className="rounded-lg bg-amber-600/15 px-2.5 py-1 text-[11px] font-semibold text-amber-700 hover:bg-amber-600/25 dark:text-amber-300"
+                                    >
+                                      +1 Año
+                                    </button>
+                                  </div>
+                                </div>
+                              );
+                            })}
                           </div>
                         </div>
                       );

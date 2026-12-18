@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Building2, CheckCircle2, KeyRound, ShieldCheck, Sparkles, TrendingUp, UserCheck } from 'lucide-react';
+import { Building2, CheckCircle2, KeyRound, ShieldCheck, Sparkles, UserCheck } from 'lucide-react';
 import { apiRequest, buildUploadUrl, setAuthToken, setCompanyToken } from '../lib/api';
 import { syncCompanyToCloud } from '../lib/cloudMirror';
 import { googleSignIn } from '../lib/googleAuth';
@@ -406,25 +406,29 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onAuthenticated }) => 
     <div className="flex min-h-screen flex-col justify-between bg-slate-50 px-4 py-6 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
       <div className="mx-auto flex w-full max-w-md items-center justify-between">
         <div className="flex items-center gap-2.5">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-600 text-white">
-            <TrendingUp className="h-5 w-5" />
-          </div>
-          <span className="text-lg font-bold tracking-tight">CISTek ERP</span>
+          <img
+            src="/company-logo.png"
+            alt="CISTek's ERP"
+            className="h-10 w-10 rounded-xl border border-slate-700/60 object-cover shadow-xs"
+          />
+          <span className="text-lg font-bold tracking-tight">CISTek&apos;s ERP</span>
         </div>
         <PWAInstallButton compact />
       </div>
 
       <main className="mx-auto my-8 w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-sm dark:border-slate-800 dark:bg-slate-900 sm:p-8">
-        {connectedCompany?.sys?.logo && (
-          <div className="mb-5 flex justify-center">
-            <img
-              src={buildUploadUrl(connectedCompany.id, connectedCompany.sys.logo)}
-              alt={connectedCompany.nombre}
-              className="h-16 max-w-[180px] object-contain"
-              referrerPolicy="no-referrer"
-            />
-          </div>
-        )}
+        <div className="mb-5 flex justify-center">
+          <img
+            src={
+              connectedCompany?.sys?.logo
+                ? buildUploadUrl(connectedCompany.id, connectedCompany.sys.logo)
+                : '/company-logo.png'
+            }
+            alt={connectedCompany?.nombre || "CISTek's"}
+            className="h-24 w-24 rounded-2xl border border-slate-200 bg-[#0f172a] object-contain shadow-sm dark:border-slate-700"
+            referrerPolicy="no-referrer"
+          />
+        </div>
 
         {error && (
           <div className="mb-4 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-700 dark:border-red-900/50 dark:bg-red-950/40 dark:text-red-300">

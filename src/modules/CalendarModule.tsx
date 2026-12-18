@@ -1,9 +1,13 @@
 import React, { useMemo, useState } from 'react';
-import { Check, ChevronLeft, ChevronRight, Edit3, Plus, Trash2, X } from 'lucide-react';
+import { BellRing, Check, ChevronLeft, ChevronRight, Edit3, Plus, Trash2, X } from 'lucide-react';
 import { apiRequest } from '../lib/api';
-import type { CalendarEvent } from '../types/erp';
+import { dispatchSystemNotification } from '../lib/notifications';
+import { DEFAULT_SOUND_BY_CATEGORY, playSoundForCategory } from '../lib/soundCatalog';
+import type { CalendarEvent, UserPreferences } from '../types/erp';
 
 interface CalendarModuleProps {
+  userId?: string;
+  prefs?: UserPreferences;
   events: CalendarEvent[];
   notify: (title: string, msg: string) => void;
 }
@@ -14,7 +18,12 @@ const MONTH_NAMES = [
 ];
 const WEEKDAYS = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
 
-export const CalendarModule: React.FC<CalendarModuleProps> = ({ events, notify }) => {
+export const CalendarModule: React.FC<CalendarModuleProps> = ({
+  userId,
+  prefs,
+  events,
+  notify,
+}) => {
   const [cursor, setCursor] = useState(() => {
     const d = new Date();
     return new Date(d.getFullYear(), d.getMonth(), 1);
@@ -80,8 +89,13 @@ export const CalendarModule: React.FC<CalendarModuleProps> = ({ events, notify }
           }),
         });
       }
+      playSoundForCategory({
+        category: 'calendar',
+        soundId: prefs?.sound_calendar || DEFAULT_SOUND_BY_CATEGORY.calendar,
+        userId,
+      });
       setFormOpen(false);
-      notify('Calendario', 'Evento guardado.');
+      notify('Calendario', 'Evento guardado con alerta sonora programada.');
     } catch (err) {
       notify('Error', (err as Error).message);
     }
@@ -123,14 +137,34 @@ export const CalendarModule: React.FC<CalendarModuleProps> = ({ events, notify }
           </button>
         </div>
 
-        <button
-          type="button"
-          onClick={() => openNewOnDate(new Date().toISOString().slice(0, 10))}
-          className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-blue-600 px-4 text-xs font-semibold text-white hover:bg-blue-700"
-        >
-          <Plus className="h-4 w-4" />
-          <span>Agendar Tarea</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() =>
+              void dispatchSystemNotification({
+                title: 'Alarma de Calendario',
+                body: 'El timbre predeterminado de calendario está activo.',
+                priority: 'calendar',
+                soundId: prefs?.sound_calendar || DEFAULT_SOUND_BY_CATEGORY.calendar,
+                userId,
+                durationSeconds: prefs?.notif_duration || 10,
+                tag: 'cal-test',
+              })
+            }
+            className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 text-xs font-semibold text-amber-700 hover:bg-amber-500/20 dark:text-amber-300"
+          >
+            <BellRing className="h-4 w-4" />
+            <span>Probar Alarma</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => openNewOnDate(new Date().toISOString().slice(0, 10))}
+            className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-blue-600 px-4 text-xs font-semibold text-white hover:bg-blue-700"
+          >
+            <Plus className="h-4 w-4" />
+            <span>Agendar Tarea</span>
+          </button>
+        </div>
       </div>
 
       {/* DESKTOP & MOBILE CALENDAR GRID */}
