@@ -3,11 +3,16 @@ import { Capacitor } from '@capacitor/core';
 import { registerSW } from 'virtual:pwa-register';
 import App from './App.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
+import { GoogleBridgeRelay } from './components/GoogleBridgeRelay.tsx';
+import { extractGoogleBridgeParams } from './lib/googleAuth.ts';
 import { consumePairingQueryFromUrl } from './lib/serverConnection.ts';
 import { applyCachedThemeEarly } from './lib/themes.ts';
 import './index.css';
 
-consumePairingQueryFromUrl();
+const googleBridge = extractGoogleBridgeParams();
+if (!googleBridge.active) {
+  consumePairingQueryFromUrl();
+}
 applyCachedThemeEarly();
 
 const isNativeApp =
@@ -23,19 +28,21 @@ const isNativeApp =
       (window as unknown as { cistekDesktop?: { isDesktop?: boolean } }).cistekDesktop?.isDesktop
   );
 
-if (isNativeApp) {
-  if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
-    navigator.serviceWorker
-      .getRegistrations()
-      .then((regs) => Promise.all(regs.map((r) => r.unregister())))
-      .catch(() => {});
+if (!googleBridge.active) {
+  if (isNativeApp) {
+    if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+      navigator.serviceWorker
+        .getRegistrations()
+        .then((regs) => Promise.all(regs.map((r) => r.unregister())))
+        .catch(() => {});
+    }
+  } else {
+    registerSW({ immediate: true });
   }
-} else {
-  registerSW({ immediate: true });
 }
 
 createRoot(document.getElementById('root')!).render(
   <ErrorBoundary>
-    <App />
+    {googleBridge.active ? <GoogleBridgeRelay /> : <App />}
   </ErrorBoundary>
 );

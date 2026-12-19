@@ -78780,10 +78780,10 @@ var defaultCreatorEmail = (process.env.MASTER_ADMIN_EMAIL || "ckriecss@gmail.com
 function getCreatorProfileDefaults(email) {
   const clean = email.trim().toLowerCase();
   if (clean === "ckriecss@gmail.com") {
-    return { id: "creador_general", nombre: "Ckriecs" };
+    return { id: "creador_general", nombre: "Cistek" };
   }
   if (clean === "ckriecs@gmail.com") {
-    return { id: "creador_ckriecs", nombre: "Ckriecs Principal" };
+    return { id: "creador_ckriecs", nombre: "Cistek Principal" };
   }
   return {
     id: `creador_${sanitizeIdentifier(clean)}`,
@@ -78818,7 +78818,7 @@ function syncMasterCreatorAccounts(passwordHash, forceOverwrite) {
       const created = {
         id: defaults.id,
         nombre: defaults.nombre,
-        nombreCompleto: "Ckriecs \xB7 Administrador General",
+        nombreCompleto: "Cistek \xB7 Administrador General",
         correo: email,
         passwordHash,
         role: "creador",
@@ -78840,8 +78840,12 @@ function syncMasterCreatorAccounts(passwordHash, forceOverwrite) {
         existing.correo = email;
         changed = true;
       }
-      if (existing.nombre === "Admin General") {
+      if (existing.nombre === "Admin General" || existing.nombre === "Ckriecs" || existing.nombre === "Ckriecs Principal") {
         existing.nombre = defaults.nombre;
+        changed = true;
+      }
+      if (existing.nombreCompleto === "Ckriecs \xB7 Administrador General") {
+        existing.nombreCompleto = "Cistek \xB7 Administrador General";
         changed = true;
       }
       if (passwordHash && (forceOverwrite || !existing.passwordHash)) {
@@ -78868,7 +78872,7 @@ function syncMasterCreatorAccounts(passwordHash, forceOverwrite) {
 }
 var startupEnvMasterPassword = process.env.MASTER_ADMIN_PASSWORD?.trim();
 if (startupEnvMasterPassword) {
-  syncMasterCreatorAccounts(hashPassword(startupEnvMasterPassword), true);
+  syncMasterCreatorAccounts(hashPassword(startupEnvMasterPassword), false);
 } else {
   const existingMasterUsers = loadCompanyUsers("master");
   const existingMasterComp = loadCompanies().find((c) => c.id === "master");
@@ -78880,10 +78884,10 @@ if (startupEnvMasterPassword) {
     syncMasterCreatorAccounts(existingHash, false);
   } else {
     const legacyAdmin = existingMasterUsers.find(
-      (u) => (u.id === "creador_general" || u.role === "creador") && u.nombre === "Admin General"
+      (u) => (u.id === "creador_general" || u.role === "creador") && (u.nombre === "Admin General" || u.nombre === "Ckriecs")
     );
     if (legacyAdmin) {
-      legacyAdmin.nombre = "Ckriecs";
+      legacyAdmin.nombre = "Cistek";
       saveUser("master", legacyAdmin);
       ensureMasterCompanyRecord(defaultCreatorEmail);
     }
@@ -79720,7 +79724,7 @@ app.post("/api/auth/user-login", (req, res) => {
   const cleanPass = password.trim();
   const user = findUserByIdentifier(companyId, identifier);
   const envMasterPass = process.env.MASTER_ADMIN_PASSWORD?.trim();
-  const validPass = Boolean(user) && (companyId === "master" && user.role === "creador" && envMasterPass ? verifyConstantTimeText(cleanPass, envMasterPass) : verifyPassword(cleanPass, user.passwordHash));
+  const validPass = Boolean(user) && (user.passwordHash ? verifyPassword(cleanPass, user.passwordHash) : companyId === "master" && user.role === "creador" && envMasterPass ? verifyConstantTimeText(cleanPass, envMasterPass) : false);
   if (!user || user.status === "baja" || !validPass) {
     res.status(401).json({ error: "Credenciales de empleado incorrectas" });
     return;
@@ -79750,82 +79754,56 @@ app.post("/api/auth/user-login", (req, res) => {
 app.post("/api/auth/direct-email-login", (req, res) => {
   const { correo, password } = req.body || {};
   if (typeof correo !== "string" || typeof password !== "string") {
-    res.status(400).json({ error: "Ingresa tu correo y contrase\xF1a." });
+    res.status(400).json({ error: "Ingresa tu correo o usuario y contrase\xF1a." });
     return;
   }
-  const cleanEmail = correo.trim().toLowerCase();
+  const cleanIdentifier = correo.trim().toLowerCase();
   const cleanPass = password.trim();
-  if (!cleanEmail || !cleanPass) {
-    res.status(400).json({ error: "Ingresa tu correo y contrase\xF1a." });
+  if (!cleanIdentifier || !cleanPass) {
+    res.status(400).json({ error: "Ingresa tu correo o usuario y contrase\xF1a." });
     return;
   }
-  if (isCreatorEmail(cleanEmail)) {
+  const masterUsersPre = loadCompanyUsers("master");
+  const creatorByName = masterUsersPre.find(
+    (u) => u.role === "creador" && u.nombre?.trim().toLowerCase() === cleanIdentifier
+  );
+  const isCreatorUsernameAlias = cleanIdentifier === "cistek" || cleanIdentifier === "cistek principal";
+  if (isCreatorEmail(cleanIdentifier) || Boolean(creatorByName) || isCreatorUsernameAlias) {
+    const masterComp = loadCompanies().find((c) => c.id === "master") || ensureMasterCompanyRecord(defaultCreatorEmail);
+    let masterUsers = masterUsersPre;
+    let creator = isCreatorEmail(cleanIdentifier) ? masterUsers.find(
+      (u) => u.role === "creador" && u.correo?.trim().toLowerCase() === cleanIdentifier
+    ) : creatorByName || masterUsers.find((u) => u.role === "creador" && u.id === "creador_general") || masterUsers.find((u) => u.role === "creador");
+    const storedHash = creator?.passwordHash || masterComp.passwordHash || masterUsers.find((u) => u.role === "creador" && Boolean(u.passwordHash))?.passwordHash || "";
     const envMasterPass = process.env.MASTER_ADMIN_PASSWORD?.trim();
-    if (envMasterPass) {
-      if (!verifyConstantTimeText(cleanPass, envMasterPass)) {
-        res.status(401).json({ error: "Correo o contrase\xF1a incorrectos." });
+    if (storedHash) {
+      if (!creator && isCreatorEmail(cleanIdentifier)) {
+        syncMasterCreatorAccounts(storedHash, false);
+        masterUsers = loadCompanyUsers("master");
+        creator = masterUsers.find(
+          (u) => u.role === "creador" && u.correo?.trim().toLowerCase() === cleanIdentifier
+        );
+      }
+      if (!creator || creator.status === "baja") {
+        res.status(403).json({ error: "Cuenta creadora inactiva." });
         return;
       }
-      const synced = syncMasterCreatorAccounts(hashPassword(envMasterPass), true);
-      const creator2 = synced.find((u) => u.correo?.trim().toLowerCase() === cleanEmail) || synced[0];
-      const masterComp2 = loadCompanies().find((c) => c.id === "master") || ensureMasterCompanyRecord(defaultCreatorEmail);
-      const sysCfg2 = loadJson(getCompanyFile("master", "config/sistema.json"), {});
-      const userToken2 = signToken({
-        type: "user",
-        companyId: "master",
-        userId: creator2.id,
-        username: creator2.nombre,
-        email: creator2.correo,
-        role: "creador"
-      });
-      res.json({
-        mode: "user",
-        token: userToken2,
-        company: {
-          id: masterComp2.id,
-          nombre: masterComp2.nombre,
-          correo: masterComp2.correo,
-          rfc: masterComp2.rfc,
-          fiscal: masterComp2.fiscal,
-          vencimiento: masterComp2.vencimiento,
-          status: masterComp2.status,
-          plan: masterComp2.plan || "Corporativo",
-          renta: masterComp2.renta,
-          modulos: masterComp2.modulos,
-          sys: sysCfg2
-        },
-        user: sanitizeUserPublic(creator2)
-      });
-      return;
-    }
-    if (!isMasterBootstrapped()) {
+      if (!verifyPassword(cleanPass, creator.passwordHash || storedHash)) {
+        res.status(401).json({ error: "Correo/usuario o contrase\xF1a incorrectos." });
+        return;
+      }
+    } else if (envMasterPass) {
+      if (!verifyConstantTimeText(cleanPass, envMasterPass)) {
+        res.status(401).json({ error: "Correo/usuario o contrase\xF1a incorrectos." });
+        return;
+      }
+      const synced = syncMasterCreatorAccounts(hashPassword(envMasterPass), false);
+      creator = (isCreatorEmail(cleanIdentifier) ? synced.find((u) => u.correo?.trim().toLowerCase() === cleanIdentifier) : synced.find((u) => u.nombre?.trim().toLowerCase() === cleanIdentifier)) || synced[0];
+    } else {
       res.status(401).json({
         error: "Las cuentas creadoras a\xFAn no tienen contrase\xF1a activada en este servidor. Config\xFArala una sola vez para activar ambos correos.",
         needsBootstrap: true
       });
-      return;
-    }
-    const masterComp = loadCompanies().find((c) => c.id === "master") || ensureMasterCompanyRecord(defaultCreatorEmail);
-    let masterUsers = loadCompanyUsers("master");
-    let creator = masterUsers.find(
-      (u) => u.role === "creador" && u.correo?.trim().toLowerCase() === cleanEmail
-    );
-    if (!creator || !creator.passwordHash) {
-      const siblingHash = masterComp.passwordHash || masterUsers.find((u) => u.role === "creador" && Boolean(u.passwordHash))?.passwordHash || "";
-      if (siblingHash) {
-        syncMasterCreatorAccounts(siblingHash, false);
-        masterUsers = loadCompanyUsers("master");
-        creator = masterUsers.find(
-          (u) => u.role === "creador" && u.correo?.trim().toLowerCase() === cleanEmail
-        );
-      }
-    }
-    if (!creator || creator.status === "baja") {
-      res.status(403).json({ error: "Cuenta creadora inactiva." });
-      return;
-    }
-    if (!verifyPassword(cleanPass, creator.passwordHash || masterComp.passwordHash)) {
-      res.status(401).json({ error: "Correo o contrase\xF1a incorrectos." });
       return;
     }
     const sysCfg = loadJson(getCompanyFile("master", "config/sistema.json"), {});
@@ -79862,7 +79840,7 @@ app.post("/api/auth/direct-email-login", (req, res) => {
   for (const comp of companies) {
     const users = loadCompanyUsers(comp.id);
     const matchedUser = users.find(
-      (u) => u.status !== "baja" && u.correo?.trim().toLowerCase() === cleanEmail && verifyPassword(cleanPass, u.passwordHash)
+      (u) => u.status !== "baja" && (Boolean(u.correo?.trim()) && u.correo.trim().toLowerCase() === cleanIdentifier || u.nombre?.trim().toLowerCase() === cleanIdentifier) && verifyPassword(cleanPass, u.passwordHash)
     );
     if (matchedUser) {
       if (comp.status === "inactivo") {
@@ -79908,7 +79886,7 @@ app.post("/api/auth/direct-email-login", (req, res) => {
     }
   }
   const compMatch = companies.find(
-    (c) => c.correo.trim().toLowerCase() === cleanEmail && verifyPassword(cleanPass, c.passwordHash)
+    (c) => c.correo.trim().toLowerCase() === cleanIdentifier && verifyPassword(cleanPass, c.passwordHash)
   );
   if (compMatch) {
     if (compMatch.status === "inactivo") {
@@ -79950,7 +79928,106 @@ app.post("/api/auth/direct-email-login", (req, res) => {
     });
     return;
   }
-  res.status(401).json({ error: "Correo o contrase\xF1a incorrectos." });
+  res.status(401).json({ error: "Correo/usuario o contrase\xF1a incorrectos." });
+});
+app.post("/api/auth/change-password", requireUserAuth, (req, res) => {
+  const companyId = req.auth.companyId;
+  const userId = req.auth.userId;
+  const { currentPassword, newPassword } = req.body || {};
+  if (typeof currentPassword !== "string" || typeof newPassword !== "string") {
+    res.status(400).json({ error: "Ingresa tu contrase\xF1a actual y la nueva contrase\xF1a." });
+    return;
+  }
+  const cleanCurrent = currentPassword.trim();
+  const cleanNew = newPassword.trim();
+  if (cleanNew.length < 6) {
+    res.status(400).json({ error: "La nueva contrase\xF1a debe tener al menos 6 caracteres." });
+    return;
+  }
+  const users = loadCompanyUsers(companyId);
+  const user = users.find((u) => u.id === userId || u.nombre === req.auth.username);
+  if (!user || user.status === "baja") {
+    res.status(404).json({ error: "Usuario no encontrado." });
+    return;
+  }
+  const envMasterPass = process.env.MASTER_ADMIN_PASSWORD?.trim();
+  const masterComp = companyId === "master" ? loadCompanies().find((c) => c.id === "master") : void 0;
+  const storedHash = user.passwordHash || masterComp?.passwordHash || "";
+  const currentOk = storedHash ? verifyPassword(cleanCurrent, storedHash) : companyId === "master" && user.role === "creador" && envMasterPass ? verifyConstantTimeText(cleanCurrent, envMasterPass) : false;
+  if (!currentOk) {
+    res.status(401).json({ error: "La contrase\xF1a actual no es correcta." });
+    return;
+  }
+  const newHash = hashPassword(cleanNew);
+  user.passwordHash = newHash;
+  saveUser(companyId, user);
+  if (companyId === "master" && user.role === "creador") {
+    syncMasterCreatorAccounts(newHash, true);
+  }
+  const audit = appendAudit(companyId, user.nombre, "Seguridad", "Cambi\xF3 su contrase\xF1a de acceso.");
+  broadcastToCompany(companyId, "actualizar_auditoria", audit);
+  res.json({ ok: true, message: "Contrase\xF1a actualizada correctamente." });
+});
+var GOOGLE_BRIDGE_TTL_MS = 5 * 60 * 1e3;
+var GOOGLE_BRIDGE_CODE_RE = /^[A-Za-z0-9_-]{8,64}$/;
+var googleBridgeSessions = /* @__PURE__ */ new Map();
+function pruneGoogleBridgeSessions() {
+  const now = Date.now();
+  for (const [k, v] of googleBridgeSessions.entries()) {
+    if (v.expiresAt <= now) googleBridgeSessions.delete(k);
+  }
+  if (googleBridgeSessions.size > 200) {
+    const oldestKey = googleBridgeSessions.keys().next().value;
+    if (oldestKey) googleBridgeSessions.delete(oldestKey);
+  }
+}
+app.post("/api/auth/google-browser/start", (req, res) => {
+  pruneGoogleBridgeSessions();
+  const { code } = req.body || {};
+  if (typeof code !== "string" || !GOOGLE_BRIDGE_CODE_RE.test(code.trim())) {
+    res.status(400).json({ error: "C\xF3digo de sesi\xF3n inv\xE1lido." });
+    return;
+  }
+  const cleanCode = code.trim();
+  googleBridgeSessions.set(cleanCode, { expiresAt: Date.now() + GOOGLE_BRIDGE_TTL_MS });
+  res.json({ ok: true, code: cleanCode });
+});
+app.post("/api/auth/google-browser/complete", (req, res) => {
+  pruneGoogleBridgeSessions();
+  const { code, accessToken } = req.body || {};
+  if (typeof code !== "string" || !GOOGLE_BRIDGE_CODE_RE.test(code.trim()) || typeof accessToken !== "string" || !accessToken.trim()) {
+    res.status(400).json({ error: "Datos de autorizaci\xF3n incompletos." });
+    return;
+  }
+  const cleanCode = code.trim();
+  const entry = googleBridgeSessions.get(cleanCode);
+  if (!entry || entry.expiresAt <= Date.now()) {
+    res.status(404).json({ error: "C\xF3digo expirado o no iniciado en este equipo." });
+    return;
+  }
+  entry.token = accessToken.trim();
+  googleBridgeSessions.set(cleanCode, entry);
+  res.json({ ok: true });
+});
+app.get("/api/auth/google-browser/poll/:code", (req, res) => {
+  pruneGoogleBridgeSessions();
+  const cleanCode = (req.params.code || "").trim();
+  if (!GOOGLE_BRIDGE_CODE_RE.test(cleanCode)) {
+    res.status(400).json({ ready: false, error: "C\xF3digo inv\xE1lido." });
+    return;
+  }
+  const entry = googleBridgeSessions.get(cleanCode);
+  if (!entry || entry.expiresAt <= Date.now()) {
+    res.json({ ready: false, expired: true });
+    return;
+  }
+  if (!entry.token) {
+    res.json({ ready: false });
+    return;
+  }
+  const token = entry.token;
+  googleBridgeSessions.delete(cleanCode);
+  res.json({ ready: true, accessToken: token });
 });
 app.post("/api/auth/google-login", async (req, res) => {
   const authHeader = req.headers.authorization;
@@ -79983,7 +80060,7 @@ app.post("/api/auth/google-login", async (req, res) => {
         creator = {
           id: defaults.id,
           nombre: defaults.nombre,
-          nombreCompleto: profile.name || "Ckriecs \xB7 Administrador General",
+          nombreCompleto: profile.name || "Cistek \xB7 Administrador General",
           correo: googleEmail,
           passwordHash: inheritedHash,
           role: "creador",
@@ -82984,10 +83061,17 @@ app.post("/api/admin/users", requireAdmin, (req, res) => {
   };
   const existing = idOriginal ? users.find((u) => u.id === idOriginal || u.nombre === idOriginal) : void 0;
   if (existing) {
+    const cleanEmail = (correo ?? existing.correo ?? "").trim().toLowerCase();
+    if (cleanEmail && users.some(
+      (u) => u.id !== existing.id && u.status !== "baja" && u.correo?.trim().toLowerCase() === cleanEmail
+    )) {
+      res.status(409).json({ error: "Ese correo Gmail ya est\xE1 vinculado a otro usuario activo" });
+      return;
+    }
     existing.nombre = nombre.trim();
     existing.role = assignedRole;
     existing.telefono = telefono ?? existing.telefono ?? "";
-    existing.correo = (correo ?? existing.correo ?? "").trim().toLowerCase();
+    existing.correo = cleanEmail;
     existing.direccion = direccion ?? existing.direccion ?? "";
     if (modulos) existing.modulos = clampModulos(modulos);
     if (password?.trim()) existing.passwordHash = hashPassword(password.trim());
@@ -83033,6 +83117,70 @@ app.post("/api/admin/users", requireAdmin, (req, res) => {
     const audit = appendAudit(companyId, actor, "Gesti\xF3n Usuarios", `Cre\xF3 al usuario: ${newUser.nombre}`);
     broadcastToCompany(companyId, "actualizar_auditoria", audit);
   }
+  const updated = loadCompanyUsers(companyId).filter((u) => u.status !== "baja");
+  broadcastToCompany(
+    companyId,
+    "usuarios_chat_actualizados",
+    updated.map((u) => ({ nombre: u.nombre, correo: u.correo, role: u.role, modulos: u.modulos }))
+  );
+  res.json(updated.map(sanitizeUserPublic));
+});
+app.post("/api/admin/users/:id/unlink-email", requireAdmin, (req, res) => {
+  const companyId = req.auth.companyId;
+  const actor = req.auth.username;
+  const users = loadCompanyUsers(companyId);
+  const target = users.find((u) => u.id === req.params.id || u.nombre === req.params.id);
+  if (!target) {
+    res.status(404).json({ error: "Usuario no encontrado" });
+    return;
+  }
+  if (target.role === "creador") {
+    res.status(400).json({ error: "No se puede desvincular el correo de una cuenta creadora." });
+    return;
+  }
+  const previousEmail = target.correo || "";
+  target.correo = "";
+  saveUser(companyId, target);
+  broadcastToUser(companyId, target.nombre, "usuario_actualizado", sanitizeUserPublic(target));
+  const audit = appendAudit(
+    companyId,
+    actor,
+    "Gesti\xF3n Usuarios",
+    `Desvincul\xF3 el correo (${previousEmail || "ninguno"}) de: ${target.nombre}`
+  );
+  broadcastToCompany(companyId, "actualizar_auditoria", audit);
+  const updated = loadCompanyUsers(companyId).filter((u) => u.status !== "baja");
+  broadcastToCompany(
+    companyId,
+    "usuarios_chat_actualizados",
+    updated.map((u) => ({ nombre: u.nombre, correo: u.correo, role: u.role, modulos: u.modulos }))
+  );
+  res.json(updated.map(sanitizeUserPublic));
+});
+app.post("/api/admin/users/:id/deactivate", requireAdmin, (req, res) => {
+  const companyId = req.auth.companyId;
+  const actor = req.auth.username;
+  const users = loadCompanyUsers(companyId);
+  const target = users.find((u) => u.id === req.params.id || u.nombre === req.params.id);
+  if (!target) {
+    res.status(404).json({ error: "Usuario no encontrado" });
+    return;
+  }
+  if (target.role === "creador" || target.id === req.auth?.userId) {
+    res.status(400).json({ error: "No puedes dar de baja tu propia cuenta activa ni al Creador General" });
+    return;
+  }
+  const previousEmail = target.correo || "";
+  target.status = "baja";
+  target.correo = "";
+  saveUser(companyId, target);
+  const audit = appendAudit(
+    companyId,
+    actor,
+    "Gesti\xF3n Usuarios",
+    `Dio de baja a ${target.nombre} y desvincul\xF3 correo (${previousEmail || "ninguno"})`
+  );
+  broadcastToCompany(companyId, "actualizar_auditoria", audit);
   const updated = loadCompanyUsers(companyId).filter((u) => u.status !== "baja");
   broadcastToCompany(
     companyId,

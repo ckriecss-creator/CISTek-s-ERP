@@ -6,11 +6,13 @@ import {
   CloudUpload,
   Download,
   HardDrive,
+  KeyRound,
   Server,
   Upload,
   Volume2,
   X,
 } from 'lucide-react';
+import { apiRequest } from '../lib/api';
 import { ServerQrPairing } from './ServerQrPairing';
 import {
   downloadPortableBackupFile,
@@ -148,6 +150,14 @@ export const PreferencesModal: React.FC<PreferencesModalProps> = ({
 
   const [saving, setSaving] = useState(false);
 
+  // Self-service password change
+  const [curPass, setCurPass] = useState('');
+  const [newPass, setNewPass] = useState('');
+  const [confirmPass, setConfirmPass] = useState('');
+  const [passBusy, setPassBusy] = useState(false);
+  const [passMsg, setPassMsg] = useState('');
+  const [passMsgOk, setPassMsgOk] = useState(true);
+
   // Desktop server settings & Google/portable backup
   const isDesktop = isElectronApp();
   const canManageBackup = Boolean(company && (role === 'admin' || role === 'creador'));
@@ -201,6 +211,11 @@ export const PreferencesModal: React.FC<PreferencesModalProps> = ({
     setBackupMsgOk(true);
     setConfirmCloudRestore(false);
     setPendingJsonFile(null);
+    setCurPass('');
+    setNewPass('');
+    setConfirmPass('');
+    setPassMsg('');
+    setPassMsgOk(true);
 
     const origin = getEffectiveServerOrigin();
     fetch(`${origin}/api/server-info`, { headers: getTunnelHeaders(origin) })
@@ -491,6 +506,41 @@ export const PreferencesModal: React.FC<PreferencesModalProps> = ({
       }
     } catch {
       // Ignore storage error
+    }
+  };
+
+  const handleChangeOwnPassword = async () => {
+    setPassMsg('');
+    if (!curPass.trim() || newPass.trim().length < 6) {
+      setPassMsgOk(false);
+      setPassMsg('Ingresa tu contraseña actual y una nueva de al menos 6 caracteres.');
+      return;
+    }
+    if (newPass.trim() !== confirmPass.trim()) {
+      setPassMsgOk(false);
+      setPassMsg('La nueva contraseña y su confirmación no coinciden.');
+      return;
+    }
+    setPassBusy(true);
+    try {
+      const res = await apiRequest<{ ok: boolean; message?: string }>('/api/auth/change-password', {
+        method: 'POST',
+        body: JSON.stringify({
+          currentPassword: curPass.trim(),
+          newPassword: newPass.trim(),
+        }),
+      });
+      setCurPass('');
+      setNewPass('');
+      setConfirmPass('');
+      setPassMsgOk(true);
+      setPassMsg(res.message || 'Contraseña actualizada correctamente.');
+      notify?.('Seguridad', 'Tu contraseña fue actualizada correctamente.');
+    } catch (err) {
+      setPassMsgOk(false);
+      setPassMsg((err as Error).message || 'No se pudo cambiar la contraseña.');
+    } finally {
+      setPassBusy(false);
     }
   };
 
@@ -1259,6 +1309,68 @@ export const PreferencesModal: React.FC<PreferencesModalProps> = ({
                   )}
                 </div>
               )}
+            </div>
+          )}
+
+          {/* CAMBIAR MI CONTRASEÑA */}
+          {company && (
+            <div className="space-y-2.5 border-t border-slate-200 pt-4 dark:border-slate-800">
+              <div className="flex items-center gap-2 text-blue-600 dark:text-blue-400">
+                <KeyRound className="h-4 w-4" />
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                  Cambiar mi Contraseña{username ? ` (${username})` : ''}
+                </h3>
+              </div>
+              <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-slate-950">
+                <input
+                  type="password"
+                  autoComplete="current-password"
+                  value={curPass}
+                  onChange={(e) => setCurPass(e.target.value)}
+                  placeholder="Contraseña actual"
+                  className="min-h-[40px] w-full rounded-lg border border-slate-200 bg-white px-3 text-xs dark:border-slate-700 dark:bg-slate-900"
+                />
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <input
+                    type="password"
+                    autoComplete="new-password"
+                    value={newPass}
+                    onChange={(e) => setNewPass(e.target.value)}
+                    placeholder="Nueva contraseña (mín. 6)"
+                    className="min-h-[40px] w-full rounded-lg border border-slate-200 bg-white px-3 text-xs dark:border-slate-700 dark:bg-slate-900"
+                  />
+                  <input
+                    type="password"
+                    autoComplete="new-password"
+                    value={confirmPass}
+                    onChange={(e) => setConfirmPass(e.target.value)}
+                    placeholder="Confirmar nueva"
+                    className="min-h-[40px] w-full rounded-lg border border-slate-200 bg-white px-3 text-xs dark:border-slate-700 dark:bg-slate-900"
+                  />
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    disabled={passBusy}
+                    onClick={() => void handleChangeOwnPassword()}
+                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-blue-600 px-3 text-xs font-bold text-white hover:bg-blue-700 disabled:opacity-60"
+                  >
+                    <KeyRound className="h-3.5 w-3.5" />
+                    <span>{passBusy ? 'Actualizando...' : 'Actualizar Contraseña'}</span>
+                  </button>
+                  {passMsg && (
+                    <span
+                      className={`text-[11px] font-semibold ${
+                        passMsgOk
+                          ? 'text-emerald-600 dark:text-emerald-400'
+                          : 'text-red-600 dark:text-red-400'
+                      }`}
+                    >
+                      {passMsg}
+                    </span>
+                  )}
+                </div>
+              </div>
             </div>
           )}
         </div>

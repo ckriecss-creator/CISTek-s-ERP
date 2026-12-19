@@ -16,9 +16,11 @@ import {
   Shield,
   Store,
   Trash2,
+  Unlink,
   Upload,
   UserPlus,
   Users,
+  UserX,
   Utensils,
   Volume2,
 } from 'lucide-react';
@@ -564,6 +566,39 @@ export const AdminModule: React.FC<AdminModuleProps> = ({
     }
   };
 
+  const unlinkUserEmail = async (targetUser: PublicUser) => {
+    try {
+      const updated = await apiRequest<PublicUser[]>(
+        `/api/admin/users/${encodeURIComponent(targetUser.id)}/unlink-email`,
+        { method: 'POST' }
+      );
+      setUsersList(updated);
+      notify(
+        'Gmail Desvinculado',
+        `Se quitó el correo de ${targetUser.nombre}. Seguirá entrando con su usuario y contraseña de empresa.`
+      );
+    } catch (err) {
+      notify('Error al desvincular', (err as Error).message);
+    }
+  };
+
+  const deactivateEmployee = async (targetUser: PublicUser) => {
+    try {
+      const updated = await apiRequest<PublicUser[]>(
+        `/api/admin/users/${encodeURIComponent(targetUser.id)}/deactivate`,
+        { method: 'POST' }
+      );
+      setUsersList(updated);
+      if (uEditId === targetUser.id) resetUserForm();
+      notify(
+        'Usuario Dado de Baja',
+        `${targetUser.nombre} fue dado de baja y su correo quedó desvinculado.`
+      );
+    } catch (err) {
+      notify('Error al dar de baja', (err as Error).message);
+    }
+  };
+
   const deleteEmployee = async (targetUser: PublicUser) => {
     try {
       const updated = await apiRequest<PublicUser[]>(
@@ -1102,15 +1137,35 @@ export const AdminModule: React.FC<AdminModuleProps> = ({
                     <Edit3 className="h-3.5 w-3.5" />
                     <span>Editar</span>
                   </button>
-                  {u.role !== 'creador' && u.id !== user.id && (
+                  {u.role !== 'creador' && Boolean(u.correo?.trim()) && (
                     <button
                       type="button"
-                      onClick={() => deleteEmployee(u)}
-                      title="Eliminar usuario"
-                      className="flex h-[38px] w-[38px] items-center justify-center rounded-xl border border-red-200 bg-white text-red-500 hover:bg-red-50 dark:border-red-900/40 dark:bg-slate-900 dark:hover:bg-red-950/30"
+                      onClick={() => void unlinkUserEmail(u)}
+                      title="Desvincular correo Gmail (mantiene usuario activo)"
+                      className="flex h-[38px] w-[38px] items-center justify-center rounded-xl border border-amber-300 bg-white text-amber-600 hover:bg-amber-50 dark:border-amber-800/60 dark:bg-slate-900 dark:text-amber-400 dark:hover:bg-amber-950/30"
                     >
-                      <Trash2 className="h-3.5 w-3.5" />
+                      <Unlink className="h-3.5 w-3.5" />
                     </button>
+                  )}
+                  {u.role !== 'creador' && u.id !== user.id && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => void deactivateEmployee(u)}
+                        title="Dar de baja y desvincular correo"
+                        className="flex h-[38px] w-[38px] items-center justify-center rounded-xl border border-orange-300 bg-white text-orange-600 hover:bg-orange-50 dark:border-orange-900/50 dark:bg-slate-900 dark:text-orange-400 dark:hover:bg-orange-950/30"
+                      >
+                        <UserX className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => deleteEmployee(u)}
+                        title="Eliminar usuario"
+                        className="flex h-[38px] w-[38px] items-center justify-center rounded-xl border border-red-200 bg-white text-red-500 hover:bg-red-50 dark:border-red-900/40 dark:bg-slate-900 dark:hover:bg-red-950/30"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </>
                   )}
                 </div>
               </div>

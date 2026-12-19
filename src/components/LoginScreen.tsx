@@ -4,6 +4,7 @@ import {
   ChevronDown,
   ChevronUp,
   Copy,
+  ExternalLink,
   KeyRound,
   Lock,
   Mail,
@@ -17,7 +18,14 @@ import {
 } from 'lucide-react';
 import { apiRequest, buildUploadUrl, setAuthToken, setCompanyToken } from '../lib/api';
 import { syncCompanyToCloud } from '../lib/cloudMirror';
-import { googleSignIn } from '../lib/googleAuth';
+import {
+  buildExternalGoogleRelayUrl,
+  canUseLocalhostGoogleCallback,
+  generateBridgeCode,
+  googleSignIn,
+  isGooglePopupUnsupportedError,
+  needsExternalGoogleBrowser,
+} from '../lib/googleAuth';
 import { isOfflineNetworkError } from '../lib/offlineSync';
 import {
   buildApiUrl,
@@ -110,9 +118,18 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onAuthenticated }) => 
   const [setupShowFiscal, setSetupShowFiscal] = useState(false);
   const [setupFiscal, setSetupFiscal] = useState<FiscalData>({});
 
-  // Direct email/password login on main entry
+  // Direct email/username + password login on main entry
   const [directEmail, setDirectEmail] = useState('');
   const [directPass, setDirectPass] = useState('');
+
+  // External browser Google Sign-In relay (PC localhost / .exe / Android APK)
+  const [bridgeOpen, setBridgeOpen] = useState(false);
+  const [bridgeCode, setBridgeCode] = useState('');
+  const [bridgeUrl, setBridgeUrl] = useState('');
+  const [bridgePasteToken, setBridgePasteToken] = useState('');
+  const [bridgeCopied, setBridgeCopied] = useState(false);
+  const [bridgePolling, setBridgePolling] = useState(false);
+  const bridgePollRef = useRef<number | null>(null);
 
   // Account & company creation (Google linking is inside user panel after sign-in)
   const [manNombre, setManNombre] = useState('');
@@ -387,13 +404,22 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onAuthenticated }) => 
     });
   };
 
-  const handleGoogleLogin = async () => {
-    setError('');
-    setSuccess('');
-    setSubmitting(true);
-    try {
-      const { user: gUser, accessToken } = await googleSignIn();
-      if (isNativeCapacitorLocalOrigin()) {
+  const stopBridgePolling = useCallback(() => {
+    if (bridgePollRef.current !== null) {
+      window.clearInterval(bridgePollRef.current);
+      bridgePollRef.current = null;
+    }
+    setBridgePolling(false);
+  }, []);
+
+  useEffect(() => () => stopBridgePolling(), [stopBridgePolling]);
+
+  const finishGoogleLogin = useCallback(
+    async (
+      accessToken: string,
+      gUser?: { email?: string | null; displayName?: string | null }
+    ) => {
+      if (isNativeCapacitorLocalOrigin() && gUser) {
         const boot = buildStandaloneBootstrap({
           email: gUser.email || undefined,
           userName: gUser.displayName || gUser.email?.split('@')[0] || 'Administrador',
@@ -432,6 +458,10 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onAuthenticated }) => 
         throw new Error(data?.error || 'Error al iniciar sesión con Google');
       }
 
+      stopBridgePolling();
+      setBridgeOpen(false);
+      setBridgePasteToken('');
+
       if (data.mode === 'user') {
         if (rememberDevice && data.company?.id !== 'master') {
           saveRememberedCompany(data.company);
@@ -468,8 +498,115 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onAuthenticated }) => 
         setFirstAdminEmail(data.company?.correo || '');
         setStep(data.needsFirstAdmin ? 'first_admin' : 'user_login');
       }
+    },
+    [
+      connectedCompany?.id,
+      onAuthenticated,
+      rememberDevice,
+      standaloneBizName,
+      standaloneMode,
+      stopBridgePolling,
+    ]
+  );
+
+  const startExternalGoogleBridge = useCallback(async () => {
+    stopBridgePolling();
+    const code = generateBridgeCode();
+    const url = buildExternalGoogleRelayUrl(code);
+    setBridgeCode(code);
+    setBridgeUrl(url);
+    setBridgeCopied(false);
+    setBridgeOpen(true);
+
+    if (canUseLocalhostGoogleCallback()) {
+      try {
+        await fetch(buildApiUrl('/api/auth/google-browser/start'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ code }),
+        });
+        setBridgePolling(true);
+        bridgePollRef.current = window.setInterval(() => {
+          void (async () => {
+            try {
+              const r = await fetch(
+                buildApiUrl(`/api/auth/google-browser/poll/${encodeURIComponent(code)}`)
+              );
+              if (!r.ok) return;
+              const d = (await r.json()) as {
+                ready?: boolean;
+                expired?: boolean;
+                accessToken?: string;
+              };
+              if (d.expired) {
+                stopBridgePolling();
+                return;
+              }
+              if (d.ready && d.accessToken) {
+                stopBridgePolling();
+                setSubmitting(true);
+                setError('');
+                try {
+                  await finishGoogleLogin(d.accessToken);
+                } catch (err) {
+                  setError((err as Error).message);
+                } finally {
+                  setSubmitting(false);
+                }
+              }
+            } catch {
+              // ignore transient poll errors
+            }
+          })();
+        }, 2500);
+      } catch {
+        setBridgePolling(false);
+      }
+    }
+  }, [finishGoogleLogin, stopBridgePolling]);
+
+  const handleSubmitBridgeToken = async () => {
+    const cleanToken = bridgePasteToken.trim();
+    if (!cleanToken) {
+      setError('Pega el código de sesión obtenido en Chrome o Brave.');
+      return;
+    }
+    setError('');
+    setSuccess('');
+    setSubmitting(true);
+    try {
+      await finishGoogleLogin(cleanToken);
     } catch (err) {
       setError((err as Error).message);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleCopyBridgeUrl = async () => {
+    if (!bridgeUrl) return;
+    try {
+      await navigator.clipboard.writeText(bridgeUrl);
+      setBridgeCopied(true);
+      window.setTimeout(() => setBridgeCopied(false), 2500);
+    } catch {
+      // ignore clipboard errors
+    }
+  };
+
+  const handleGoogleLogin = async () => {
+    setError('');
+    setSuccess('');
+    setSubmitting(true);
+    try {
+      const { user: gUser, accessToken } = await googleSignIn();
+      await finishGoogleLogin(accessToken, gUser);
+    } catch (err) {
+      const msg = (err as Error).message || 'Error al iniciar sesión con Google';
+      setError(msg);
+      if (isGooglePopupUnsupportedError(msg) && !bridgeOpen) {
+        void startExternalGoogleBridge();
+      }
     } finally {
       setSubmitting(false);
     }
@@ -1070,6 +1207,88 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onAuthenticated }) => 
 
             {renderGoogleButton('Iniciar Sesión con Google')}
 
+            {(needsExternalGoogleBrowser() || bridgeOpen) && (
+              <div className="space-y-2.5 rounded-xl border border-blue-500/30 bg-blue-500/5 p-3 text-left">
+                {!bridgeOpen ? (
+                  <button
+                    type="button"
+                    onClick={() => void startExternalGoogleBridge()}
+                    className="flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl border border-blue-500/40 bg-white px-3 text-xs font-bold text-blue-700 transition hover:bg-blue-50 dark:bg-slate-900 dark:text-blue-300 dark:hover:bg-slate-800"
+                  >
+                    <ExternalLink className="h-4 w-4 shrink-0" />
+                    <span>Abrir Google en Chrome / Brave (PC y Android)</span>
+                  </button>
+                ) : (
+                  <div className="space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-blue-700 dark:text-blue-300">
+                        Paso 1: Autorizar Google en Chrome / Brave
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          stopBridgePolling();
+                          setBridgeOpen(false);
+                        }}
+                        className="text-[11px] font-semibold text-slate-500 hover:text-slate-700 dark:text-slate-400"
+                      >
+                        Cerrar
+                      </button>
+                    </div>
+                    <p className="text-[11px] leading-snug text-slate-600 dark:text-slate-300">
+                      Abre el enlace en <strong>Chrome, Brave o Edge</strong>, inicia sesión con tu
+                      cuenta Google y regresa aquí
+                      {bridgePolling
+                        ? ' (entrarás automáticamente o pega el código abajo).'
+                        : ' y pega el código de sesión abajo.'}
+                    </p>
+                    <div className="flex flex-wrap gap-2">
+                      <a
+                        href={bridgeUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex min-h-[38px] flex-1 items-center justify-center gap-1.5 rounded-lg bg-blue-600 px-3 text-xs font-bold text-white hover:bg-blue-700"
+                      >
+                        <ExternalLink className="h-3.5 w-3.5" />
+                        <span>Abrir en Navegador</span>
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() => void handleCopyBridgeUrl()}
+                        className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                      >
+                        <Copy className="h-3.5 w-3.5" />
+                        <span>{bridgeCopied ? 'Copiado' : 'Copiar enlace'}</span>
+                      </button>
+                    </div>
+                    {bridgeCode && (
+                      <div className="rounded-lg border border-slate-200 bg-white/70 px-2.5 py-1.5 font-mono text-[10px] text-slate-500 dark:border-slate-800 dark:bg-slate-950/70 dark:text-slate-400">
+                        Sesión: {bridgeCode.slice(0, 12)}...
+                        {bridgePolling ? ' · Esperando respuesta automática...' : ''}
+                      </div>
+                    )}
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        value={bridgePasteToken}
+                        onChange={(e) => setBridgePasteToken(e.target.value)}
+                        placeholder="Pega el código de sesión de Google"
+                        className="min-h-[38px] min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-3 font-mono text-[11px] outline-none focus:border-blue-500 dark:border-slate-700 dark:bg-slate-950"
+                      />
+                      <button
+                        type="button"
+                        disabled={submitting || !bridgePasteToken.trim()}
+                        onClick={() => void handleSubmitBridgeToken()}
+                        className="min-h-[38px] shrink-0 rounded-lg bg-emerald-600 px-3 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
+                      >
+                        Entrar
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
             {isNativeCapacitorLocalOrigin() && (
               <div className="space-y-2 rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-3 text-left">
                 {!standaloneOpen ? (
@@ -1129,7 +1348,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onAuthenticated }) => 
             <div className="relative flex items-center py-1">
               <div className="flex-grow border-t border-slate-200 dark:border-slate-800" />
               <span className="mx-3 shrink-0 text-[11px] font-semibold uppercase tracking-wide text-slate-400">
-                o inicia sesión con correo
+                o entra con correo / usuario
               </span>
               <div className="flex-grow border-t border-slate-200 dark:border-slate-800" />
             </div>
@@ -1138,11 +1357,12 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onAuthenticated }) => 
               <div className="relative">
                 <Mail className="pointer-events-none absolute left-3.5 top-3.5 h-4 w-4 text-slate-400" />
                 <input
-                  type="email"
+                  type="text"
                   required
+                  autoComplete="username"
                   value={directEmail}
                   onChange={(e) => setDirectEmail(e.target.value)}
-                  placeholder="Correo electrónico"
+                  placeholder="Correo electrónico o Usuario (ej. Cistek)"
                   className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 pl-10 pr-3.5 text-sm outline-none focus:border-blue-500 dark:border-slate-700 dark:bg-slate-950"
                 />
               </div>
