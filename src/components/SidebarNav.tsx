@@ -5,7 +5,9 @@ import {
   BookOpen,
   Calendar,
   Cloud,
+  CloudDownload,
   Coffee,
+  Dumbbell,
   FolderOpen,
   Headset,
   LayoutDashboard,
@@ -49,6 +51,7 @@ interface SidebarNavProps {
   onOpenBreak: () => void;
   onOpenHelpdesk: () => void;
   onLogout: () => void;
+  canManageUpdates?: boolean;
 }
 
 const DAYS = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
@@ -73,6 +76,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
   onOpenBreak,
   onOpenHelpdesk,
   onLogout,
+  canManageUpdates = false,
 }) => {
   const [collapsed, setCollapsed] = useState(false);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
@@ -113,27 +117,45 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
     inventario_compras: false,
   };
 
-  const todayStr = new Date().toISOString().slice(0, 10);
-  const hasRentedPos =
-    company.id === 'master' ||
-    (company.rentas?.punto_venta
-      ? company.rentas.punto_venta.activo &&
-        (!company.rentas.punto_venta.vencimiento || company.rentas.punto_venta.vencimiento >= todayStr)
-      : Boolean(cMods.punto_venta));
-  const hasRentedRest =
-    company.id === 'master' ||
-    (company.rentas?.restaurante
-      ? company.rentas.restaurante.activo &&
-        (!company.rentas.restaurante.vencimiento || company.rentas.restaurante.vencimiento >= todayStr)
-      : Boolean(cMods.restaurante));
+  const isGymCompany = Boolean(
+    company.id === 'master' || cMods.gimnasio || company.renta?.gimnasio?.activa
+  );
+
+  const isPureGymMember = Boolean(
+    isGymCompany &&
+      !isAdmin &&
+      uMods.gimnasio_cliente &&
+      !uMods.gimnasio_coach &&
+      !uMods.ventas &&
+      !uMods.inventario_compras &&
+      !uMods.restaurante_meseros &&
+      !uMods.restaurante_cocina
+  );
 
   const hasPosAccess =
-    hasRentedPos &&
+    !isPureGymMember &&
+    cMods.punto_venta &&
     (isAdmin ||
       user.role === 'usuario/ventas' ||
       uMods.punto_venta ||
       uMods.ventas ||
       uMods.inventario_compras);
+
+  const hasRestAccess =
+    !isPureGymMember &&
+    cMods.restaurante &&
+    (isAdmin ||
+      uMods.restaurante ||
+      uMods.restaurante_meseros ||
+      uMods.restaurante_cocina ||
+      uMods.restaurante_caja);
+
+  const hasGymAccess =
+    isGymCompany &&
+    (isAdmin ||
+      Boolean(uMods.gimnasio) ||
+      Boolean(uMods.gimnasio_coach) ||
+      Boolean(uMods.gimnasio_cliente));
 
   const rawNavItems: NavItemDef[] = [
     {
@@ -141,8 +163,16 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
       label: 'Dashboard Operativo',
       shortLabel: 'Inicio',
       icon: LayoutDashboard,
-      visible: true,
+      visible: !isPureGymMember,
       pcColorClass: 'text-slate-400',
+    },
+    {
+      key: 'gimnasio',
+      label: isPureGymMember ? 'Mi Gimnasio y Rutinas' : 'Gimnasio & Socios',
+      shortLabel: 'Gimnasio',
+      icon: Dumbbell,
+      visible: hasGymAccess,
+      pcColorClass: 'text-cyan-400',
     },
     {
       key: 'usuario',
@@ -157,7 +187,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
       label: 'Almacén Archivos',
       shortLabel: 'Archivos',
       icon: FolderOpen,
-      visible: cMods.archivos && (uMods.archivos || isAdmin),
+      visible: !isPureGymMember && cMods.archivos && (uMods.archivos || isAdmin),
       pcColorClass: 'text-orange-400',
     },
     {
@@ -170,10 +200,10 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
     },
     {
       key: 'restaurante',
-      label: hasRentedRest && !hasRentedPos ? 'Restaurante & POS' : 'Restaurante & Menú',
-      shortLabel: hasRentedRest && !hasRentedPos ? 'Rest./POS' : 'Cocina',
+      label: 'Restaurante & Menú',
+      shortLabel: 'Cocina',
       icon: Utensils,
-      visible: hasRentedRest && (uMods.restaurante || isAdmin),
+      visible: Boolean(hasRestAccess),
       pcColorClass: 'text-red-400',
     },
     {
@@ -199,6 +229,14 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
       icon: Settings,
       visible: isAdmin && cMods.configuracion,
       pcColorClass: 'text-green-400',
+    },
+    {
+      key: 'actualizaciones',
+      label: 'Actualizaciones',
+      shortLabel: 'Updates',
+      icon: CloudDownload,
+      visible: canManageUpdates,
+      pcColorClass: 'text-sky-400',
     },
   ];
   const navItems = rawNavItems.filter((item) => item.visible);
@@ -261,6 +299,12 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
           >
             <Menu className="h-5 w-5" />
           </button>
+          <img
+            src={sys.logo ? buildUploadUrl(company.id, sys.logo) : '/cistek-logo.png'}
+            alt={company.nombre}
+            className="h-9 w-9 shrink-0 rounded-lg object-cover shadow-xs"
+            referrerPolicy="no-referrer"
+          />
           <span className="truncate text-sm font-bold text-slate-900 dark:text-white">
             {company.nombre}
           </span>
@@ -533,8 +577,8 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
                 <img
                   src={buildUploadUrl(company.id, sys.logo)}
                   alt={company.nombre}
-                  className={`object-contain drop-shadow-xs ${
-                    collapsed ? 'max-h-10 max-w-[46px]' : 'max-h-16 max-w-full'
+                  className={`rounded-xl object-contain drop-shadow-xs ${
+                    collapsed ? 'h-11 w-11' : 'h-16 w-16'
                   }`}
                   referrerPolicy="no-referrer"
                 />
@@ -545,17 +589,12 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
                   className="flex flex-col items-center justify-center gap-1.5 text-center"
                 >
                   <img
-                    src="/company-logo.png"
-                    alt="CISTek's"
-                    className={`object-cover shadow-xs ${
-                      collapsed ? 'h-10 w-10 rounded-xl' : 'h-16 w-16 rounded-2xl'
+                    src="/cistek-logo.png"
+                    alt="CISTek's ERP"
+                    className={`rounded-xl object-cover shadow-sm transition-all ${
+                      collapsed ? 'h-11 w-11' : 'h-20 w-20'
                     }`}
                   />
-                  {!collapsed && (
-                    <span className="text-lg font-black tracking-wide text-slate-900 dark:text-white">
-                      CISTek&apos;s
-                    </span>
-                  )}
                 </button>
               )}
             </div>
@@ -596,7 +635,15 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
 
           {/* .nav-scroll */}
           <nav className="flex-1 space-y-1 overflow-y-auto py-3">
-            {renderDesktopNavBtn('inicio', 'Dashboard Operativo', LayoutDashboard, 'text-slate-500 dark:text-slate-300')}
+            {!isPureGymMember &&
+              renderDesktopNavBtn('inicio', 'Dashboard Operativo', LayoutDashboard, 'text-slate-500 dark:text-slate-300')}
+            {hasGymAccess &&
+              renderDesktopNavBtn(
+                'gimnasio',
+                isPureGymMember ? 'Mi Gimnasio y Rutinas' : 'Gimnasio & Socios',
+                Dumbbell,
+                'text-cyan-500 dark:text-cyan-400'
+              )}
             {renderDesktopNavBtn('usuario', 'Mi Panel Usuario', UserCircle, 'text-amber-500 dark:text-yellow-400')}
 
             <button
@@ -614,16 +661,18 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
             <div className="my-2 border-b border-slate-200 dark:border-white/10" />
 
             {navItems
-              .filter((i) => !['inicio', 'usuario', 'contabilidad', 'admin'].includes(i.key))
+              .filter((i) => !['inicio', 'gimnasio', 'usuario', 'contabilidad', 'admin', 'actualizaciones'].includes(i.key))
               .map((item) => renderDesktopNavBtn(item.key, item.label, item.icon, item.pcColorClass))}
 
-            {isAdmin && (cMods.contabilidad || cMods.configuracion) && (
+            {(isAdmin && (cMods.contabilidad || cMods.configuracion) || canManageUpdates) && (
               <>
                 <div className="my-2 border-b border-slate-200 dark:border-white/10" />
-                {cMods.contabilidad &&
+                {isAdmin && cMods.contabilidad &&
                   renderDesktopNavBtn('contabilidad', 'Contabilidad', BookOpen, 'text-emerald-500 dark:text-emerald-400')}
-                {cMods.configuracion &&
+                {isAdmin && cMods.configuracion &&
                   renderDesktopNavBtn('admin', 'Configuración', Settings, 'text-green-600 dark:text-green-400')}
+                {canManageUpdates &&
+                  renderDesktopNavBtn('actualizaciones', 'Actualizaciones', CloudDownload, 'text-sky-500 dark:text-sky-400')}
               </>
             )}
 

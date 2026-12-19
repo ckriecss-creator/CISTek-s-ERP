@@ -1,34 +1,50 @@
 export type UserRole = 'creador' | 'admin' | 'usuario/ventas' | 'user';
 
-export type UserPuesto =
-  | 'admin'
-  | 'general'
-  | 'tienda_ventas'
-  | 'tienda_inventario'
-  | 'restaurante_mesero'
-  | 'restaurante_cocina'
-  | 'restaurante_caja';
+export type RentActivityMode = 'tienda' | 'restaurante' | 'gimnasio' | 'ambas' | 'personalizada';
+
+export interface ActivityBilling {
+  activa: boolean;
+  monto: number;
+  pagado: boolean;
+  vencimiento?: string;
+}
+
+export interface FiscalData {
+  rfc?: string;
+  razonSocial?: string;
+  regimenFiscal?: string;
+  codigoPostal?: string;
+  direccionFiscal?: string;
+  usoCfdi?: string;
+}
+
+export interface CompanyRentConfig {
+  modo: RentActivityMode;
+  tienda: ActivityBilling;
+  restaurante: ActivityBilling;
+  gimnasio?: ActivityBilling;
+}
 
 export interface ModulePermissions {
   archivos: boolean;
   punto_venta: boolean;
   restaurante: boolean;
+  gimnasio?: boolean;
   contabilidad: boolean;
   configuracion: boolean;
   ventas?: boolean;
   inventario_compras?: boolean;
+  restaurante_meseros?: boolean;
+  restaurante_cocina?: boolean;
+  restaurante_caja?: boolean;
+  gimnasio_coach?: boolean;
+  gimnasio_cliente?: boolean;
 }
 
-export interface ModuleSubscription {
-  activo: boolean;
-  vencimiento?: string; // YYYY-MM-DD
-  plan?: string;
-  precioMensual?: number;
-}
-
-export interface CompanyRentas {
-  punto_venta?: ModuleSubscription;
-  restaurante?: ModuleSubscription;
+export interface CustomSoundEntry {
+  name: string;
+  dataUrl?: string;
+  filename?: string;
 }
 
 export interface UserPreferences {
@@ -38,18 +54,21 @@ export interface UserPreferences {
   chat_snd?: string;
   font?: string;
   formato_hora?: '12' | '24';
-  notif_duration?: number; // seconds, default 10
-  sound_alert?: string;
-  sound_urgent?: string;
-  sound_calendar?: string;
-  sound_chat?: string;
+  notif_duration?: number; // seconds, default 10 (0 = hasta cerrar)
+  alert_sound?: string; // catalog id or 'custom:alert'
+  calendar_sound?: string; // catalog id or 'custom:calendar'
+  chat_sound?: string; // catalog id or 'custom:chat'
+  custom_sounds?: Record<string, CustomSoundEntry>;
 }
 
 export interface PostItNote {
   id: string;
+  clientTxId?: string;
   asunto: string;
   info: string;
   fecha: string;
+  creado_por?: string;
+  origen_ia?: boolean;
 }
 
 export interface PublicUser {
@@ -58,7 +77,6 @@ export interface PublicUser {
   nombreCompleto?: string;
   correo: string;
   role: UserRole;
-  puesto?: UserPuesto;
   telefono?: string;
   direccion?: string;
   status: 'activo' | 'baja';
@@ -72,13 +90,14 @@ export interface PublicCompany {
   nombre: string;
   correo: string;
   rfc?: string;
+  fiscal?: FiscalData;
   almacenaje?: number;
   vencimiento: string;
   status?: 'activo' | 'inactivo';
   plan?: string;
   createdViaGoogle?: boolean;
+  renta?: CompanyRentConfig;
   modulos: ModulePermissions;
-  rentas?: CompanyRentas;
   sys?: SystemConfig;
 }
 
@@ -89,10 +108,16 @@ export interface SystemConfig {
   logo?: string;
   fondo_estacional?: string;
   hora_limpieza?: string;
+  default_alert_sound?: string;
+  default_calendar_sound?: string;
+  default_chat_sound?: string;
+  default_notif_duration?: number;
+  gym_apk_url?: string;
 }
 
 export interface AlertItem {
   id: string;
+  clientTxId?: string;
   emisor: string;
   destinatarios: string[];
   asunto: string;
@@ -101,6 +126,8 @@ export interface AlertItem {
   adjunto?: string;
   hora: string;
   fecha_creacion: string;
+  fecha_limite?: string;
+  origen_ia?: boolean;
   aceptado_por: string | null;
   hora_aceptado?: string;
   fecha_aceptado?: string;
@@ -118,8 +145,19 @@ export interface CustomAlertButton {
   sonido?: string;
 }
 
+export interface ChatAiActionSummary {
+  id: string;
+  kind: 'task' | 'postit' | 'calendar' | 'gym_routine' | 'gym_schedule';
+  title: string;
+  targetUsers: string[];
+  createdBy: string;
+  when?: string;
+  privateOnly: boolean;
+}
+
 export interface ChatMessage {
   id: string;
+  clientTxId?: string;
   ts: number;
   emisor: string;
   destino: string;
@@ -130,15 +168,22 @@ export interface ChatMessage {
   fecha: string;
   leido: boolean;
   oculto_para: string[];
+  aiActions?: ChatAiActionSummary[];
+  pending?: boolean;
 }
 
 export interface CalendarEvent {
   id: string;
+  clientTxId?: string;
   fecha_hora: string;
   descripcion: string;
   usuarios_asignados: string[];
   completada: boolean;
   creado_por: string;
+  sonido?: string;
+  notificado?: boolean;
+  origen_ia?: boolean;
+  rutina_id?: string;
 }
 
 export interface StorageFileItem {
@@ -356,11 +401,99 @@ export interface BreakStatus {
   hora_salida: string;
 }
 
+export interface GymPromotion {
+  id: string;
+  nombre: string;
+  tipo: 'team' | 'multi_pago' | 'descuento_plazo' | 'general';
+  personasIncluidas: number;
+  mesesIncluidos: number;
+  aniosIncluidos: number;
+  descuentoPorcentaje: number;
+  precioPromocional: number;
+  numeroPagosPermitidos: number;
+  descripcion: string;
+  activa: boolean;
+}
+
+export interface GymExerciseItem {
+  nombre: string;
+  grupoMuscular: string;
+  series: string;
+  repeticiones: string;
+  descanso: string;
+  notas?: string;
+}
+
+export interface GymRoutineVisualSpec {
+  poseKey: 'bench_press' | 'squat' | 'deadlift' | 'pullup' | 'plank' | 'cardio' | 'dumbbell' | 'stretch';
+  muscleFocus: string;
+  accentHex: string;
+  coachTips: string[];
+  visualSummary: string;
+}
+
+export interface GymRoutine {
+  id: string;
+  titulo: string;
+  categoria: string;
+  nivel: 'Principiante' | 'Intermedio' | 'Avanzado';
+  descripcion: string;
+  ejercicios: GymExerciseItem[];
+  imagenes: string[];
+  visualSpec?: GymRoutineVisualSpec;
+  creadoPor: string;
+  fechaCreacion: string;
+}
+
+export interface GymPaymentEntry {
+  id: string;
+  fecha: string;
+  monto: number;
+  metodoPago: string;
+  concepto: string;
+  cobradoPor: string;
+}
+
+export interface GymMembership {
+  id: string;
+  nombre: string;
+  usuarioVinculado?: string;
+  telefono?: string;
+  correo?: string;
+  coachAsignado?: string;
+  planTipo: 'Mensual' | 'Anual' | 'Personalizado';
+  mesesPagados: number;
+  aniosPagados: number;
+  fechaInicio: string;
+  fechaVencimiento: string;
+  promocionId?: string;
+  promocionNombre?: string;
+  personasTeam: string[];
+  montoTotal: number;
+  montoPagado: number;
+  pagos: GymPaymentEntry[];
+  rutinaIds: string[];
+  notas?: string;
+}
+
+export interface GymVisitRecord {
+  id: string;
+  memberId: string;
+  memberName: string;
+  usuarioVinculado?: string;
+  fecha: string;
+  hora: string;
+  rutinaId?: string;
+  rutinaTitulo?: string;
+  notas?: string;
+  registradoPor: string;
+}
+
 export interface BootstrapData {
   company: PublicCompany;
   me: PublicUser;
   sys: SystemConfig;
-  usuarios: Array<{ nombre: string; correo: string; role: UserRole }>;
+  usuarios: Array<{ nombre: string; correo: string; role: UserRole; modulos?: ModulePermissions }>;
   onlineUsers: string[];
   breaks: Record<string, BreakStatus>;
   alertas: AlertItem[];
@@ -384,6 +517,10 @@ export interface BootstrapData {
   pedidosRestaurante: RestaurantOrder[];
   menuDia: DayMenu;
   helpdesk: HelpdeskTicket[];
+  gymMembers?: GymMembership[];
+  gymPromos?: GymPromotion[];
+  gymRoutines?: GymRoutine[];
+  gymVisits?: GymVisitRecord[];
 }
 
 export type ModuleKey =
@@ -392,6 +529,8 @@ export type ModuleKey =
   | 'archivos'
   | 'punto_venta'
   | 'restaurante'
+  | 'gimnasio'
   | 'calendario'
   | 'contabilidad'
-  | 'admin';
+  | 'admin'
+  | 'actualizaciones';

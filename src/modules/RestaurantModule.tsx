@@ -17,6 +17,7 @@ import { apiRequest, buildUploadUrl } from '../lib/api';
 import type {
   DayMenu,
   DishOrderItem,
+  ModulePermissions,
   ProductItem,
   PublicCompany,
   RestaurantOrder,
@@ -27,6 +28,7 @@ import type {
 interface RestaurantModuleProps {
   company: PublicCompany;
   role: UserRole;
+  modulos?: ModulePermissions;
   inventario: ProductItem[];
   mesas: RestaurantTable[];
   pedidos: RestaurantOrder[];
@@ -39,6 +41,7 @@ type RestTab = 'meseros' | 'cocina' | 'menu_digital';
 export const RestaurantModule: React.FC<RestaurantModuleProps> = ({
   company,
   role,
+  modulos,
   inventario,
   mesas,
   pedidos,
@@ -46,7 +49,13 @@ export const RestaurantModule: React.FC<RestaurantModuleProps> = ({
   notify,
 }) => {
   const isAdmin = role === 'admin' || role === 'creador';
-  const [activeTab, setActiveTab] = useState<RestTab>('meseros');
+  const canMeseros = isAdmin || (modulos?.restaurante_meseros ?? modulos?.restaurante ?? true);
+  const canCocina = isAdmin || (modulos?.restaurante_cocina ?? modulos?.restaurante ?? true);
+  const canCaja = isAdmin || (modulos?.restaurante_caja ?? modulos?.restaurante ?? true);
+
+  const [activeTab, setActiveTab] = useState<RestTab>(() =>
+    canMeseros ? 'meseros' : canCocina ? 'cocina' : 'menu_digital'
+  );
 
   // Meseros state
   const [selectedTableId, setSelectedTableId] = useState<string>(mesas[0]?.id || '');
@@ -205,30 +214,34 @@ export const RestaurantModule: React.FC<RestaurantModuleProps> = ({
     <div className="space-y-5">
       {/* SUB-TABS */}
       <div className="flex flex-wrap gap-2">
-        <button
-          type="button"
-          onClick={() => setActiveTab('meseros')}
-          className={`flex min-h-[44px] items-center gap-2 rounded-xl px-4 text-xs font-semibold ${
-            activeTab === 'meseros'
-              ? 'bg-blue-600 text-white'
-              : 'border border-slate-200 bg-white text-slate-700 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300'
-          }`}
-        >
-          <Utensils className="h-4 w-4" />
-          <span>Meseros / Mesas</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => setActiveTab('cocina')}
-          className={`flex min-h-[44px] items-center gap-2 rounded-xl px-4 text-xs font-semibold ${
-            activeTab === 'cocina'
-              ? 'bg-blue-600 text-white'
-              : 'border border-slate-200 bg-white text-slate-700 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300'
-          }`}
-        >
-          <ChefHat className="h-4 w-4" />
-          <span>Cocina KDS ({pedidos.length})</span>
-        </button>
+        {canMeseros && (
+          <button
+            type="button"
+            onClick={() => setActiveTab('meseros')}
+            className={`flex min-h-[44px] items-center gap-2 rounded-xl px-4 text-xs font-semibold ${
+              activeTab === 'meseros'
+                ? 'bg-blue-600 text-white'
+                : 'border border-slate-200 bg-white text-slate-700 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300'
+            }`}
+          >
+            <Utensils className="h-4 w-4" />
+            <span>Meseros / Mesas</span>
+          </button>
+        )}
+        {canCocina && (
+          <button
+            type="button"
+            onClick={() => setActiveTab('cocina')}
+            className={`flex min-h-[44px] items-center gap-2 rounded-xl px-4 text-xs font-semibold ${
+              activeTab === 'cocina'
+                ? 'bg-blue-600 text-white'
+                : 'border border-slate-200 bg-white text-slate-700 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300'
+            }`}
+          >
+            <ChefHat className="h-4 w-4" />
+            <span>Cocina KDS ({pedidos.length})</span>
+          </button>
+        )}
         <button
           type="button"
           onClick={() => setActiveTab('menu_digital')}
@@ -491,14 +504,16 @@ export const RestaurantModule: React.FC<RestaurantModuleProps> = ({
                       <Printer className="h-4 w-4" />
                       <span>Imprimir Cuenta</span>
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => setPayModalTable(selectedTable)}
-                      className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-600 text-xs font-bold text-white hover:bg-emerald-700"
-                    >
-                      <CheckCircle2 className="h-4 w-4" />
-                      <span>Cobrar Mesa</span>
-                    </button>
+                    {canCaja && (
+                      <button
+                        type="button"
+                        onClick={() => setPayModalTable(selectedTable)}
+                        className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-600 text-xs font-bold text-white hover:bg-emerald-700"
+                      >
+                        <CheckCircle2 className="h-4 w-4" />
+                        <span>Cobrar Mesa</span>
+                      </button>
+                    )}
                   </div>
                 </div>
               )}

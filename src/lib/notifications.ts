@@ -1,18 +1,19 @@
+import { Capacitor } from '@capacitor/core';
+import { LocalNotifications } from '@capacitor/local-notifications';
+import type { UserPreferences } from '../types/erp';
 import {
-  DEFAULT_SOUND_BY_CATEGORY,
-  getSharedAudioContext,
-  playSoundForCategory,
-  type SoundCategory,
+  DEFAULT_ALERT_SOUND_ID,
+  DEFAULT_CALENDAR_SOUND_ID,
+  DEFAULT_CHAT_SOUND_ID,
+  getOrCreateAudioContext,
+  playCatalogSound,
 } from './soundCatalog';
 
-export type AlertPriority = 'Alta' | 'Media' | 'Baja' | 'chat' | 'calendar';
+export type AlertPriority = 'Alta' | 'Media' | 'Baja' | 'chat' | 'calendario';
 
 interface ExtendedNotificationOptions extends NotificationOptions {
   vibrate?: number[];
   renotify?: boolean;
-  timestamp?: number;
-  silent?: boolean;
-  data?: Record<string, unknown>;
 }
 
 interface WakeLockSentinelLike {
@@ -21,25 +22,52 @@ interface WakeLockSentinelLike {
   addEventListener?: (type: string, listener: () => void) => void;
 }
 
-interface DesktopBridge {
-  isDesktop?: boolean;
-  platform?: string;
-  showNotification?: (payload: {
-    title: string;
-    body: string;
-    durationSeconds: number;
-    urgent?: boolean;
-  }) => void;
-}
-
 let wakeLockSentinel: WakeLockSentinelLike | null = null;
 let desiredWakeLock = false;
+let channelsInitialized = false;
+let nativeNotifSeq = 100;
+let cachedAndroidPermission: NotificationPermission = 'default';
 
-export const DEFAULT_NOTIFICATION_DURATION_SECONDS = 10;
+export interface DesktopSettings {
+  minimizeToTray: boolean;
+  autoStart: boolean;
+  backupOnQuit: boolean;
+}
+
+declare global {
+  interface Window {
+    cistekDesktop?: {
+      isDesktop?: boolean;
+      platform?: string;
+      notifyNative?: (opts: { title: string; body: string; urgent?: boolean; durationSec?: number; silent?: boolean }) => void;
+      showNotification?: (opts: { title: string; body: string; urgent?: boolean; durationSec?: number; silent?: boolean }) => void;
+      openExternal?: (url: string) => Promise<boolean> | void;
+      getInfo?: () => Promise<{ serverUrl?: string; logPath?: string; dataDir?: string; version?: string }>;
+      retryBoot?: () => void;
+      getDesktopSettings?: () => Promise<DesktopSettings>;
+      setDesktopSettings?: (partial: Partial<DesktopSettings>) => Promise<DesktopSettings>;
+      quitApp?: (opts?: { skipBackup?: boolean }) => Promise<{ ok: boolean }>;
+      onBeforeQuitBackup?: (callback: () => void) => () => void;
+      notifyBeforeQuitDone?: () => void;
+    };
+  }
+}
+
+export function isNativeAndroid(): boolean {
+  try {
+    return Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
+  } catch {
+    return false;
+  }
+}
+
+export function isElectronDesktop(): boolean {
+  return typeof window !== 'undefined' && Boolean(window.cistekDesktop?.isDesktop);
+}
 
 export function getVibrationPattern(priority: AlertPriority): number[] {
-  if (priority === 'Alta') return [350, 120, 350, 120, 550];
-  if (priority === 'calendar') return [280, 100, 280, 100, 360];
+  if (priority === 'Alta') return [350, 110, 350, 110, 520];
+  if (priority === 'calendario') return [260, 90, 260, 90, 320];
   if (priority === 'Media') return [220, 100, 220];
   return [140, 70, 140];
 }
@@ -54,28 +82,96 @@ export function vibrateDevice(priority: AlertPriority = 'Media'): void {
   }
 }
 
-export function resolveSoundCategory(priority: AlertPriority): SoundCategory {
-  if (priority === 'Alta') return 'urgent';
-  if (priority === 'calendar') return 'calendar';
-  if (priority === 'chat') return 'chat';
-  return 'alert';
+export function resolveSoundIdForEvent(
+  kind: 'alert' | 'calendar' | 'chat',
+  explicitSound?: string,
+  prefs?: UserPreferences
+): string {
+  if (explicitSound && explicitSound.trim()) {
+    return explicitSound.trim();
+  }
+  if (kind === 'calendar') {
+    return prefs?.calendar_sound || DEFAULT_CALENDAR_SOUND_ID;
+  }
+  if (kind === 'chat') {
+    return prefs?.chat_sound || DEFAULT_CHAT_SOUND_ID;
+  }
+  return prefs?.alert_sound || DEFAULT_ALERT_SOUND_ID;
 }
 
 export function playAlertTone(
   priority: AlertPriority = 'Media',
-  opts?: { soundId?: string; userId?: string }
+  explicitSound?: string,
+  prefs?: UserPreferences
 ): void {
-  const category = resolveSoundCategory(priority);
-  playSoundForCategory({
-    category,
-    soundId: opts?.soundId || DEFAULT_SOUND_BY_CATEGORY[category],
-    userId: opts?.userId,
-  });
+  const kind =
+    priority === 'calendario' ? 'calendar' : priority === 'chat' ? 'chat' : 'alert';
+  const soundId = resolveSoundIdForEvent(kind, explicitSound, prefs);
+  playCatalogSound(soundId, prefs?.custom_sounds);
+}
+
+export async function ensureAndroidNotificationChannels(): Promise<void> {
+  if (!isNativeAndroid() || channelsInitialized) return;
+  try {
+    await LocalNotifications.createChannel({
+      id: 'cistek_alertas',
+      name: 'Alertas Operativas CISTek',
+      description: 'Alertas urgentes y asignaciones visibles en pantalla bloqueada',
+      importance: 5,
+      visibility: 1,
+      vibration: true,
+      lights: true,
+      lightColor: '#2563eb',
+    });
+    await LocalNotifications.createChannel({
+      id: 'cistek_calendario',
+      name: 'Recordatorios de Calendario',
+      description: 'Alarmas de tareas y eventos programados en calendario',
+      importance: 5,
+      visibility: 1,
+      vibration: true,
+      lights: true,
+      lightColor: '#f59e0b',
+    });
+    await LocalNotifications.createChannel({
+      id: 'cistek_chat',
+      name: 'Mensajes y Chat CISTek',
+      description: 'Mensajes generales y privados con nombre de usuario',
+      importance: 4,
+      visibility: 1,
+      vibration: true,
+      lights: true,
+      lightColor: '#0ea5e9',
+    });
+    channelsInitialized = true;
+  } catch {
+    // Ignore channel setup issues on unsupported runtimes
+  }
 }
 
 export function getNotificationPermissionState(): NotificationPermission | 'unsupported' {
+  if (isNativeAndroid()) return cachedAndroidPermission;
   if (typeof window === 'undefined' || !('Notification' in window)) return 'unsupported';
   return Notification.permission;
+}
+
+export async function syncNotificationPermissionState(): Promise<NotificationPermission | 'unsupported'> {
+  if (isNativeAndroid()) {
+    try {
+      const check = await LocalNotifications.checkPermissions();
+      const mapped: NotificationPermission =
+        check.display === 'granted'
+          ? 'granted'
+          : check.display === 'denied'
+          ? 'denied'
+          : 'default';
+      cachedAndroidPermission = mapped;
+      return mapped;
+    } catch {
+      return cachedAndroidPermission;
+    }
+  }
+  return getNotificationPermissionState();
 }
 
 export async function setScreenWakeLock(enabled: boolean): Promise<boolean> {
@@ -111,12 +207,44 @@ if (typeof document !== 'undefined') {
   });
 }
 
-export async function requestMobileNotificationAuthorization(keepScreenAwake = false): Promise<{
+export async function requestMobileNotificationAuthorization(
+  keepScreenAwake = false,
+  prefs?: UserPreferences
+): Promise<{
   permission: NotificationPermission | 'unsupported';
   wakeLockActive: boolean;
 }> {
-  getSharedAudioContext();
+  getOrCreateAudioContext();
   vibrateDevice('Baja');
+
+  if (isNativeAndroid()) {
+    let displayPerm: NotificationPermission = 'default';
+    try {
+      const check = await LocalNotifications.checkPermissions();
+      const raw =
+        check.display === 'granted'
+          ? 'granted'
+          : (await LocalNotifications.requestPermissions()).display;
+      displayPerm = raw === 'granted' ? 'granted' : raw === 'denied' ? 'denied' : 'default';
+      cachedAndroidPermission = displayPerm;
+      if (displayPerm === 'granted') {
+        await ensureAndroidNotificationChannels();
+      }
+    } catch {
+      displayPerm = cachedAndroidPermission;
+    }
+    const wakeLockActive = keepScreenAwake ? await setScreenWakeLock(true) : false;
+    if (displayPerm === 'granted') {
+      await dispatchSystemNotification({
+        title: 'Alertas Móviles Activadas',
+        body: 'Verás mensajes, calendario y alertas en la pantalla de bloqueo.',
+        priority: 'Baja',
+        tag: 'cistek-auth-ok',
+        prefs,
+      });
+    }
+    return { permission: displayPerm, wakeLockActive };
+  }
 
   let permission: NotificationPermission | 'unsupported' = getNotificationPermissionState();
   if (permission !== 'unsupported' && permission !== 'granted') {
@@ -127,12 +255,12 @@ export async function requestMobileNotificationAuthorization(keepScreenAwake = f
 
   if (permission === 'granted') {
     await dispatchSystemNotification({
-      title: 'Notificaciones y Sonido Activos',
-      body: 'Verás alertas, mensajes y calendario con vibración y sonido incluso en pantalla bloqueada.',
+      title: 'Alertas Activadas',
+      body: 'Recibirás avisos con sonido y visibilidad extendida.',
       priority: 'Baja',
       tag: 'cistek-auth-ok',
-      durationSeconds: DEFAULT_NOTIFICATION_DURATION_SECONDS,
       silentSound: false,
+      prefs,
     });
   }
 
@@ -144,40 +272,64 @@ export async function dispatchSystemNotification(opts: {
   body: string;
   priority?: AlertPriority;
   tag?: string;
-  soundId?: string;
-  userId?: string;
-  durationSeconds?: number;
   silentSound?: boolean;
+  soundId?: string;
+  prefs?: UserPreferences;
+  channel?: 'alertas' | 'calendario' | 'chat';
 }): Promise<void> {
   const priority = opts.priority || 'Media';
-  const durationSec = Math.max(
-    3,
-    Math.min(60, Number(opts.durationSeconds || DEFAULT_NOTIFICATION_DURATION_SECONDS))
-  );
-  const tag = opts.tag || `cistek-${Date.now()}`;
-
   vibrateDevice(priority);
   if (!opts.silentSound) {
-    playAlertTone(priority, { soundId: opts.soundId, userId: opts.userId });
+    playAlertTone(priority, opts.soundId, opts.prefs);
   }
 
-  // Native Electron (Windows .exe) notification bridge keeps alert visible for exact duration
-  const desktop = (
-    typeof window !== 'undefined'
-      ? (window as unknown as { cistekDesktop?: DesktopBridge }).cistekDesktop
-      : undefined
-  );
-  if (desktop?.isDesktop && typeof desktop.showNotification === 'function') {
+  // 1. Native Android Capacitor LocalNotifications (visible on Lock Screen)
+  if (isNativeAndroid()) {
     try {
-      desktop.showNotification({
-        title: opts.title,
-        body: opts.body,
-        durationSeconds: durationSec,
-        urgent: priority === 'Alta' || priority === 'calendar',
+      await ensureAndroidNotificationChannels();
+      const channelId =
+        opts.channel === 'calendario' || priority === 'calendario'
+          ? 'cistek_calendario'
+          : opts.channel === 'chat' || priority === 'chat'
+          ? 'cistek_chat'
+          : 'cistek_alertas';
+      nativeNotifSeq = (nativeNotifSeq + 1) % 900000;
+      await LocalNotifications.schedule({
+        notifications: [
+          {
+            id: nativeNotifSeq + 100,
+            title: opts.title,
+            body: opts.body,
+            channelId,
+            smallIcon: 'ic_stat_icon_config_sample',
+            autoCancel: priority !== 'Alta',
+            ongoing: priority === 'Alta',
+            foreground: true,
+            isExactNotification: false,
+            extra: { tag: opts.tag || 'cistek' },
+          },
+        ],
       });
       return;
     } catch {
-      // Fallback to Web Notification API
+      // Fallback to web notifications
+    }
+  }
+
+  // 2. Native Windows Desktop Electron notification bridge
+  const durationSec = Math.min(60, Math.max(3, Number(opts.prefs?.notif_duration || 10)));
+  if (isElectronDesktop() && window.cistekDesktop?.notifyNative) {
+    try {
+      window.cistekDesktop.notifyNative({
+        title: opts.title,
+        body: opts.body,
+        urgent: priority === 'Alta' || priority === 'calendario',
+        durationSec,
+        silent: false,
+      });
+      return;
+    } catch {
+      // Continue to Web Notification API
     }
   }
 
@@ -188,13 +340,11 @@ export async function dispatchSystemNotification(opts: {
     body: opts.body,
     icon: '/pwa-192x192.png',
     badge: '/pwa-192x192.png',
-    tag,
+    tag: opts.tag || `cistek-${Date.now()}`,
     renotify: true,
     silent: false,
-    requireInteraction: true, // Keeps visible on Windows & Android lock screen until closed or timer expires
+    requireInteraction: priority === 'Alta' || priority === 'calendario',
     vibrate: getVibrationPattern(priority),
-    timestamp: Date.now(),
-    data: { tag, url: '/', durationSeconds: durationSec, priority },
   };
 
   try {
@@ -202,16 +352,6 @@ export async function dispatchSystemNotification(opts: {
       const reg = await navigator.serviceWorker.getRegistration();
       if (reg && typeof reg.showNotification === 'function') {
         await reg.showNotification(opts.title, notifOptions);
-        if (priority !== 'Alta') {
-          window.setTimeout(async () => {
-            try {
-              const active = await reg.getNotifications({ tag });
-              active.forEach((n) => n.close());
-            } catch {
-              // Ignore
-            }
-          }, durationSec * 1000);
-        }
         return;
       }
     }
@@ -220,16 +360,7 @@ export async function dispatchSystemNotification(opts: {
   }
 
   try {
-    const n = new Notification(opts.title, notifOptions);
-    if (priority !== 'Alta') {
-      window.setTimeout(() => {
-        try {
-          n.close();
-        } catch {
-          // Ignore
-        }
-      }, durationSec * 1000);
-    }
+    new Notification(opts.title, notifOptions);
   } catch {
     // Ignore restricted Notification constructor on some Android browsers (handled by SW above)
   }

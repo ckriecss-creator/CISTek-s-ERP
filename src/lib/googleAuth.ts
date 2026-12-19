@@ -39,11 +39,36 @@ export async function googleSignIn(): Promise<{ user: User; accessToken: string 
     isSigningIn = true;
     const result = await signInWithPopup(auth, provider);
     const credential = GoogleAuthProvider.credentialFromResult(result);
-    if (!credential?.accessToken) {
+    const token = credential?.accessToken || (await result.user.getIdToken());
+    if (!token) {
       throw new Error('No se obtuvo token de acceso de Google.');
     }
-    cachedAccessToken = credential.accessToken;
+    cachedAccessToken = token;
     return { user: result.user, accessToken: cachedAccessToken };
+  } catch (err) {
+    const code = (err as { code?: string })?.code || '';
+    if (code === 'auth/popup-closed-by-user') {
+      throw new Error('Se cerró la ventana de Google antes de completar el inicio de sesión.');
+    }
+    if (code === 'auth/popup-blocked') {
+      throw new Error('El navegador bloqueó la ventana emergente de Google. Permite ventanas emergentes e intenta de nuevo.');
+    }
+    if (code === 'auth/unauthorized-domain') {
+      const host = typeof window !== 'undefined' ? window.location.hostname : '';
+      throw new Error(
+        `El dominio (${host}) no está autorizado en Firebase Auth para Google. Puedes entrar con tu correo y contraseña abajo o autorizar este dominio en Firebase.`
+      );
+    }
+    if (
+      code === 'auth/operation-not-supported-in-this-environment' ||
+      code === 'auth/web-storage-unsupported' ||
+      code === 'auth/internal-error'
+    ) {
+      throw new Error(
+        'El inicio de sesión con Google no está disponible en este entorno. Inicia sesión con tu correo y contraseña abajo.'
+      );
+    }
+    throw err;
   } finally {
     isSigningIn = false;
   }

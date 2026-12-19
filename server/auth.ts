@@ -1,6 +1,10 @@
 import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
 import type { Request, Response, NextFunction } from 'express';
 import {
+  DATA_DIR,
+  ensureDir,
   loadCompanies,
   saveCompanies,
   loadCompanyUsers,
@@ -9,11 +13,30 @@ import {
 } from './storage.ts';
 import type { CompanyRecord, UserRecord, UserRole } from './types.ts';
 
-const EPHEMERAL_SECRET = crypto.randomBytes(32).toString('hex');
+let cachedGeneratedSecret: string | null = null;
 
 function getSessionSecret(): string {
   const envSecret = process.env.SESSION_SECRET?.trim();
-  return envSecret && envSecret.length >= 16 ? envSecret : EPHEMERAL_SECRET;
+  if (envSecret && envSecret.length >= 16) return envSecret;
+  if (cachedGeneratedSecret) return cachedGeneratedSecret;
+  try {
+    ensureDir(DATA_DIR);
+    const secretFile = path.join(DATA_DIR, '.session-secret');
+    if (fs.existsSync(secretFile)) {
+      const existing = fs.readFileSync(secretFile, 'utf8').trim();
+      if (existing.length >= 32) {
+        cachedGeneratedSecret = existing;
+        return cachedGeneratedSecret;
+      }
+    }
+    const generated = crypto.randomBytes(32).toString('hex');
+    fs.writeFileSync(secretFile, generated, { encoding: 'utf8', mode: 0o600 });
+    cachedGeneratedSecret = generated;
+    return cachedGeneratedSecret;
+  } catch {
+    cachedGeneratedSecret = crypto.randomBytes(32).toString('hex');
+    return cachedGeneratedSecret;
+  }
 }
 
 export function hashPassword(password: string): string {
@@ -36,8 +59,40 @@ export function verifyPassword(password: string, storedHash: string): boolean {
   }
 }
 
+export function verifyConstantTimeText(candidate: string, expected: string): boolean {
+  if (!candidate || !expected) return false;
+  const a = crypto.createHash('sha256').update(candidate, 'utf8').digest();
+  const b = crypto.createHash('sha256').update(expected, 'utf8').digest();
+  return crypto.timingSafeEqual(a, b);
+}
+
+export const CREATOR_EMAILS = ['ckriecss@gmail.com', 'ckriecs@gmail.com'] as const;
+
+export function getCreatorEmails(): string[] {
+  const set = new Set<string>();
+  const envSingle = process.env.MASTER_ADMIN_EMAIL?.trim().toLowerCase();
+  if (envSingle && envSingle.includes('@')) set.add(envSingle);
+  const envList = process.env.MASTER_ADMIN_EMAILS?.trim();
+  if (envList) {
+    for (const part of envList.split(',')) {
+      const clean = part.trim().toLowerCase();
+      if (clean && clean.includes('@')) set.add(clean);
+    }
+  }
+  for (const email of CREATOR_EMAILS) {
+    set.add(email);
+  }
+  return Array.from(set);
+}
+
+export function isCreatorEmail(email?: string | null): boolean {
+  const clean = (email || '').trim().toLowerCase();
+  if (!clean) return false;
+  return getCreatorEmails().includes(clean);
+}
+
 export interface SessionTokenPayload {
-  type: 'company' | 'user';
+  type: 'company' | 'user' | 'google_setup';
   companyId: string;
   userId?: string;
   username?: string;
@@ -90,7 +145,7 @@ export interface AuthedRequest extends Request {
 
 export function requireCompanyAuth(req: AuthedRequest, res: Response, next: NextFunction): void {
   const payload = verifyToken(extractBearerToken(req));
-  if (!payload) {
+  if (!payload || (payload.type !== 'company' && payload.type !== 'user')) {
     res.status(401).json({ error: 'Sesión de empresa requerida' });
     return;
   }
@@ -130,10 +185,8 @@ export function requireMasterCreator(req: AuthedRequest, res: Response, next: Ne
 
 export function requireCkriecsSuperAdmin(req: AuthedRequest, res: Response, next: NextFunction): void {
   requireMasterCreator(req, res, () => {
-    const allowedEmail = (process.env.MASTER_ADMIN_EMAIL || 'ckriecss@gmail.com').trim().toLowerCase();
-    const actorEmail = (req.auth?.email || '').trim().toLowerCase();
-    if (actorEmail !== allowedEmail && actorEmail !== 'ckriecss@gmail.com') {
-      res.status(403).json({ error: 'Solo la cuenta maestra ckriecss@gmail.com puede autorizar tiempos y suscripciones' });
+    if (!isCreatorEmail(req.auth?.email)) {
+      res.status(403).json({ error: 'Solo las cuentas creadoras maestras pueden autorizar tiempos y suscripciones' });
       return;
     }
     next();
@@ -143,8 +196,10 @@ export function requireCkriecsSuperAdmin(req: AuthedRequest, res: Response, next
 export function isMasterBootstrapped(): boolean {
   const envPass = process.env.MASTER_ADMIN_PASSWORD?.trim();
   if (envPass) return true;
+  const masterCompany = loadCompanies().find((c) => c.id === 'master');
+  if (masterCompany?.passwordHash) return true;
   const users = loadCompanyUsers('master');
-  return users.some((u) => u.role === 'creador');
+  return users.some((u) => u.role === 'creador' && Boolean(u.passwordHash));
 }
 
 export function ensureMasterCompanyRecord(correo?: string, passwordHash?: string): CompanyRecord {
@@ -166,6 +221,18 @@ export function ensureMasterCompanyRecord(correo?: string, passwordHash?: string
       existing.passwordHash = passwordHash;
       changed = true;
     }
+    if (!existing.modulos || !existing.modulos.gimnasio || !existing.modulos.archivos || !existing.modulos.punto_venta || !existing.modulos.restaurante || !existing.modulos.contabilidad || !existing.modulos.configuracion) {
+      existing.modulos = {
+        ...existing.modulos,
+        archivos: true,
+        punto_venta: true,
+        restaurante: true,
+        gimnasio: true,
+        contabilidad: true,
+        configuracion: true,
+      };
+      changed = true;
+    }
     if (changed) saveCompanies(companies);
     return existing;
   }
@@ -183,6 +250,7 @@ export function ensureMasterCompanyRecord(correo?: string, passwordHash?: string
       archivos: true,
       punto_venta: true,
       restaurante: true,
+      gimnasio: true,
       contabilidad: true,
       configuracion: true,
     },
@@ -201,7 +269,6 @@ export function sanitizeUserPublic(u: UserRecord) {
     nombreCompleto: u.nombreCompleto || u.nombre,
     correo: u.correo || '',
     role: u.role,
-    puesto: u.puesto,
     telefono: u.telefono || '',
     direccion: u.direccion || '',
     status: u.status,

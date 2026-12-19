@@ -11,18 +11,16 @@ import {
   Paperclip,
   Pin,
   Plus,
+  Sparkles,
   StickyNote,
   Trash2,
+  Volume2,
   X,
 } from 'lucide-react';
 import { apiRequest, buildUploadUrl, uploadFile } from '../lib/api';
 import { syncTransactionToCloud } from '../lib/cloudMirror';
 import { enqueueOfflineOp, isOfflineNetworkError, makeClientTxId } from '../lib/offlineSync';
-import {
-  DEFAULT_SOUND_BY_CATEGORY,
-  playSoundForCategory,
-  SOUND_CATALOG,
-} from '../lib/soundCatalog';
+import { DEFAULT_ALERT_SOUND_ID, SOUND_CATALOG, playCatalogSound } from '../lib/soundCatalog';
 import type {
   AlertItem,
   CustomAlertButton,
@@ -41,6 +39,7 @@ interface DashboardModuleProps {
   notas: PostItNote[];
   prefs: UserPreferences;
   onLocalAlertAdd?: (al: AlertItem) => void;
+  onLocalNoteAdd?: (note: PostItNote) => void;
   notify: (title: string, msg: string) => void;
 }
 
@@ -60,6 +59,7 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
   notas,
   prefs,
   onLocalAlertAdd,
+  onLocalNoteAdd,
   notify,
 }) => {
   const isAdmin = role === 'admin' || role === 'creador';
@@ -74,7 +74,7 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
   const [btnName, setBtnName] = useState('');
   const [btnPriority, setBtnPriority] = useState<'Baja' | 'Media' | 'Alta'>('Media');
   const [btnColor, setBtnColor] = useState('#2563eb');
-  const [btnSound, setBtnSound] = useState<string>(DEFAULT_SOUND_BY_CATEGORY.alert);
+  const [btnSound, setBtnSound] = useState(prefs.alert_sound || DEFAULT_ALERT_SOUND_ID);
 
   // Personal & Admin tasks
   const [ownDesc, setOwnDesc] = useState('');
@@ -125,16 +125,8 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
     sonido?: string;
     adjunto?: string;
   }) => {
-    const resolvedSound =
-      payload.sonido ||
-      (payload.prioridad === 'Alta'
-        ? prefs.sound_urgent || DEFAULT_SOUND_BY_CATEGORY.urgent
-        : prefs.sound_alert || DEFAULT_SOUND_BY_CATEGORY.alert);
-    playSoundForCategory({
-      category: payload.prioridad === 'Alta' ? 'urgent' : 'alert',
-      soundId: resolvedSound,
-    });
-    const finalPayload = { ...payload, sonido: resolvedSound };
+    const resolvedSonido = payload.sonido || prefs.alert_sound || DEFAULT_ALERT_SOUND_ID;
+    const payloadWithSound = { ...payload, sonido: resolvedSonido };
     const clientTxId = makeClientTxId('alert');
     const queueOffline = () => {
       const nowD = new Date();
@@ -146,7 +138,7 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
         kind: 'alert',
         endpoint: '/api/alerts',
         method: 'POST',
-        payload: finalPayload,
+        payload: payloadWithSound,
         summary: `Alerta: ${payload.asunto}`,
         total: 0,
         registradoPor: username,
@@ -158,7 +150,7 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
         destinatarios: payload.destinatarios,
         asunto: payload.asunto,
         prioridad: payload.prioridad,
-        sonido: resolvedSound,
+        sonido: resolvedSonido,
         adjunto: payload.adjunto,
         hora,
         fecha_creacion: fecha,
@@ -176,7 +168,7 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
     try {
       await apiRequest('/api/alerts', {
         method: 'POST',
-        body: JSON.stringify({ ...finalPayload, clientTxId }),
+        body: JSON.stringify({ ...payloadWithSound, clientTxId }),
       });
       void syncTransactionToCloud({
         companyId,
@@ -208,13 +200,13 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
           nombre: btnName,
           prioridad: btnPriority,
           color: btnColor,
-          sonido: btnSound || DEFAULT_SOUND_BY_CATEGORY.alert,
+          sonido: btnSound || DEFAULT_ALERT_SOUND_ID,
         }),
       });
       setBtnModalOpen(false);
       setBtnEditId('');
       setBtnName('');
-      setBtnSound(DEFAULT_SOUND_BY_CATEGORY.alert);
+      setBtnSound(prefs.alert_sound || DEFAULT_ALERT_SOUND_ID);
     } catch (err) {
       notify('Error', (err as Error).message);
     }
@@ -256,15 +248,53 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
   const handleAddNote = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!noteTitle.trim() || !noteBody.trim()) return;
+    const asunto = noteTitle.trim();
+    const info = noteBody.trim();
+    const clientTxId = makeClientTxId('note');
+    const queueOffline = () => {
+      const nowD = new Date();
+      enqueueOfflineOp({
+        clientTxId,
+        companyId,
+        kind: 'note',
+        endpoint: '/api/notes',
+        method: 'POST',
+        payload: { asunto, info },
+        summary: `Post-it: ${asunto}`,
+        total: 0,
+        registradoPor: username,
+        createdAtIso: nowD.toISOString(),
+      });
+      onLocalNoteAdd?.({
+        id: clientTxId,
+        clientTxId,
+        asunto,
+        info,
+        fecha: nowD.toLocaleString('es-MX'),
+      });
+      setNoteTitle('');
+      setNoteBody('');
+      notify('Nota Guardada Offline', 'Tu post-it se sincronizará cuando regrese el servidor.');
+    };
+
+    if (!navigator.onLine) {
+      queueOffline();
+      return;
+    }
+
     try {
       await apiRequest('/api/notes', {
         method: 'POST',
-        body: JSON.stringify({ asunto: noteTitle, info: noteBody }),
+        body: JSON.stringify({ asunto, info, clientTxId }),
       });
       setNoteTitle('');
       setNoteBody('');
     } catch (err) {
-      notify('Error', (err as Error).message);
+      if (isOfflineNetworkError(err)) {
+        queueOffline();
+      } else {
+        notify('Error', (err as Error).message);
+      }
     }
   };
 
@@ -281,8 +311,8 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
     }
     const destLower = (a.destinatarios || []).map((d) => d.toLowerCase());
     const isDest = destLower.includes(username.toLowerCase()) || destLower.includes('general');
-    const isEmisor = a.emisor === username;
-    return isDest || isEmisor || isAdmin;
+    const isEmisor = a.emisor.toLowerCase() === username.toLowerCase();
+    return isDest || isEmisor;
   });
 
   const is24h = prefs.formato_hora === '24';
@@ -296,8 +326,9 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
 
   const renderAlertCard = (a: AlertItem) => {
     const destLower = (a.destinatarios || []).map((d) => d.toLowerCase());
-    const isDest = destLower.includes(username.toLowerCase()) || destLower.includes('general');
-    const isEmisor = a.emisor === username;
+    const isGeneral = destLower.includes('general');
+    const isDest = destLower.includes(username.toLowerCase()) || isGeneral;
+    const isEmisor = a.emisor.toLowerCase() === username.toLowerCase();
     const priColor =
       a.prioridad === 'Alta'
         ? 'text-red-600 dark:text-red-400'
@@ -356,6 +387,20 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
           <span className="font-mono tabular-nums">
             {a.fecha_creacion} {a.hora}
           </span>
+          {a.fecha_limite && (
+            <>
+              <span aria-hidden="true">·</span>
+              <span className="font-mono font-semibold text-amber-600 tabular-nums dark:text-amber-400">
+                Vence: {a.fecha_limite}
+              </span>
+            </>
+          )}
+          {a.origen_ia && (
+            <span className="inline-flex items-center gap-0.5 rounded bg-indigo-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700 dark:text-indigo-300">
+              <Sparkles className="h-2.5 w-2.5" />
+              IA
+            </span>
+          )}
         </div>
 
         <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
@@ -399,7 +444,7 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
                 <span>Finalizar</span>
               </button>
             )}
-            {(isEmisor || isAdmin) && !a.atendido && (
+            {(isEmisor || (isGeneral && isAdmin)) && !a.atendido && (
               <>
                 <button
                   type="button"
@@ -442,9 +487,18 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
         </button>
       </div>
       <p className="mt-2 whitespace-pre-wrap text-sm">{n.info}</p>
-      <p className="mt-2 text-right font-mono text-[11px] text-amber-800/70 tabular-nums dark:text-amber-300/70">
-        {n.fecha}
-      </p>
+      <div className="mt-2 flex items-center justify-between gap-2 text-[11px] text-amber-800/75 dark:text-amber-300/75">
+        <span className="inline-flex items-center gap-1.5 truncate">
+          {n.creado_por && <span>De: {n.creado_por}</span>}
+          {n.origen_ia && (
+            <span className="inline-flex items-center gap-0.5 rounded bg-indigo-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700 dark:text-indigo-300">
+              <Sparkles className="h-2.5 w-2.5" />
+              IA
+            </span>
+          )}
+        </span>
+        <span className="shrink-0 font-mono tabular-nums">{n.fecha}</span>
+      </div>
     </div>
   );
 
@@ -477,7 +531,7 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
                     setBtnName('');
                     setBtnPriority('Media');
                     setBtnColor('#2563eb');
-                    setBtnSound(DEFAULT_SOUND_BY_CATEGORY.alert);
+                    setBtnSound(prefs.alert_sound || DEFAULT_ALERT_SOUND_ID);
                     setBtnModalOpen(true);
                   }}
                   className="flex min-h-[38px] w-full items-center justify-center gap-1.5 rounded-lg bg-slate-100 text-xs font-semibold text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
@@ -523,8 +577,8 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
                           sendAlert({
                             asunto: b.nombre,
                             prioridad: b.prioridad,
-                            sonido: b.sonido,
                             destinatarios: quickDest,
+                            sonido: b.sonido || prefs.alert_sound || DEFAULT_ALERT_SOUND_ID,
                           })
                         }
                         className="min-h-[38px] flex-1 rounded-lg px-3 text-xs font-bold text-white transition-opacity hover:opacity-90"
@@ -540,7 +594,7 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
                               setBtnName(b.nombre);
                               setBtnPriority(b.prioridad);
                               setBtnColor(b.color);
-                              setBtnSound(b.sonido || DEFAULT_SOUND_BY_CATEGORY.alert);
+                              setBtnSound(b.sonido || prefs.alert_sound || DEFAULT_ALERT_SOUND_ID);
                               setBtnModalOpen(true);
                             }}
                             className="flex h-[38px] w-9 items-center justify-center rounded-lg bg-amber-500 text-white hover:bg-amber-600"
@@ -829,7 +883,7 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
                     setBtnName('');
                     setBtnPriority('Media');
                     setBtnColor('#2563eb');
-                    setBtnSound(DEFAULT_SOUND_BY_CATEGORY.alert);
+                    setBtnSound(prefs.alert_sound || DEFAULT_ALERT_SOUND_ID);
                     setBtnModalOpen(true);
                   }}
                   className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-slate-200 px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
@@ -874,8 +928,8 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
                         sendAlert({
                           asunto: b.nombre,
                           prioridad: b.prioridad,
-                          sonido: b.sonido,
                           destinatarios: quickDest,
+                          sonido: b.sonido || prefs.alert_sound || DEFAULT_ALERT_SOUND_ID,
                         })
                       }
                       className="min-h-[42px] flex-1 rounded-xl px-3 text-xs font-semibold text-white transition-opacity hover:opacity-90"
@@ -891,7 +945,7 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
                             setBtnName(b.nombre);
                             setBtnPriority(b.prioridad);
                             setBtnColor(b.color);
-                            setBtnSound(b.sonido || DEFAULT_SOUND_BY_CATEGORY.alert);
+                            setBtnSound(b.sonido || prefs.alert_sound || DEFAULT_ALERT_SOUND_ID);
                             setBtnModalOpen(true);
                           }}
                           className="flex h-[42px] w-10 items-center justify-center rounded-xl border border-slate-200 text-amber-600 hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-slate-800"
@@ -1141,21 +1195,31 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
               <option value="Alta">Prioridad Alta</option>
             </select>
             <div>
-              <label className="mb-1 block text-xs text-slate-500">Sonido del botón</label>
-              <select
-                value={btnSound}
-                onChange={(e) => {
-                  setBtnSound(e.target.value);
-                  playSoundForCategory({ category: 'alert', soundId: e.target.value });
-                }}
-                className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs dark:border-slate-700 dark:bg-slate-950"
-              >
-                {SOUND_CATALOG.map((snd) => (
-                  <option key={snd.id} value={snd.id}>
-                    {snd.label}
-                  </option>
-                ))}
-              </select>
+              <label className="mb-1 block text-xs text-slate-500">Sonido de Alerta</label>
+              <div className="flex items-center gap-1.5">
+                <select
+                  value={btnSound}
+                  onChange={(e) => setBtnSound(e.target.value)}
+                  className="min-h-[42px] min-w-0 flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs dark:border-slate-700 dark:bg-slate-950"
+                >
+                  {prefs.custom_sounds?.alert && (
+                    <option value="custom:alert">Audio Propio ({prefs.custom_sounds.alert.name})</option>
+                  )}
+                  {SOUND_CATALOG.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.nombre}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={() => playCatalogSound(btnSound, prefs.custom_sounds)}
+                  className="inline-flex h-[42px] items-center gap-1 rounded-xl border border-blue-500/40 bg-blue-500/10 px-3 text-xs font-semibold text-blue-600 dark:text-blue-400"
+                >
+                  <Volume2 className="h-3.5 w-3.5" />
+                  <span>Probar</span>
+                </button>
+              </div>
             </div>
             <div>
               <label className="mb-1 block text-xs text-slate-500">Color del botón</label>

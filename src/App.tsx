@@ -1,15 +1,17 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Calculator, CloudUpload, Coffee, MessageSquare, RefreshCw, WifiOff, X } from 'lucide-react';
+import { BellRing, Calculator, CalendarClock, CloudUpload, Coffee, MessageSquare, RefreshCw, Utensils, WifiOff, X } from 'lucide-react';
 import { apiRequest, buildUploadUrl, getAuthToken, setAuthToken, setCompanyToken } from './lib/api';
+import { getSignedInGoogleEmail, uploadCompanyBackupToCloud } from './lib/cloudBackup';
+import { hasConfiguredFirestore } from './lib/firebase';
 import { logoutGoogle } from './lib/googleAuth';
 import {
-  DEFAULT_NOTIFICATION_DURATION_SECONDS,
   dispatchSystemNotification,
+  ensureAndroidNotificationChannels,
   getNotificationPermissionState,
   requestMobileNotificationAuthorization,
   setScreenWakeLock,
+  syncNotificationPermissionState,
 } from './lib/notifications';
-import { DEFAULT_SOUND_BY_CATEGORY } from './lib/soundCatalog';
 import {
   flushOfflineQueue,
   getOfflineQueue,
@@ -17,24 +19,41 @@ import {
   loadBootstrapCache,
   saveBootstrapCache,
 } from './lib/offlineSync';
-import { useOnlineStatus } from './lib/usePWAInstall';
+import {
+  buildWsUrl,
+  getCustomServerBaseUrl,
+  isElectronApp,
+  isNativeCapacitorLocalOrigin,
+} from './lib/serverConnection';
+import {
+  DEFAULT_CALENDAR_SOUND_ID,
+  DEFAULT_NOTIF_DURATION_SEC,
+  installAudioUnlockListener,
+} from './lib/soundCatalog';
+import { useOnlineStatus, usePWAInstall } from './lib/usePWAInstall';
+import { fetchLatestUpdates } from './lib/updater';
+import type { LatestUpdatesResponse } from './lib/updater';
 import { CalculatorModal } from './components/CalculatorModal';
 import { ChatPanel } from './components/ChatPanel';
 import { HelpdeskModal } from './components/HelpdeskModal';
 import { LoginScreen } from './components/LoginScreen';
 import { PreferencesModal } from './components/PreferencesModal';
 import { SidebarNav } from './components/SidebarNav';
+import { UpdateBanner } from './components/UpdateBanner';
 import { AccountingModule } from './modules/AccountingModule';
 import { AdminModule } from './modules/AdminModule';
 import { CalendarModule } from './modules/CalendarModule';
 import { DashboardModule } from './modules/DashboardModule';
 import { FilesModule } from './modules/FilesModule';
+import { GimnasioModule } from './modules/GimnasioModule';
 import { PosModule } from './modules/PosModule';
 import { RestaurantModule } from './modules/RestaurantModule';
+import { UpdatesModule } from './modules/UpdatesModule';
 import { UserPanelModule } from './modules/UserPanelModule';
 import type {
   AlertItem,
   BootstrapData,
+  CalendarEvent,
   ChatMessage,
   ModuleKey,
   PostItNote,
@@ -47,10 +66,13 @@ interface ToastItem {
   id: string;
   title: string;
   message: string;
+  kind?: 'alert' | 'calendar' | 'chat' | 'restaurant' | 'info';
+  durationSec?: number;
 }
 
 export default function App() {
   const isOnline = useOnlineStatus();
+  const { isInstallable, install } = usePWAInstall();
   const [token, setToken] = useState<string | null>(() => getAuthToken());
   const [state, setState] = useState<BootstrapData | null>(null);
   const [loadingBoot, setLoadingBoot] = useState(false);
@@ -73,135 +95,125 @@ export default function App() {
   const [wakeLockActive, setWakeLockActive] = useState(false);
   const [pendingOfflineCount, setPendingOfflineCount] = useState(0);
   const [syncingOffline, setSyncingOffline] = useState(false);
+  const [serverReachable, setServerReachable] = useState(true);
+  const [latestUpdates, setLatestUpdates] = useState<LatestUpdatesResponse | null>(null);
+  const [canManageUpdates, setCanManageUpdates] = useState(false);
 
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimerRef = useRef<number | null>(null);
   const currentUserNameRef = useRef<string | undefined>(undefined);
-  const currentUserIdRef = useRef<string | undefined>(undefined);
-  const currentPrefsRef = useRef<UserPreferences>({});
-  const firedCalendarIdsRef = useRef<Set<string>>(new Set());
+  const stateRef = useRef<BootstrapData | null>(null);
   const lastCompanyIdRef = useRef<string | null>(null);
   const prevOnlineRef = useRef<boolean>(isOnline);
+  const aiNoticeShownRef = useRef<boolean>(false);
 
-  const notify = useCallback((title: string, message: string, durationOverrideSec?: number) => {
-    const id = `${Date.now()}_${Math.random()}`;
-    const durationSec = Math.max(
-      3,
-      Math.min(
-        60,
-        Number(
-          durationOverrideSec ||
-            currentPrefsRef.current?.notif_duration ||
-            DEFAULT_NOTIFICATION_DURATION_SECONDS
-        )
-      )
-    );
-    setToasts((prev) => [...prev.slice(-4), { id, title, message }]);
-    window.setTimeout(() => {
-      setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, durationSec * 1000);
+  useEffect(() => {
+    installAudioUnlockListener();
+    void syncNotificationPermissionState().then((perm) => setNotifPermission(perm));
   }, []);
+
+  const notify = useCallback(
+    (
+      title: string,
+      message: string,
+      kind: ToastItem['kind'] = 'info',
+      explicitDurationSec?: number
+    ) => {
+      const id = `${Date.now()}_${Math.random()}`;
+      const rawDur =
+        explicitDurationSec ??
+        stateRef.current?.me?.prefs?.notif_duration ??
+        stateRef.current?.sys?.default_notif_duration ??
+        DEFAULT_NOTIF_DURATION_SEC;
+      const durationSec = Number.isFinite(Number(rawDur)) ? Number(rawDur) : DEFAULT_NOTIF_DURATION_SEC;
+
+      setToasts((prev) => [...prev.slice(-4), { id, title, message, kind, durationSec }]);
+      if (durationSec > 0) {
+        window.setTimeout(() => {
+          setToasts((prev) => prev.filter((t) => t.id !== id));
+        }, durationSec * 1000);
+      }
+    },
+    []
+  );
 
   // Apply light/dark theme to <html>
   const currentTheme = state?.me?.prefs?.tema || 'dark';
   useEffect(() => {
+    stateRef.current = state;
     currentUserNameRef.current = state?.me?.nombre;
-    currentUserIdRef.current = state?.me?.id;
-    currentPrefsRef.current = state?.me?.prefs || {};
     if (state?.company?.id) {
       lastCompanyIdRef.current = state.company.id;
       saveBootstrapCache(state.company.id, state);
       setPendingOfflineCount(getOfflineQueue(state.company.id).length);
     }
   }, [state]);
+
   useEffect(() => {
     document.documentElement.classList.toggle('dark', currentTheme !== 'light');
   }, [currentTheme]);
 
-  // Guard activeModule against unrented/expired paid activities (Tienda/POS vs Restaurante)
+  // Guard active module against company rented activity or user permissions
   useEffect(() => {
-    const c = state?.company;
-    if (!c || c.id === 'master') return;
-    const todayStr = new Date().toISOString().slice(0, 10);
-    const checkRenta = (key: 'punto_venta' | 'restaurante') => {
-      const sub = c.rentas?.[key];
-      if (sub) return sub.activo && (!sub.vencimiento || sub.vencimiento >= todayStr);
-      return Boolean(c.modulos?.[key]);
-    };
-    if (activeModule === 'punto_venta' && !checkRenta('punto_venta')) {
+    if (!state) return;
+    const isAdmin = state.me.role === 'admin' || state.me.role === 'creador';
+    const cMods = state.company.modulos;
+    const uMods = state.me.modulos;
+    if (
+      activeModule === 'punto_venta' &&
+      (!cMods.punto_venta || (!isAdmin && !uMods.punto_venta && !uMods.ventas && !uMods.inventario_compras))
+    ) {
       setActiveModule('inicio');
-    } else if (activeModule === 'restaurante' && !checkRenta('restaurante')) {
+    } else if (
+      activeModule === 'restaurante' &&
+      (!cMods.restaurante ||
+        (!isAdmin &&
+          !uMods.restaurante &&
+          !uMods.restaurante_meseros &&
+          !uMods.restaurante_cocina &&
+          !uMods.restaurante_caja))
+    ) {
+      setActiveModule('inicio');
+    } else if (
+      activeModule === 'gimnasio' &&
+      ((state.company.id !== 'master' && !cMods.gimnasio && !state.company.renta?.gimnasio?.activa) ||
+        (!isAdmin && !uMods.gimnasio && !uMods.gimnasio_coach && !uMods.gimnasio_cliente))
+    ) {
+      setActiveModule('inicio');
+    } else if (activeModule === 'actualizaciones' && !canManageUpdates) {
       setActiveModule('inicio');
     }
-  }, [state?.company, activeModule]);
+  }, [state, activeModule, canManageUpdates]);
 
-  // Global Calendar Alert Scheduler (triggers sound + vibration + lock-screen notification)
-  useEffect(() => {
-    if (!state?.tareasCal || !state?.me?.id) return;
-    const storageKey = `cistek_cal_fired_${state.company.id}_${state.me.id}`;
+  const refreshLatestUpdates = useCallback(async () => {
+    if (!token || isNativeCapacitorLocalOrigin()) return;
     try {
-      const saved = JSON.parse(localStorage.getItem(storageKey) || '[]') as string[];
-      if (Array.isArray(saved)) {
-        saved.forEach((id) => firedCalendarIdsRef.current.add(id));
-      }
+      const info = await fetchLatestUpdates();
+      setLatestUpdates(info);
+      setCanManageUpdates(Boolean(info.canManage));
     } catch {
-      // Ignore
+      // Ignore transient network errors when checking updates
     }
+  }, [token]);
 
-    const checkDueEvents = () => {
-      const now = new Date();
-      const nowMs = now.getTime();
-      const prefs = currentPrefsRef.current || {};
-      const durationSec = prefs.notif_duration || DEFAULT_NOTIFICATION_DURATION_SECONDS;
-      const myName = currentUserNameRef.current || '';
-      let changed = false;
+  useEffect(() => {
+    if (!token) {
+      setLatestUpdates(null);
+      setCanManageUpdates(false);
+      return;
+    }
+    void refreshLatestUpdates();
+  }, [token, refreshLatestUpdates]);
 
-      for (const ev of state.tareasCal) {
-        if (ev.completada) continue;
-        const fireKey = `${ev.id}_${ev.fecha_hora}`;
-        if (firedCalendarIdsRef.current.has(fireKey)) continue;
-
-        const assigned = ev.usuarios_asignados || ['GENERAL'];
-        const isForMe =
-          assigned.includes('GENERAL') ||
-          assigned.some((u) => u.toLowerCase() === myName.toLowerCase());
-        if (!isForMe) continue;
-
-        // Parse 'YYYY-MM-DD HH:MM' as local time
-        const parsedMs = new Date(ev.fecha_hora.replace(' ', 'T')).getTime();
-        if (Number.isNaN(parsedMs)) continue;
-
-        // Trigger when due (up to 15 min grace window so freshly opened devices still ring)
-        if (nowMs >= parsedMs && nowMs - parsedMs <= 15 * 60 * 1000) {
-          firedCalendarIdsRef.current.add(fireKey);
-          changed = true;
-          notify(`Calendario · ${ev.fecha_hora.slice(11, 16) || 'Ahora'}`, ev.descripcion, durationSec);
-          void dispatchSystemNotification({
-            title: `Recordatorio de Calendario`,
-            body: `${ev.descripcion} (${ev.fecha_hora})`,
-            priority: 'calendar',
-            soundId: prefs.sound_calendar || DEFAULT_SOUND_BY_CATEGORY.calendar,
-            userId: currentUserIdRef.current,
-            durationSeconds: durationSec,
-            tag: `calendar-${ev.id}`,
-          });
-        }
-      }
-
-      if (changed) {
-        try {
-          const list = Array.from(firedCalendarIdsRef.current).slice(-200);
-          localStorage.setItem(storageKey, JSON.stringify(list));
-        } catch {
-          // Ignore
-        }
-      }
-    };
-
-    checkDueEvents();
-    const timer = window.setInterval(checkDueEvents, 15000);
+  useEffect(() => {
+    if (!token) return;
+    const mins = latestUpdates?.settings?.autoCheckIntervalMinutes ?? 10;
+    const intervalMs = Math.max(60_000, Math.min(24 * 60 * 60_000, mins * 60_000));
+    const timer = window.setInterval(() => {
+      if (navigator.onLine) void refreshLatestUpdates();
+    }, intervalMs);
     return () => window.clearInterval(timer);
-  }, [state?.tareasCal, state?.company?.id, state?.me?.id, notify]);
+  }, [token, latestUpdates?.settings?.autoCheckIntervalMinutes, refreshLatestUpdates]);
 
   useEffect(() => {
     const handler = (ev: Event) => {
@@ -218,13 +230,25 @@ export default function App() {
     setLoadingBoot(true);
     try {
       const boot = await apiRequest<BootstrapData>('/api/bootstrap');
+      setServerReachable(true);
       saveBootstrapCache(boot.company.id, boot);
       lastCompanyIdRef.current = boot.company.id;
       setPendingOfflineCount(getOfflineQueue(boot.company.id).length);
       setState(boot);
+      const isPureGymMember =
+        Boolean(boot.company.modulos?.gimnasio || boot.company.renta?.gimnasio?.activa) &&
+        boot.me.role !== 'admin' &&
+        boot.me.role !== 'creador' &&
+        Boolean(boot.me.modulos?.gimnasio_cliente) &&
+        !boot.me.modulos?.gimnasio_coach;
+      if (isPureGymMember) {
+        setActiveModule((curr) => (curr === 'inicio' ? 'gimnasio' : curr));
+      }
+      void ensureAndroidNotificationChannels();
     } catch (err) {
       let cached: BootstrapData | null = null;
       if (isOfflineNetworkError(err)) {
+        setServerReachable(false);
         const rememberedRaw = (() => {
           try {
             return localStorage.getItem('cistek_remembered_company');
@@ -287,10 +311,111 @@ export default function App() {
   useEffect(() => {
     const becameOnline = !prevOnlineRef.current && isOnline;
     prevOnlineRef.current = isOnline;
-    if (token && isOnline && (becameOnline || pendingOfflineCount > 0) && state?.company?.id) {
+    if (token && isOnline && (becameOnline || (serverReachable && pendingOfflineCount > 0)) && state?.company?.id) {
       void syncPendingOperations();
     }
-  }, [isOnline, token, state?.company?.id, pendingOfflineCount, syncPendingOperations]);
+  }, [isOnline, serverReachable, token, state?.company?.id, pendingOfflineCount, syncPendingOperations]);
+
+  // Electron local server: upload backup to Google before quitting
+  useEffect(() => {
+    const desktop = window.cistekDesktop;
+    if (!desktop?.onBeforeQuitBackup || !desktop?.notifyBeforeQuitDone) return;
+    const unsubscribe = desktop.onBeforeQuitBackup(async () => {
+      try {
+        const curr = stateRef.current;
+        const canBackup =
+          curr &&
+          (curr.me.role === 'admin' || curr.me.role === 'creador') &&
+          hasConfiguredFirestore &&
+          navigator.onLine &&
+          !getCustomServerBaseUrl() &&
+          Boolean(getSignedInGoogleEmail());
+        if (canBackup && curr) {
+          await Promise.race([
+            uploadCompanyBackupToCloud(curr.company, curr.me.nombre).catch(() => null),
+            new Promise((resolve) => window.setTimeout(resolve, 5000)),
+          ]);
+        }
+      } finally {
+        desktop.notifyBeforeQuitDone?.();
+      }
+    });
+    return unsubscribe;
+  }, []);
+
+  // Electron local server: periodic automatic cloud backup every 10 minutes
+  const backupCompanyId = state?.company?.id;
+  const backupRole = state?.me?.role;
+  const backupUser = state?.me?.nombre;
+  useEffect(() => {
+    if (
+      !token ||
+      !backupCompanyId ||
+      !isElectronApp() ||
+      !hasConfiguredFirestore ||
+      Boolean(getCustomServerBaseUrl()) ||
+      (backupRole !== 'admin' && backupRole !== 'creador')
+    ) {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      const curr = stateRef.current;
+      if (!curr || !navigator.onLine || !getSignedInGoogleEmail()) return;
+      void uploadCompanyBackupToCloud(curr.company, backupUser || curr.me.nombre).catch(() => {
+        // Silent retry on next interval
+      });
+    }, 10 * 60_000);
+    return () => window.clearInterval(timer);
+  }, [token, backupCompanyId, backupRole, backupUser]);
+
+  // Client-side Calendar Alarm Backup Watcher (handles local/offline reminders seamlessly)
+  useEffect(() => {
+    if (!token) return;
+    const checkLocalCalendar = () => {
+      const curr = stateRef.current;
+      if (!curr) return;
+      const now = new Date();
+      const yyyy = now.getFullYear();
+      const mm = String(now.getMonth() + 1).padStart(2, '0');
+      const dd = String(now.getDate()).padStart(2, '0');
+      const hh = String(now.getHours()).padStart(2, '0');
+      const min = String(now.getMinutes()).padStart(2, '0');
+      const key = `${yyyy}-${mm}-${dd} ${hh}:${min}`;
+      const myName = curr.me.nombre.toLowerCase();
+
+      for (const ev of curr.tareasCal || []) {
+        if (ev.completada || !ev.fecha_hora || ev.fecha_hora.slice(0, 16) !== key) continue;
+        const assigned = (ev.usuarios_asignados || ['GENERAL']).map((u) => u.toLowerCase());
+        const relevant =
+          assigned.includes('general') ||
+          assigned.includes(myName) ||
+          ev.creado_por.toLowerCase() === myName;
+        if (!relevant) continue;
+
+        const dedupKey = `cistek_cal_fired_${ev.id}_${key}`;
+        try {
+          if (localStorage.getItem(dedupKey)) continue;
+          localStorage.setItem(dedupKey, '1');
+        } catch {
+          // Proceed anyway
+        }
+
+        notify(`Calendario · ${ev.creado_por}`, ev.descripcion, 'calendar');
+        void dispatchSystemNotification({
+          title: `Calendario · ${ev.creado_por}`,
+          body: ev.descripcion,
+          priority: 'calendario',
+          soundId: ev.sonido || DEFAULT_CALENDAR_SOUND_ID,
+          prefs: curr.me.prefs,
+          channel: 'calendario',
+          tag: `cal-${ev.id}`,
+        });
+      }
+    };
+
+    const timer = window.setInterval(checkLocalCalendar, 15_000);
+    return () => window.clearInterval(timer);
+  }, [token, notify]);
 
   // WebSocket Real-Time Engine
   useEffect(() => {
@@ -298,9 +423,16 @@ export default function App() {
     let unmounted = false;
 
     const connect = () => {
-      if (unmounted) return;
-      const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const ws = new WebSocket(`${proto}//${window.location.host}/ws?token=${encodeURIComponent(token)}`);
+      if (unmounted || isNativeCapacitorLocalOrigin()) return;
+      let ws: WebSocket;
+      try {
+        ws = new WebSocket(buildWsUrl(token));
+      } catch {
+        if (!unmounted) {
+          reconnectTimerRef.current = window.setTimeout(connect, 5000);
+        }
+        return;
+      }
       wsRef.current = ws;
 
       ws.onmessage = (ev) => {
@@ -317,6 +449,14 @@ export default function App() {
                 return { ...prev, me: { ...prev.me, notas: payload as PostItNote[] } };
               case 'prefs_actualizadas':
                 return { ...prev, me: { ...prev.me, prefs: payload as UserPreferences } };
+              case 'usuario_actualizado': {
+                const updatedUser = payload as PublicUser;
+                return updatedUser.nombre === prev.me.nombre ? { ...prev, me: updatedUser } : prev;
+              }
+              case 'compania_actualizada': {
+                const partial = payload as Partial<PublicCompany>;
+                return { ...prev, company: { ...prev.company, ...partial } };
+              }
               case 'personal_online':
                 return { ...prev, onlineUsers: payload as string[] };
               case 'actualizar_breaks_global':
@@ -359,6 +499,21 @@ export default function App() {
                 return { ...prev, sys: payload as BootstrapData['sys'] };
               case 'actualizar_helpdesk':
                 return { ...prev, helpdesk: payload as BootstrapData['helpdesk'] };
+              case 'actualizar_gym': {
+                const g = payload as {
+                  members?: BootstrapData['gymMembers'];
+                  promos?: BootstrapData['gymPromos'];
+                  routines?: BootstrapData['gymRoutines'];
+                  visits?: BootstrapData['gymVisits'];
+                };
+                return {
+                  ...prev,
+                  gymMembers: g.members ?? prev.gymMembers,
+                  gymPromos: g.promos ?? prev.gymPromos,
+                  gymRoutines: g.routines ?? prev.gymRoutines,
+                  gymVisits: g.visits ?? prev.gymVisits,
+                };
+              }
               case 'recibir_mensaje_chat': {
                 const msg = payload as ChatMessage;
                 setIncomingChatMsgs((curr) => [...curr.slice(-40), msg]);
@@ -390,66 +545,141 @@ export default function App() {
                 }
                 return { ...prev, chatSidebar: nextSidebar, noLeidos: nextUnread };
               }
+              case 'chat_mensaje_actualizado': {
+                const updated = payload as ChatMessage;
+                return {
+                  ...prev,
+                  chatSidebar: prev.chatSidebar.map((m) => (m.id === updated.id ? updated : m)),
+                };
+              }
               default:
                 return prev;
             }
           });
 
-          if (event === 'recibir_alerta_sonido') {
+          const currPrefs = stateRef.current?.me?.prefs;
+          const myName = currentUserNameRef.current;
+
+          if (event === 'chat_mensaje_actualizado') {
+            const updated = payload as ChatMessage;
+            setIncomingChatMsgs((curr) => [...curr.slice(-40), updated]);
+          } else if (event === 'chat_ia_creado') {
+            const info = payload as { summary?: string; kind?: ToastItem['kind'] };
+            if (info?.summary) {
+              notify('Planificación IA', info.summary, info.kind || 'info');
+            }
+          } else if (event === 'chat_ia_aviso') {
+            const info = payload as { message?: string };
+            if (info?.message && !aiNoticeShownRef.current) {
+              aiNoticeShownRef.current = true;
+              notify('Chat IA', info.message, 'info');
+            }
+          } else if (event === 'backup_restaurado') {
+            notify('Respaldo Restaurado', 'Los datos de la empresa se actualizaron desde un respaldo.', 'info');
+            void loadBootstrap();
+          } else if (event === 'recibir_alerta_sonido') {
             const al = payload as AlertItem;
-            const prefs = currentPrefsRef.current || {};
-            const durationSec = prefs.notif_duration || DEFAULT_NOTIFICATION_DURATION_SECONDS;
-            const chosenSound =
-              al.sonido && al.sonido !== 'default'
-                ? al.sonido
-                : al.prioridad === 'Alta'
-                ? prefs.sound_urgent || DEFAULT_SOUND_BY_CATEGORY.urgent
-                : prefs.sound_alert || DEFAULT_SOUND_BY_CATEGORY.alert;
-            notify(`Alerta (${al.prioridad})`, `${al.emisor}: ${al.asunto}`, durationSec);
+            const destLower = (al.destinatarios || []).map((d) => d.toLowerCase());
+            const isForMe =
+              !myName ||
+              destLower.includes('general') ||
+              destLower.includes(myName.toLowerCase()) ||
+              al.emisor.toLowerCase() === myName.toLowerCase();
+            if (isForMe) {
+              notify(`Alerta (${al.prioridad}) · ${al.emisor}`, al.asunto, 'alert');
+              void dispatchSystemNotification({
+                title: `Alerta (${al.prioridad}) · ${al.emisor}`,
+                body: al.asunto,
+                priority: al.prioridad,
+                soundId: al.sonido,
+                prefs: currPrefs,
+                channel: 'alertas',
+                tag: `alerta-${al.id}`,
+              });
+            }
+          } else if (event === 'recibir_alerta_calendario') {
+            const cal = payload as CalendarEvent;
+            const assigned = (cal.usuarios_asignados || ['GENERAL']).map((u) => u.toLowerCase());
+            const isForMe =
+              !myName ||
+              assigned.includes('general') ||
+              assigned.includes(myName.toLowerCase()) ||
+              cal.creado_por.toLowerCase() === myName.toLowerCase();
+            if (isForMe) {
+              const dedupKey = `cistek_cal_fired_${cal.id}_${cal.fecha_hora.slice(0, 16)}`;
+              try {
+                if (localStorage.getItem(dedupKey)) return;
+                localStorage.setItem(dedupKey, '1');
+              } catch {
+                // Ignore storage issue
+              }
+              notify(`Calendario · ${cal.creado_por}`, cal.descripcion, 'calendar');
+              void dispatchSystemNotification({
+                title: `Calendario · ${cal.creado_por}`,
+                body: cal.descripcion,
+                priority: 'calendario',
+                soundId: cal.sonido || DEFAULT_CALENDAR_SOUND_ID,
+                prefs: currPrefs,
+                channel: 'calendario',
+                tag: `cal-${cal.id}`,
+              });
+            }
+          } else if (event === 'recibir_alerta_restaurante') {
+            const info = payload as { titulo?: string; mensaje?: string };
+            const title = info.titulo || 'Cocina / Restaurante';
+            const body = info.mensaje || 'Actualización de comanda en restaurante.';
+            notify(title, body, 'restaurant');
             void dispatchSystemNotification({
-              title: `Alerta (${al.prioridad}) · ${al.emisor}`,
-              body: al.asunto,
-              priority: al.prioridad,
-              soundId: chosenSound,
-              userId: currentUserIdRef.current,
-              durationSeconds: durationSec,
-              tag: `alerta-${al.id}`,
-            });
-          } else if (event === 'alerta_calendario') {
-            const ev = payload as { id: string; descripcion: string; fecha_hora: string; creado_por?: string };
-            const prefs = currentPrefsRef.current || {};
-            const durationSec = prefs.notif_duration || DEFAULT_NOTIFICATION_DURATION_SECONDS;
-            notify('Agenda · Nuevo Evento', `${ev.descripcion} (${ev.fecha_hora})`, durationSec);
-            void dispatchSystemNotification({
-              title: ev.creado_por ? `Calendario · ${ev.creado_por}` : 'Evento de Calendario',
-              body: `${ev.descripcion} — ${ev.fecha_hora}`,
-              priority: 'calendar',
-              soundId: prefs.sound_calendar || DEFAULT_SOUND_BY_CATEGORY.calendar,
-              userId: currentUserIdRef.current,
-              durationSeconds: durationSec,
-              tag: `cal-new-${ev.id}`,
+              title,
+              body,
+              priority: 'Alta',
+              soundId: 'campana_cocina',
+              prefs: currPrefs,
+              channel: 'alertas',
+              tag: `rest-${Date.now()}`,
             });
           } else if (event === 'recibir_mensaje_chat') {
             const msg = payload as ChatMessage;
-            const myName = currentUserNameRef.current;
-            if (myName && msg.emisor !== myName) {
-              const prefs = currentPrefsRef.current || {};
-              const durationSec = prefs.notif_duration || DEFAULT_NOTIFICATION_DURATION_SECONDS;
-              const preview = msg.mensaje.includes('<audio') ? 'Nota de voz' : msg.mensaje;
+            const isRelevant =
+              Boolean(myName) &&
+              msg.emisor !== myName &&
+              (msg.destino === 'GENERAL' || msg.destino === myName);
+            if (isRelevant) {
+              const preview = msg.tipo === 'audio' || msg.mensaje.includes('<audio') ? 'Nota de voz' : msg.mensaje;
               const title =
                 msg.destino === 'GENERAL'
                   ? `Chat General · ${msg.emisor}`
                   : `Mensaje de ${msg.emisor}`;
-              notify(title, preview, durationSec);
+              notify(title, preview, 'chat');
               void dispatchSystemNotification({
                 title,
                 body: preview,
                 priority: 'chat',
-                soundId: prefs.sound_chat || DEFAULT_SOUND_BY_CATEGORY.chat,
-                userId: currentUserIdRef.current,
-                durationSeconds: durationSec,
-                tag: msg.destino === 'GENERAL' ? 'chat-general' : `chat-${msg.emisor}`,
+                prefs: currPrefs,
+                channel: 'chat',
+                tag: `chat-${msg.emisor}`,
               });
+            }
+          } else if (event === 'sistema_actualizacion_disponible') {
+            const upd = payload as LatestUpdatesResponse;
+            if (upd && upd.latest) {
+              setLatestUpdates((prev) => ({
+                ...upd,
+                canManage: prev?.canManage ?? upd.canManage,
+              }));
+              if (upd.triggeredRelease) {
+                notify(
+                  `Nueva actualización v${upd.triggeredRelease.version}`,
+                  `Se publicó una versión para ${
+                    upd.triggeredRelease.platform === 'windows'
+                      ? 'PC Windows'
+                      : upd.triggeredRelease.platform === 'android'
+                      ? 'Android'
+                      : 'Web'
+                  }.`,
+                  'info'
+                );
+              }
             }
           }
         } catch {
@@ -458,14 +688,24 @@ export default function App() {
       };
 
       ws.onopen = () => {
+        setServerReachable(true);
         const companyId = lastCompanyIdRef.current;
         if (companyId && getOfflineQueue(companyId).length > 0 && navigator.onLine) {
           void syncPendingOperations();
         }
       };
 
+      ws.onerror = () => {
+        try {
+          ws.close();
+        } catch {
+          // Ignore close error
+        }
+      };
+
       ws.onclose = () => {
         if (!unmounted) {
+          setServerReachable(false);
           reconnectTimerRef.current = window.setTimeout(connect, 3000);
         }
       };
@@ -477,7 +717,7 @@ export default function App() {
       if (reconnectTimerRef.current) window.clearTimeout(reconnectTimerRef.current);
       wsRef.current?.close();
     };
-  }, [token, notify, syncPendingOperations]);
+  }, [token, notify, syncPendingOperations, loadBootstrap]);
 
   const handleAuthenticated = (newToken: string, comp: PublicCompany, _user: PublicUser) => {
     lastCompanyIdRef.current = comp.id;
@@ -529,22 +769,22 @@ export default function App() {
       body: JSON.stringify(newPrefs),
     });
     setState((prev) => (prev ? { ...prev, me: { ...prev.me, prefs: saved } } : prev));
-    notify('Preferencias Guardadas', 'Apariencia actualizada.');
+    notify('Preferencias Guardadas', 'Sonidos y visibilidad de notificaciones actualizados.');
   };
 
   const handleRequestNotifications = async () => {
-    const result = await requestMobileNotificationAuthorization(true);
+    const result = await requestMobileNotificationAuthorization(true, me.prefs);
     setNotifPermission(result.permission);
     setWakeLockActive(result.wakeLockActive);
     if (result.permission === 'granted') {
       notify(
         'Notificaciones Activas',
-        'El celular vibrará y mostrará alertas en la pantalla bloqueada.'
+        'El dispositivo vibrará y mostrará mensajes, calendario y alertas incluso bloqueado.'
       );
     } else if (result.permission === 'denied') {
       notify(
         'Permiso Denegado',
-        'Habilita las notificaciones en la configuración de Android o del navegador.'
+        'Habilita las notificaciones en la configuración de Android o Windows.'
       );
     }
   };
@@ -558,6 +798,41 @@ export default function App() {
         ? 'Se mantendrá activa para ver alertas al instante.'
         : 'Modo de suspensión normal restaurado.'
     );
+  };
+
+  const getToastAccent = (kind?: ToastItem['kind']) => {
+    switch (kind) {
+      case 'alert':
+        return {
+          border: 'border-red-500/50 dark:border-red-500/40',
+          iconBg: 'bg-red-600 text-white',
+          Icon: BellRing,
+        };
+      case 'calendar':
+        return {
+          border: 'border-amber-500/50 dark:border-amber-500/40',
+          iconBg: 'bg-amber-500 text-slate-950',
+          Icon: CalendarClock,
+        };
+      case 'chat':
+        return {
+          border: 'border-blue-500/50 dark:border-blue-500/40',
+          iconBg: 'bg-blue-600 text-white',
+          Icon: MessageSquare,
+        };
+      case 'restaurant':
+        return {
+          border: 'border-emerald-500/50 dark:border-emerald-500/40',
+          iconBg: 'bg-emerald-600 text-white',
+          Icon: Utensils,
+        };
+      default:
+        return {
+          border: 'border-slate-200 dark:border-slate-800',
+          iconBg: 'bg-slate-800 text-white dark:bg-slate-700',
+          Icon: BellRing,
+        };
+    }
   };
 
   return (
@@ -589,15 +864,19 @@ export default function App() {
         onOpenBreak={() => setBreakModalOpen(true)}
         onOpenHelpdesk={() => setHelpdeskOpen(true)}
         onLogout={handleLogout}
+        canManageUpdates={canManageUpdates}
       />
 
       <main className="min-w-0 flex-1 overflow-y-auto px-3 py-4 pb-24 sm:px-6 sm:py-6 lg:pb-8">
-        {!isOnline && (
+        <UpdateBanner latestData={latestUpdates} onRefreshCheck={refreshLatestUpdates} />
+        {(!isOnline || !serverReachable) && (
           <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-2.5 text-xs font-semibold text-amber-700 dark:text-amber-300">
             <div className="flex items-center gap-2">
               <WifiOff className="h-4 w-4 shrink-0" />
               <span>
-                Sin conexión a internet — modo offline activo: puedes seguir cobrando tickets, caja y abonos; se sincronizarán automáticamente al volver la señal.
+                {!isOnline
+                  ? 'Sin conexión a internet — modo offline activo: puedes seguir operando (ventas, caja, notas, calendario y chat); todo se enviará automáticamente al volver la señal.'
+                  : 'Servidor local temporalmente no disponible — tus cambios (ventas, notas, calendario y chat) se guardan en cola y se sincronizarán al reconectar.'}
               </span>
             </div>
             {pendingOfflineCount > 0 && (
@@ -608,7 +887,7 @@ export default function App() {
           </div>
         )}
 
-        {isOnline && pendingOfflineCount > 0 && (
+        {isOnline && serverReachable && pendingOfflineCount > 0 && (
           <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-blue-500/40 bg-blue-500/10 px-4 py-2.5 text-xs font-semibold text-blue-700 dark:text-blue-300">
             <div className="flex items-center gap-2">
               <CloudUpload className="h-4 w-4 shrink-0" />
@@ -641,6 +920,11 @@ export default function App() {
             onLocalAlertAdd={(al) =>
               setState((prev) => (prev ? { ...prev, alertas: [...prev.alertas, al] } : prev))
             }
+            onLocalNoteAdd={(note) =>
+              setState((prev) =>
+                prev ? { ...prev, me: { ...prev.me, notas: [...(prev.me.notas || []), note] } } : prev
+              )
+            }
             notify={notify}
           />
         )}
@@ -648,10 +932,14 @@ export default function App() {
         {activeModule === 'usuario' && (
           <UserPanelModule
             username={me.nombre}
+            correo={me.correo}
             role={me.role}
             alertas={state.alertas}
             cuentasEmp={state.cuentasEmp}
             breaks={state.breaks}
+            onEmailLinked={(updatedUser) =>
+              setState((prev) => (prev ? { ...prev, me: updatedUser } : prev))
+            }
             notify={notify}
           />
         )}
@@ -667,9 +955,14 @@ export default function App() {
 
         {activeModule === 'calendario' && (
           <CalendarModule
-            userId={me.id}
-            prefs={me.prefs || {}}
+            companyId={company.id}
+            username={me.nombre}
             events={state.tareasCal}
+            users={state.usuarios}
+            prefs={me.prefs || {}}
+            onLocalEventAdd={(ev) =>
+              setState((prev) => (prev ? { ...prev, tareasCal: [...prev.tareasCal, ev] } : prev))
+            }
             notify={notify}
           />
         )}
@@ -699,11 +992,35 @@ export default function App() {
           <RestaurantModule
             company={company}
             role={me.role}
+            modulos={me.modulos}
             inventario={state.inventario}
             mesas={state.mesasRestaurante}
             pedidos={state.pedidosRestaurante}
             menuDia={state.menuDia}
             notify={notify}
+          />
+        )}
+
+        {activeModule === 'gimnasio' && (
+          <GimnasioModule
+            me={me}
+            company={company}
+            sys={sys}
+            usuarios={state.usuarios}
+            members={state.gymMembers || []}
+            promos={state.gymPromos || []}
+            routines={state.gymRoutines || []}
+            visits={state.gymVisits || []}
+            onRefresh={() => void loadBootstrap()}
+            onNotify={(msg, kind) =>
+              notify(kind === 'error' ? 'Gimnasio · Aviso' : 'Gimnasio', msg)
+            }
+            onOpenCoachChat={(targetUser) => {
+              setActiveChat(targetUser);
+              setChatOpen(true);
+            }}
+            onInstallPwa={() => void install()}
+            canInstallPwa={isInstallable}
           />
         )}
 
@@ -722,12 +1039,20 @@ export default function App() {
             user={me}
             sys={sys}
             auditoria={state.auditoria}
+            onSavePrefs={handleSavePrefs}
             onCompanyUpdated={(partial) =>
               setState((prev) =>
                 prev ? { ...prev, company: { ...prev.company, ...partial } } : prev
               )
             }
             notify={notify}
+          />
+        )}
+
+        {activeModule === 'actualizaciones' && canManageUpdates && (
+          <UpdatesModule
+            notify={(title, msg, kind) => notify(title, msg, kind)}
+            onRefreshLatest={refreshLatestUpdates}
           />
         )}
       </main>
@@ -757,26 +1082,42 @@ export default function App() {
         </button>
       </div>
 
-      {/* TOAST STACK */}
-      <div className="pointer-events-none fixed right-4 top-16 z-50 flex w-80 max-w-[calc(100vw-2rem)] flex-col gap-2 lg:top-4">
-        {toasts.map((t) => (
-          <div
-            key={t.id}
-            className="pointer-events-auto flex items-start justify-between gap-2 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-xl dark:border-slate-800 dark:bg-slate-900"
-          >
-            <div className="min-w-0">
-              <div className="text-xs font-bold text-slate-900 dark:text-white">{t.title}</div>
-              <div className="mt-0.5 text-xs text-slate-600 dark:text-slate-300">{t.message}</div>
-            </div>
-            <button
-              type="button"
-              onClick={() => setToasts((p) => p.filter((x) => x.id !== t.id))}
-              className="text-slate-400 hover:text-slate-600"
+      {/* VISIBLE PERSISTENT NOTIFICATION BANNER STACK (WINDOWS & ANDROID) */}
+      <div className="pointer-events-none fixed right-4 top-16 z-50 flex w-96 max-w-[calc(100vw-2rem)] flex-col gap-2.5 lg:top-4">
+        {toasts.map((t) => {
+          const { border, iconBg, Icon } = getToastAccent(t.kind);
+          return (
+            <div
+              key={t.id}
+              className={`pointer-events-auto flex items-start justify-between gap-3 rounded-2xl border bg-white/95 p-4 shadow-2xl backdrop-blur-md dark:bg-slate-900/95 ${border}`}
             >
-              <X className="h-4 w-4" />
-            </button>
-          </div>
-        ))}
+              <div className="flex min-w-0 items-start gap-3">
+                <div className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${iconBg}`}>
+                  <Icon className="h-4 w-4" />
+                </div>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-bold text-slate-900 dark:text-white">{t.title}</span>
+                    <span className="font-mono text-[10px] text-slate-400 tabular-nums">
+                      {t.durationSec && t.durationSec > 0 ? `${t.durationSec}s` : 'Fija'}
+                    </span>
+                  </div>
+                  <div className="mt-0.5 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+                    {t.message}
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                aria-label="Cerrar notificación"
+                onClick={() => setToasts((p) => p.filter((x) => x.id !== t.id))}
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          );
+        })}
       </div>
 
       {/* MODALS & DRAWERS */}
@@ -784,9 +1125,13 @@ export default function App() {
 
       <PreferencesModal
         open={prefsOpen}
-        userId={me.id}
         prefs={me.prefs || {}}
+        company={company}
+        username={me.nombre}
+        role={me.role}
         onSave={handleSavePrefs}
+        onBackupRestored={() => void loadBootstrap()}
+        notify={(title, msg) => notify(title, msg)}
         onClose={() => setPrefsOpen(false)}
       />
 
@@ -816,6 +1161,19 @@ export default function App() {
         activeChat={activeChat}
         chatFontSize={me.prefs?.chat_size || 13}
         incomingMessages={incomingChatMsgs}
+        gymOnlyMode={Boolean(
+          me.modulos?.gimnasio_cliente ||
+            (me.role !== 'admin' &&
+              me.role !== 'creador' &&
+              me.modulos?.gimnasio_coach &&
+              !me.modulos?.punto_venta &&
+              !me.modulos?.restaurante &&
+              !me.modulos?.contabilidad) ||
+            (company.id !== 'master' &&
+              (company.modulos?.gimnasio || company.renta?.gimnasio?.activa) &&
+              !company.modulos?.punto_venta &&
+              !company.modulos?.restaurante)
+        )}
         onClose={() => setChatOpen(false)}
         onSelectChat={setActiveChat}
         onClearUnread={(conv) =>

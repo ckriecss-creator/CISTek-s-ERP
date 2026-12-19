@@ -1,91 +1,144 @@
-export type SoundCategory = 'alert' | 'urgent' | 'calendar' | 'chat';
+import type { CustomSoundEntry } from '../types/erp';
 
 export interface SoundCatalogItem {
   id: string;
-  label: string;
-  description: string;
+  nombre: string;
+  categoria: 'Alertas' | 'Calendario' | 'Mensajes' | 'Operativo';
+  descripcion: string;
 }
 
-export const DEFAULT_SOUND_BY_CATEGORY: Record<SoundCategory, string> = {
-  alert: 'campana_clasica',
-  urgent: 'alarma_urgente',
-  calendar: 'timbre_calendario',
-  chat: 'chime_mensajes',
-};
+export const DEFAULT_ALERT_SOUND_ID = 'alerta_corporativa';
+export const DEFAULT_CALENDAR_SOUND_ID = 'calendario_campana';
+export const DEFAULT_CHAT_SOUND_ID = 'chat_burbuja';
+export const DEFAULT_NOTIF_DURATION_SEC = 10;
 
 export const SOUND_CATALOG: SoundCatalogItem[] = [
-  { id: 'campana_clasica', label: '1. Campana Clásica (Default Alertas)', description: 'Dos notas claras y ejecutivas' },
-  { id: 'alarma_urgente', label: '2. Alarma Urgente Doble (Default Alta)', description: 'Secuencia rápida de atención inmediata' },
-  { id: 'timbre_calendario', label: '3. Timbre de Calendario (Default Agenda)', description: 'Recordatorio ascendente de 3 notas' },
-  { id: 'chime_mensajes', label: '4. Chime Suave (Default Mensajes)', description: 'Aviso breve para chat general o directo' },
-  { id: 'ding_dong', label: '5. Ding-Dong Ejecutivo', description: 'Clásico timbre de recepción' },
-  { id: 'radar_corto', label: '6. Pulso Radar', description: 'Tres pulsos agudos tipo radar' },
-  { id: 'marimba_brillante', label: '7. Marimba Brillante', description: 'Tono cálido y rítmico' },
-  { id: 'cristal_agudo', label: '8. Cristal Agudo', description: 'Campanilla fina y nítida' },
-  { id: 'notificacion_triple', label: '9. Aviso Triple', description: 'Tres toques escalonados' },
-  { id: 'sirena_suave', label: '10. Sirena Corporativa', description: 'Barrido ascendente suave de alerta' },
-  { id: 'goteo_digital', label: '11. Goteo Digital', description: 'Notas rápidas estilo gota de agua' },
-  { id: 'acorde_exitoso', label: '12. Acorde Exitoso', description: 'Arpegio mayor limpio' },
-  { id: 'bocinazo_cocina', label: '13. Timbre de Cocina / Orden', description: 'Campana metálica de servicio' },
-  { id: 'eco_sonar', label: '14. Eco Sonar', description: 'Ping profundo con eco' },
-  { id: 'beep_caja', label: '15. Beep Caja Registradora', description: 'Doble pitido clásico de mostrador' },
-  { id: 'pulso_grave', label: '16. Pulso Grave', description: 'Notificación discreta en tonos bajos' },
-  { id: 'melodia_arpegio', label: '17. Arpegio Rápido', description: 'Cuatro notas alegres en escalera' },
-  { id: 'toque_madera', label: '18. Toque de Madera', description: 'Percusión corta tipo bloque' },
-  { id: 'alerta_militar', label: '19. Código Táctico', description: 'Ritmo corto-corto-largo firme' },
-  { id: 'gong_suave', label: '20. Gong Zen', description: 'Resonancia suave y prolongada' },
+  {
+    id: 'alerta_corporativa',
+    nombre: '01. Campana Corporativa (Default Alertas)',
+    categoria: 'Alertas',
+    descripcion: 'Doble tono ejecutivo firme y claro',
+  },
+  {
+    id: 'calendario_campana',
+    nombre: '02. Campana Agenda (Default Calendario)',
+    categoria: 'Calendario',
+    descripcion: 'Tres notas armónicas ascendentes de recordatorio',
+  },
+  {
+    id: 'chat_burbuja',
+    nombre: '03. Burbuja Mensajería (Default Chat)',
+    categoria: 'Mensajes',
+    descripcion: 'Toque corto amigable de mensaje entrante',
+  },
+  {
+    id: 'sirena_urgente',
+    nombre: '04. Sirena Urgente Doble',
+    categoria: 'Alertas',
+    descripcion: 'Aviso de alta prioridad imposible de ignorar',
+  },
+  {
+    id: 'cristal_suave',
+    nombre: '05. Cristal Suave',
+    categoria: 'Calendario',
+    descripcion: 'Timbre cristalino limpio con resonancia suave',
+  },
+  {
+    id: 'marimba_brisa',
+    nombre: '06. Marimba Brisa',
+    categoria: 'Mensajes',
+    descripcion: 'Percusión cálida de tres golpes rápidos',
+  },
+  {
+    id: 'pulso_radar',
+    nombre: '07. Pulso Radar',
+    categoria: 'Alertas',
+    descripcion: 'Ping de radar profesional con eco breve',
+  },
+  {
+    id: 'timbre_recepcion',
+    nombre: '08. Timbre de Recepción',
+    categoria: 'Operativo',
+    descripcion: 'Clásico ding metálico de mostrador',
+  },
+  {
+    id: 'campana_cocina',
+    nombre: '09. Campana de Cocina',
+    categoria: 'Operativo',
+    descripcion: 'Doble timbre brillante para comandas listas',
+  },
+  {
+    id: 'acorde_exito',
+    nombre: '10. Acorde Positivo',
+    categoria: 'Operativo',
+    descripcion: 'Acorde mayor luminoso de confirmación',
+  },
+  {
+    id: 'eco_digital',
+    nombre: '11. Eco Digital',
+    categoria: 'Mensajes',
+    descripcion: 'Pulso electrónico moderno con repetición',
+  },
+  {
+    id: 'xilofono_alegre',
+    nombre: '12. Xilófono Alegre',
+    categoria: 'Calendario',
+    descripcion: 'Secuencia rápida de 4 notas brillantes',
+  },
+  {
+    id: 'pulso_grave',
+    nombre: '13. Pulso Grave Ejecutivo',
+    categoria: 'Alertas',
+    descripcion: 'Tono profundo y sobrio para oficinas',
+  },
+  {
+    id: 'gong_zen',
+    nombre: '14. Gong Zen',
+    categoria: 'Calendario',
+    descripcion: 'Resonancia armónica prolongada y relajada',
+  },
+  {
+    id: 'beep_tactico',
+    nombre: '15. Beep Táctico Triple',
+    categoria: 'Alertas',
+    descripcion: 'Tres pitidos precisos de alta atención',
+  },
+  {
+    id: 'arpegio_ascendente',
+    nombre: '16. Arpegio Ascendente',
+    categoria: 'Calendario',
+    descripcion: 'Escala ascendente ideal para eventos próximos',
+  },
+  {
+    id: 'chime_espacial',
+    nombre: '17. Chime Espacial',
+    categoria: 'Mensajes',
+    descripcion: 'Modulación suave de estudio',
+  },
+  {
+    id: 'caja_registradora',
+    nombre: '18. Caja Registradora POS',
+    categoria: 'Operativo',
+    descripcion: 'Doble chasquido agudo tipo caja',
+  },
+  {
+    id: 'nota_clara',
+    nombre: '19. Nota Clara Dual',
+    categoria: 'Mensajes',
+    descripcion: 'Dos tonos puros equilibrados',
+  },
+  {
+    id: 'fanfarria_corta',
+    nombre: '20. Fanfarria Corta',
+    categoria: 'Operativo',
+    descripcion: 'Toque triunfal breve de 4 notas',
+  },
 ];
 
-const CUSTOM_SOUND_PREFIX = 'cistek_custom_sound_';
-
-export function getCustomSoundKey(userId: string | undefined, category: SoundCategory): string {
-  return `${CUSTOM_SOUND_PREFIX}${userId || 'default'}_${category}`;
-}
-
-export function saveCustomSoundDataUrl(
-  userId: string | undefined,
-  category: SoundCategory,
-  name: string,
-  dataUrl: string
-): void {
-  try {
-    localStorage.setItem(
-      getCustomSoundKey(userId, category),
-      JSON.stringify({ name: name.slice(0, 80), dataUrl })
-    );
-  } catch {
-    throw new Error('El archivo de audio excede la memoria local permitida (máx. 1 MB recomendado).');
-  }
-}
-
-export function getCustomSound(
-  userId: string | undefined,
-  category: SoundCategory
-): { name: string; dataUrl: string } | null {
-  try {
-    const raw = localStorage.getItem(getCustomSoundKey(userId, category));
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as { name?: string; dataUrl?: string };
-    if (parsed?.dataUrl && typeof parsed.dataUrl === 'string') {
-      return { name: parsed.name || 'Sonido personalizado', dataUrl: parsed.dataUrl };
-    }
-    return null;
-  } catch {
-    return null;
-  }
-}
-
-export function clearCustomSound(userId: string | undefined, category: SoundCategory): void {
-  try {
-    localStorage.removeItem(getCustomSoundKey(userId, category));
-  } catch {
-    // Ignore
-  }
-}
-
 let sharedAudioCtx: AudioContext | null = null;
+let audioUnlocked = false;
 
-export function getSharedAudioContext(): AudioContext | null {
+export function getOrCreateAudioContext(): AudioContext | null {
   if (typeof window === 'undefined') return null;
   const Ctx =
     window.AudioContext ||
@@ -100,162 +153,220 @@ export function getSharedAudioContext(): AudioContext | null {
   return sharedAudioCtx;
 }
 
-function playNote(
+export function installAudioUnlockListener(): void {
+  if (typeof window === 'undefined' || audioUnlocked) return;
+  const unlock = () => {
+    audioUnlocked = true;
+    getOrCreateAudioContext();
+    window.removeEventListener('pointerdown', unlock);
+    window.removeEventListener('keydown', unlock);
+  };
+  window.addEventListener('pointerdown', unlock, { passive: true });
+  window.addEventListener('keydown', unlock, { passive: true });
+}
+
+function scheduleTone(
   ctx: AudioContext,
   freq: number,
-  startOffset: number,
-  duration: number,
+  offsetSec: number,
+  durationSec: number,
   type: OscillatorType = 'sine',
-  gainPeak = 0.22,
-  endFreq?: number
+  peakGain = 0.22,
+  slideToFreq?: number
 ): void {
-  const now = ctx.currentTime + startOffset;
+  const now = ctx.currentTime + offsetSec;
   const osc = ctx.createOscillator();
   const gain = ctx.createGain();
   osc.type = type;
   osc.frequency.setValueAtTime(freq, now);
-  if (endFreq !== undefined) {
-    osc.frequency.exponentialRampToValueAtTime(Math.max(40, endFreq), now + duration);
+  if (slideToFreq) {
+    osc.frequency.exponentialRampToValueAtTime(slideToFreq, now + durationSec);
   }
   gain.gain.setValueAtTime(0.0001, now);
-  gain.gain.exponentialRampToValueAtTime(gainPeak, now + Math.min(0.025, duration * 0.2));
-  gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+  gain.gain.exponentialRampToValueAtTime(peakGain, now + Math.min(0.02, durationSec * 0.25));
+  gain.gain.exponentialRampToValueAtTime(0.0001, now + durationSec);
   osc.connect(gain);
   gain.connect(ctx.destination);
   osc.start(now);
-  osc.stop(now + duration + 0.03);
+  osc.stop(now + durationSec + 0.03);
 }
 
-export function playCatalogSoundById(soundId: string): void {
+const LEGACY_SOUND_ALIASES: Record<string, string> = {
+  campana_clasica: 'alerta_corporativa',
+  alarma_urgente: 'sirena_urgente',
+  timbre_calendario: 'calendario_campana',
+  chime_mensajes: 'chat_burbuja',
+  ding_dong: 'timbre_recepcion',
+  radar_corto: 'pulso_radar',
+  marimba_brillante: 'marimba_brisa',
+  cristal_agudo: 'cristal_suave',
+  notificacion_triple: 'arpegio_ascendente',
+  sirena_suave: 'sirena_urgente',
+  goteo_digital: 'eco_digital',
+  acorde_exitoso: 'acorde_exito',
+  bocinazo_cocina: 'campana_cocina',
+  eco_sonar: 'eco_digital',
+  beep_caja: 'caja_registradora',
+  melodia_arpegio: 'arpegio_ascendente',
+  toque_madera: 'xilofono_alegre',
+  alerta_militar: 'beep_tactico',
+  gong_suave: 'gong_zen',
+};
+
+export function playCatalogSound(
+  soundId: string = DEFAULT_ALERT_SOUND_ID,
+  customSounds?: Record<string, CustomSoundEntry>
+): void {
   try {
-    const ctx = getSharedAudioContext();
+    if (soundId.startsWith('custom:')) {
+      const slot = soundId.slice(7);
+      const custom = customSounds?.[slot];
+      if (custom?.dataUrl) {
+        const audio = new Audio(custom.dataUrl);
+        audio.volume = 0.9;
+        void audio.play().catch(() => {
+          playCatalogSound(DEFAULT_ALERT_SOUND_ID);
+        });
+        return;
+      }
+    }
+
+    if (soundId.startsWith('data:audio/')) {
+      const audio = new Audio(soundId);
+      audio.volume = 0.9;
+      void audio.play().catch(() => {
+        playCatalogSound(DEFAULT_ALERT_SOUND_ID);
+      });
+      return;
+    }
+
+    const ctx = getOrCreateAudioContext();
     if (!ctx) return;
 
-    switch (soundId) {
-      case 'alarma_urgente':
-        playNote(ctx, 880, 0, 0.14, 'triangle', 0.28);
-        playNote(ctx, 1174.66, 0.15, 0.16, 'triangle', 0.3);
-        playNote(ctx, 880, 0.36, 0.14, 'triangle', 0.28);
-        playNote(ctx, 1174.66, 0.51, 0.24, 'triangle', 0.3);
+    const resolvedId = LEGACY_SOUND_ALIASES[soundId] || soundId;
+
+    switch (resolvedId) {
+      case 'alerta_corporativa':
+        scheduleTone(ctx, 783.99, 0, 0.16, 'triangle', 0.26);
+        scheduleTone(ctx, 1046.5, 0.17, 0.26, 'triangle', 0.28);
+        scheduleTone(ctx, 783.99, 0.46, 0.14, 'sine', 0.22);
+        scheduleTone(ctx, 1046.5, 0.62, 0.3, 'sine', 0.25);
         break;
-      case 'timbre_calendario':
-        playNote(ctx, 523.25, 0, 0.14, 'sine', 0.2);
-        playNote(ctx, 659.25, 0.14, 0.14, 'sine', 0.22);
-        playNote(ctx, 783.99, 0.28, 0.32, 'sine', 0.24);
+      case 'calendario_campana':
+        scheduleTone(ctx, 523.25, 0, 0.14, 'sine', 0.22);
+        scheduleTone(ctx, 659.25, 0.14, 0.14, 'sine', 0.24);
+        scheduleTone(ctx, 783.99, 0.28, 0.34, 'triangle', 0.26);
         break;
-      case 'chime_mensajes':
-        playNote(ctx, 659.25, 0, 0.11, 'sine', 0.18);
-        playNote(ctx, 880, 0.11, 0.16, 'sine', 0.2);
+      case 'chat_burbuja':
+        scheduleTone(ctx, 659.25, 0, 0.09, 'sine', 0.18, 880);
+        scheduleTone(ctx, 987.77, 0.1, 0.14, 'sine', 0.18);
         break;
-      case 'ding_dong':
-        playNote(ctx, 784, 0, 0.36, 'sine', 0.24);
-        playNote(ctx, 622.25, 0.32, 0.48, 'sine', 0.22);
+      case 'sirena_urgente':
+        scheduleTone(ctx, 880, 0, 0.18, 'sawtooth', 0.18, 1318.5);
+        scheduleTone(ctx, 1318.5, 0.2, 0.18, 'sawtooth', 0.18, 880);
+        scheduleTone(ctx, 880, 0.42, 0.18, 'sawtooth', 0.18, 1318.5);
+        scheduleTone(ctx, 1318.5, 0.62, 0.26, 'sawtooth', 0.18, 880);
         break;
-      case 'radar_corto':
-        playNote(ctx, 1046.5, 0, 0.09, 'sine', 0.22);
-        playNote(ctx, 1046.5, 0.15, 0.09, 'sine', 0.22);
-        playNote(ctx, 1318.5, 0.3, 0.16, 'sine', 0.24);
+      case 'cristal_suave':
+        scheduleTone(ctx, 1318.5, 0, 0.45, 'sine', 0.2);
+        scheduleTone(ctx, 1975.5, 0.05, 0.42, 'sine', 0.12);
         break;
-      case 'marimba_brillante':
-        playNote(ctx, 587.33, 0, 0.12, 'triangle', 0.24);
-        playNote(ctx, 783.99, 0.1, 0.12, 'triangle', 0.24);
-        playNote(ctx, 987.77, 0.2, 0.22, 'triangle', 0.22);
+      case 'marimba_brisa':
+        scheduleTone(ctx, 440, 0, 0.11, 'triangle', 0.25);
+        scheduleTone(ctx, 554.37, 0.11, 0.11, 'triangle', 0.25);
+        scheduleTone(ctx, 659.25, 0.22, 0.22, 'triangle', 0.25);
         break;
-      case 'cristal_agudo':
-        playNote(ctx, 1567.98, 0, 0.25, 'sine', 0.18);
-        playNote(ctx, 2093, 0.08, 0.42, 'sine', 0.14);
+      case 'pulso_radar':
+        scheduleTone(ctx, 1200, 0, 0.22, 'sine', 0.24);
+        scheduleTone(ctx, 1200, 0.3, 0.22, 'sine', 0.14);
+        scheduleTone(ctx, 1200, 0.6, 0.22, 'sine', 0.08);
         break;
-      case 'notificacion_triple':
-        playNote(ctx, 493.88, 0, 0.1, 'sine', 0.2);
-        playNote(ctx, 659.25, 0.13, 0.1, 'sine', 0.22);
-        playNote(ctx, 987.77, 0.26, 0.24, 'sine', 0.24);
+      case 'timbre_recepcion':
+        scheduleTone(ctx, 1567.98, 0, 0.6, 'sine', 0.28);
+        scheduleTone(ctx, 3135.96, 0, 0.32, 'sine', 0.1);
         break;
-      case 'sirena_suave':
-        playNote(ctx, 520, 0, 0.32, 'sine', 0.22, 960);
-        playNote(ctx, 520, 0.36, 0.36, 'sine', 0.22, 1040);
+      case 'campana_cocina':
+        scheduleTone(ctx, 1396.91, 0, 0.25, 'triangle', 0.28);
+        scheduleTone(ctx, 1760, 0.18, 0.42, 'triangle', 0.28);
         break;
-      case 'goteo_digital':
-        playNote(ctx, 900, 0, 0.09, 'sine', 0.2, 420);
-        playNote(ctx, 1180, 0.16, 0.11, 'sine', 0.22, 620);
+      case 'acorde_exito':
+        scheduleTone(ctx, 523.25, 0, 0.35, 'sine', 0.18);
+        scheduleTone(ctx, 659.25, 0.04, 0.35, 'sine', 0.18);
+        scheduleTone(ctx, 783.99, 0.08, 0.4, 'sine', 0.2);
         break;
-      case 'acorde_exitoso':
-        playNote(ctx, 523.25, 0, 0.35, 'triangle', 0.18);
-        playNote(ctx, 659.25, 0.04, 0.35, 'triangle', 0.16);
-        playNote(ctx, 783.99, 0.08, 0.4, 'triangle', 0.16);
-        playNote(ctx, 1046.5, 0.12, 0.48, 'sine', 0.18);
+      case 'eco_digital':
+        scheduleTone(ctx, 740, 0, 0.1, 'square', 0.12);
+        scheduleTone(ctx, 987.77, 0.12, 0.1, 'square', 0.1);
+        scheduleTone(ctx, 740, 0.24, 0.14, 'square', 0.07);
         break;
-      case 'bocinazo_cocina':
-        playNote(ctx, 1760, 0, 0.52, 'sine', 0.22);
-        playNote(ctx, 3520, 0, 0.28, 'sine', 0.08);
-        playNote(ctx, 1760, 0.26, 0.5, 'sine', 0.16);
-        break;
-      case 'eco_sonar':
-        playNote(ctx, 740, 0, 0.38, 'sine', 0.24);
-        playNote(ctx, 740, 0.3, 0.35, 'sine', 0.11);
-        playNote(ctx, 740, 0.58, 0.28, 'sine', 0.05);
-        break;
-      case 'beep_caja':
-        playNote(ctx, 1400, 0, 0.08, 'square', 0.09);
-        playNote(ctx, 1800, 0.1, 0.14, 'square', 0.09);
+      case 'xilofono_alegre':
+        scheduleTone(ctx, 587.33, 0, 0.1, 'sine', 0.22);
+        scheduleTone(ctx, 739.99, 0.09, 0.1, 'sine', 0.22);
+        scheduleTone(ctx, 880, 0.18, 0.1, 'sine', 0.22);
+        scheduleTone(ctx, 1174.66, 0.27, 0.25, 'sine', 0.25);
         break;
       case 'pulso_grave':
-        playNote(ctx, 261.63, 0, 0.18, 'triangle', 0.28);
-        playNote(ctx, 329.63, 0.2, 0.28, 'triangle', 0.24);
+        scheduleTone(ctx, 220, 0, 0.2, 'triangle', 0.32);
+        scheduleTone(ctx, 277.18, 0.22, 0.32, 'triangle', 0.3);
         break;
-      case 'melodia_arpegio':
-        playNote(ctx, 523.25, 0, 0.1, 'triangle', 0.2);
-        playNote(ctx, 659.25, 0.09, 0.1, 'triangle', 0.2);
-        playNote(ctx, 783.99, 0.18, 0.1, 'triangle', 0.22);
-        playNote(ctx, 1046.5, 0.27, 0.24, 'triangle', 0.22);
+      case 'gong_zen':
+        scheduleTone(ctx, 329.63, 0, 0.85, 'sine', 0.26);
+        scheduleTone(ctx, 493.88, 0.02, 0.7, 'sine', 0.14);
         break;
-      case 'toque_madera':
-        playNote(ctx, 680, 0, 0.07, 'triangle', 0.28, 220);
-        playNote(ctx, 820, 0.13, 0.08, 'triangle', 0.28, 260);
+      case 'beep_tactico':
+        scheduleTone(ctx, 1046.5, 0, 0.08, 'square', 0.14);
+        scheduleTone(ctx, 1046.5, 0.14, 0.08, 'square', 0.14);
+        scheduleTone(ctx, 1318.5, 0.28, 0.14, 'square', 0.16);
         break;
-      case 'alerta_militar':
-        playNote(ctx, 800, 0, 0.08, 'sawtooth', 0.08);
-        playNote(ctx, 800, 0.12, 0.08, 'sawtooth', 0.08);
-        playNote(ctx, 980, 0.24, 0.28, 'sawtooth', 0.09);
+      case 'arpegio_ascendente':
+        scheduleTone(ctx, 440, 0, 0.11, 'sine', 0.2);
+        scheduleTone(ctx, 523.25, 0.08, 0.11, 'sine', 0.2);
+        scheduleTone(ctx, 659.25, 0.16, 0.11, 'sine', 0.2);
+        scheduleTone(ctx, 880, 0.24, 0.28, 'sine', 0.24);
         break;
-      case 'gong_suave':
-        playNote(ctx, 220, 0, 0.9, 'sine', 0.26, 210);
-        playNote(ctx, 440, 0, 0.65, 'sine', 0.1);
+      case 'chime_espacial':
+        scheduleTone(ctx, 622.25, 0, 0.26, 'sine', 0.2, 932.33);
+        scheduleTone(ctx, 932.33, 0.18, 0.32, 'sine', 0.18);
         break;
-      case 'campana_clasica':
+      case 'caja_registradora':
+        scheduleTone(ctx, 1975.53, 0, 0.07, 'square', 0.15);
+        scheduleTone(ctx, 2637.02, 0.08, 0.32, 'triangle', 0.24);
+        break;
+      case 'nota_clara':
+        scheduleTone(ctx, 587.33, 0, 0.15, 'sine', 0.22);
+        scheduleTone(ctx, 880, 0.17, 0.24, 'sine', 0.22);
+        break;
+      case 'fanfarria_corta':
+        scheduleTone(ctx, 523.25, 0, 0.1, 'triangle', 0.22);
+        scheduleTone(ctx, 659.25, 0.1, 0.1, 'triangle', 0.22);
+        scheduleTone(ctx, 783.99, 0.2, 0.1, 'triangle', 0.22);
+        scheduleTone(ctx, 1046.5, 0.3, 0.34, 'triangle', 0.26);
+        break;
       default:
-        playNote(ctx, 587.33, 0, 0.16, 'sine', 0.22);
-        playNote(ctx, 880, 0.16, 0.28, 'sine', 0.24);
+        scheduleTone(ctx, 783.99, 0, 0.16, 'triangle', 0.24);
+        scheduleTone(ctx, 1046.5, 0.18, 0.24, 'triangle', 0.26);
         break;
     }
   } catch {
-    // Ignore autoplay errors
+    // Ignore Web Audio restriction
   }
 }
 
-export function playSoundForCategory(opts: {
-  category: SoundCategory;
-  soundId?: string;
-  userId?: string;
-}): void {
-  const custom = getCustomSound(opts.userId, opts.category);
-  const chosenId = opts.soundId || DEFAULT_SOUND_BY_CATEGORY[opts.category];
-
-  if (custom?.dataUrl && (!opts.soundId || opts.soundId === '__custom__')) {
-    try {
-      const audio = new Audio(custom.dataUrl);
-      audio.volume = 0.9;
-      audio.play().catch(() => {
-        playCatalogSoundById(
-          chosenId === '__custom__' ? DEFAULT_SOUND_BY_CATEGORY[opts.category] : chosenId
-        );
-      });
+export function readAudioFileAsDataUrl(file: File, maxBytes = 1_500_000): Promise<string> {
+  return new Promise((resolve, reject) => {
+    if (file.size > maxBytes) {
+      reject(new Error('El archivo de audio debe pesar menos de 1.5 MB para sincronizarse en PC y Android.'));
       return;
-    } catch {
-      // Fallback to catalog
     }
-  }
-
-  playCatalogSoundById(
-    chosenId === '__custom__' ? DEFAULT_SOUND_BY_CATEGORY[opts.category] : chosenId
-  );
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        resolve(reader.result);
+      } else {
+        reject(new Error('No se pudo leer el archivo de audio.'));
+      }
+    };
+    reader.onerror = () => reject(new Error('Error leyendo archivo de audio.'));
+    reader.readAsDataURL(file);
+  });
 }

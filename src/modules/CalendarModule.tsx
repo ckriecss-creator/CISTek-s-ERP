@@ -1,14 +1,17 @@
 import React, { useMemo, useState } from 'react';
-import { BellRing, Check, ChevronLeft, ChevronRight, Edit3, Plus, Trash2, X } from 'lucide-react';
+import { Check, ChevronLeft, ChevronRight, Edit3, Plus, Sparkles, Trash2, Volume2, X } from 'lucide-react';
 import { apiRequest } from '../lib/api';
-import { dispatchSystemNotification } from '../lib/notifications';
-import { DEFAULT_SOUND_BY_CATEGORY, playSoundForCategory } from '../lib/soundCatalog';
-import type { CalendarEvent, UserPreferences } from '../types/erp';
+import { enqueueOfflineOp, isOfflineNetworkError, makeClientTxId } from '../lib/offlineSync';
+import { DEFAULT_CALENDAR_SOUND_ID, SOUND_CATALOG, playCatalogSound } from '../lib/soundCatalog';
+import type { CalendarEvent, UserPreferences, UserRole } from '../types/erp';
 
 interface CalendarModuleProps {
-  userId?: string;
-  prefs?: UserPreferences;
+  companyId?: string;
+  username?: string;
   events: CalendarEvent[];
+  users?: Array<{ nombre: string; correo: string; role: UserRole }>;
+  prefs?: UserPreferences;
+  onLocalEventAdd?: (ev: CalendarEvent) => void;
   notify: (title: string, msg: string) => void;
 }
 
@@ -19,9 +22,12 @@ const MONTH_NAMES = [
 const WEEKDAYS = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
 
 export const CalendarModule: React.FC<CalendarModuleProps> = ({
-  userId,
-  prefs,
+  companyId,
+  username,
   events,
+  users = [],
+  prefs,
+  onLocalEventAdd,
   notify,
 }) => {
   const [cursor, setCursor] = useState(() => {
@@ -29,11 +35,15 @@ export const CalendarModule: React.FC<CalendarModuleProps> = ({
     return new Date(d.getFullYear(), d.getMonth(), 1);
   });
 
+  const defaultSound = prefs?.calendar_sound || DEFAULT_CALENDAR_SOUND_ID;
+
   const [formOpen, setFormOpen] = useState(false);
   const [editId, setEditId] = useState('');
   const [fecha, setFecha] = useState('');
   const [hora, setHora] = useState('09:00');
   const [desc, setDesc] = useState('');
+  const [sonido, setSonido] = useState(defaultSound);
+  const [destinatarios, setDestinatarios] = useState<string[]>(['GENERAL']);
 
   const [actionEvent, setActionEvent] = useState<CalendarEvent | null>(null);
 
@@ -52,11 +62,25 @@ export const CalendarModule: React.FC<CalendarModuleProps> = ({
     return cells;
   }, [year, month]);
 
+  const toggleRecipient = (val: string) => {
+    if (val === 'GENERAL') {
+      setDestinatarios(['GENERAL']);
+      return;
+    }
+    setDestinatarios((prev) => {
+      const clean = prev.filter((x) => x !== 'GENERAL');
+      const next = clean.includes(val) ? clean.filter((x) => x !== val) : [...clean, val];
+      return next.length > 0 ? next : ['GENERAL'];
+    });
+  };
+
   const openNewOnDate = (iso: string) => {
     setEditId('');
     setFecha(iso);
     setHora('09:00');
     setDesc('');
+    setSonido(defaultSound);
+    setDestinatarios(['GENERAL']);
     setFormOpen(true);
   };
 
@@ -67,36 +91,93 @@ export const CalendarModule: React.FC<CalendarModuleProps> = ({
     setFecha(dPart || '');
     setHora((hPart || '09:00').slice(0, 5));
     setDesc(ev.descripcion);
+    setSonido(ev.sonido || defaultSound);
+    setDestinatarios(
+      ev.usuarios_asignados && ev.usuarios_asignados.length > 0
+        ? ev.usuarios_asignados
+        : ['GENERAL']
+    );
     setFormOpen(true);
   };
 
   const saveEvent = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!fecha || !hora || !desc.trim()) return;
-    try {
-      if (editId) {
+    const fechaHora = `${fecha} ${hora}`;
+    const descripcion = desc.trim();
+
+    if (editId) {
+      try {
         await apiRequest(`/api/calendar/${editId}`, {
           method: 'PATCH',
-          body: JSON.stringify({ fecha_hora: `${fecha} ${hora}`, descripcion: desc }),
-        });
-      } else {
-        await apiRequest('/api/calendar', {
-          method: 'POST',
           body: JSON.stringify({
-            fecha_hora: `${fecha} ${hora}`,
-            descripcion: desc,
-            usuarios_asignados: ['GENERAL'],
+            fecha_hora: fechaHora,
+            descripcion,
+            sonido,
+            usuarios_asignados: destinatarios,
           }),
         });
+        setFormOpen(false);
+        notify('Calendario', 'Evento y alarma guardados con sonido.');
+      } catch (err) {
+        notify('Error', (err as Error).message);
       }
-      playSoundForCategory({
-        category: 'calendar',
-        soundId: prefs?.sound_calendar || DEFAULT_SOUND_BY_CATEGORY.calendar,
-        userId,
+      return;
+    }
+
+    const clientTxId = makeClientTxId('cal');
+    const queueOffline = () => {
+      if (!companyId) return false;
+      enqueueOfflineOp({
+        clientTxId,
+        companyId,
+        kind: 'calendar',
+        endpoint: '/api/calendar',
+        method: 'POST',
+        payload: {
+          fecha_hora: fechaHora,
+          descripcion,
+          sonido,
+          usuarios_asignados: destinatarios,
+        },
+        summary: `Calendario: ${descripcion}`,
+        total: 0,
+        registradoPor: username || 'Usuario',
+        createdAtIso: new Date().toISOString(),
+      });
+      onLocalEventAdd?.({
+        id: clientTxId,
+        clientTxId,
+        fecha_hora: fechaHora,
+        descripcion,
+        usuarios_asignados: destinatarios,
+        completada: false,
+        creado_por: username || 'Usuario',
+        sonido,
+        notificado: false,
       });
       setFormOpen(false);
-      notify('Calendario', 'Evento guardado con alerta sonora programada.');
+      notify('Evento Guardado Offline', 'Se sincronizará automáticamente al volver el servidor.');
+      return true;
+    };
+
+    if (!navigator.onLine && queueOffline()) return;
+
+    try {
+      await apiRequest('/api/calendar', {
+        method: 'POST',
+        body: JSON.stringify({
+          fecha_hora: fechaHora,
+          descripcion,
+          sonido,
+          usuarios_asignados: destinatarios,
+          clientTxId,
+        }),
+      });
+      setFormOpen(false);
+      notify('Calendario', 'Evento y alarma guardados con sonido.');
     } catch (err) {
+      if (isOfflineNetworkError(err) && queueOffline()) return;
       notify('Error', (err as Error).message);
     }
   };
@@ -137,34 +218,14 @@ export const CalendarModule: React.FC<CalendarModuleProps> = ({
           </button>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() =>
-              void dispatchSystemNotification({
-                title: 'Alarma de Calendario',
-                body: 'El timbre predeterminado de calendario está activo.',
-                priority: 'calendar',
-                soundId: prefs?.sound_calendar || DEFAULT_SOUND_BY_CATEGORY.calendar,
-                userId,
-                durationSeconds: prefs?.notif_duration || 10,
-                tag: 'cal-test',
-              })
-            }
-            className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 text-xs font-semibold text-amber-700 hover:bg-amber-500/20 dark:text-amber-300"
-          >
-            <BellRing className="h-4 w-4" />
-            <span>Probar Alarma</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => openNewOnDate(new Date().toISOString().slice(0, 10))}
-            className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-blue-600 px-4 text-xs font-semibold text-white hover:bg-blue-700"
-          >
-            <Plus className="h-4 w-4" />
-            <span>Agendar Tarea</span>
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={() => openNewOnDate(new Date().toISOString().slice(0, 10))}
+          className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-blue-600 px-4 text-xs font-semibold text-white hover:bg-blue-700"
+        >
+          <Plus className="h-4 w-4" />
+          <span>Agendar Tarea</span>
+        </button>
       </div>
 
       {/* DESKTOP & MOBILE CALENDAR GRID */}
@@ -215,7 +276,7 @@ export const CalendarModule: React.FC<CalendarModuleProps> = ({
                         ev.completada ? 'bg-emerald-600' : 'bg-amber-600'
                       }`}
                     >
-                      {ev.descripcion}
+                      {ev.fecha_hora.slice(11, 16)} {ev.descripcion}
                     </button>
                   ))}
                 </div>
@@ -268,6 +329,77 @@ export const CalendarModule: React.FC<CalendarModuleProps> = ({
               placeholder="Instrucción de la tarea..."
               className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm dark:border-slate-700 dark:bg-slate-950"
             />
+
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-500 dark:text-slate-400">
+                Sonido de Alarma de Calendario
+              </label>
+              <div className="flex items-center gap-1.5">
+                <select
+                  value={sonido}
+                  onChange={(e) => setSonido(e.target.value)}
+                  className="min-h-[42px] min-w-0 flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs dark:border-slate-700 dark:bg-slate-950"
+                >
+                  {prefs?.custom_sounds?.calendar && (
+                    <option value="custom:calendar">
+                      Audio Propio ({prefs.custom_sounds.calendar.name})
+                    </option>
+                  )}
+                  {SOUND_CATALOG.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.nombre}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={() => playCatalogSound(sonido, prefs?.custom_sounds)}
+                  className="inline-flex h-[42px] items-center gap-1 rounded-xl border border-blue-500/40 bg-blue-500/10 px-3 text-xs font-semibold text-blue-600 dark:text-blue-400"
+                >
+                  <Volume2 className="h-3.5 w-3.5" />
+                  <span>Probar</span>
+                </button>
+              </div>
+            </div>
+
+            {users.length > 0 && (
+              <div>
+                <label className="mb-1.5 block text-xs font-medium text-slate-500 dark:text-slate-400">
+                  Notificar a
+                </label>
+                <div className="flex max-h-24 flex-wrap gap-1.5 overflow-y-auto">
+                  <button
+                    type="button"
+                    onClick={() => toggleRecipient('GENERAL')}
+                    className={`min-h-[32px] rounded-lg px-2.5 text-xs font-semibold ${
+                      destinatarios.includes('GENERAL')
+                        ? 'bg-blue-600 text-white'
+                        : 'border border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300'
+                    }`}
+                  >
+                    Todos
+                  </button>
+                  {users.map((u) => {
+                    const selected = destinatarios.includes(u.nombre);
+                    return (
+                      <button
+                        key={u.nombre}
+                        type="button"
+                        onClick={() => toggleRecipient(u.nombre)}
+                        className={`min-h-[32px] rounded-lg px-2.5 text-xs font-semibold ${
+                          selected
+                            ? 'bg-blue-600 text-white'
+                            : 'border border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300'
+                        }`}
+                      >
+                        {u.nombre}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
             <button
               type="submit"
               className="min-h-[44px] w-full rounded-xl bg-emerald-600 text-sm font-semibold text-white hover:bg-emerald-700"
@@ -282,11 +414,19 @@ export const CalendarModule: React.FC<CalendarModuleProps> = ({
       {actionEvent && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm">
           <div className="w-full max-w-sm space-y-2.5 rounded-2xl border border-slate-200 bg-white p-6 shadow-xl dark:border-slate-800 dark:bg-slate-900">
-            <h3 className="text-base font-bold text-slate-900 dark:text-white">
-              {actionEvent.descripcion}
-            </h3>
+            <div className="flex items-start justify-between gap-2">
+              <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                {actionEvent.descripcion}
+              </h3>
+              {actionEvent.origen_ia && (
+                <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-indigo-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700 dark:text-indigo-300">
+                  <Sparkles className="h-2.5 w-2.5" />
+                  IA
+                </span>
+              )}
+            </div>
             <p className="pb-2 font-mono text-xs text-slate-500 tabular-nums">
-              {actionEvent.fecha_hora}
+              {actionEvent.fecha_hora} · Para: {(actionEvent.usuarios_asignados || ['GENERAL']).join(', ')}
             </p>
             <button
               type="button"
