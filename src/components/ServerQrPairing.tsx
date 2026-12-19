@@ -5,6 +5,7 @@ import {
   Camera,
   CheckCircle2,
   Copy,
+  Download,
   ExternalLink,
   ImagePlus,
   QrCode,
@@ -67,6 +68,7 @@ export const ServerQrPairing: React.FC<ServerQrPairingProps> = ({
   const [qrOpen, setQrOpen] = useState(false);
   const [qrDataUrl, setQrDataUrl] = useState('');
   const [shareFeedback, setShareFeedback] = useState('');
+  const [inlineScanError, setInlineScanError] = useState('');
 
   // Live QR Scanner state
   const [scannerOpen, setScannerOpen] = useState(false);
@@ -217,6 +219,7 @@ export const ServerQrPairing: React.FC<ServerQrPairingProps> = ({
   const handleScanImageFile = (file: File | null) => {
     if (!file) return;
     setScannerError('');
+    setInlineScanError('');
     const reader = new FileReader();
     reader.onload = () => {
       const img = new Image();
@@ -232,13 +235,40 @@ export const ServerQrPairing: React.FC<ServerQrPairingProps> = ({
           inversionAttempts: 'attemptBoth',
         });
         if (!decoded?.data || !handleParsedText(decoded.data)) {
-          setScannerError('No se encontró un código QR válido en esa imagen. Intenta con otra captura más nítida.');
+          const msg =
+            'No se encontró un código QR válido en esa imagen. Asegúrate de subir la imagen completa y nítida del QR generado.';
+          if (scannerOpen) {
+            setScannerError(msg);
+          } else {
+            setInlineScanError(msg);
+          }
         }
       };
-      img.onerror = () => setScannerError('No se pudo leer la imagen seleccionada.');
+      img.onerror = () => {
+        const msg = 'No se pudo leer la imagen seleccionada.';
+        if (scannerOpen) setScannerError(msg);
+        else setInlineScanError(msg);
+      };
       img.src = String(reader.result || '');
     };
     reader.readAsDataURL(file);
+  };
+
+  const handleDownloadQr = () => {
+    if (!qrDataUrl) return;
+    try {
+      const a = document.createElement('a');
+      const safeName = (companyName || 'cistek-erp').replace(/[^a-z0-9_-]+/gi, '-').toLowerCase();
+      a.href = qrDataUrl;
+      a.download = `qr-servidor-${safeName}.png`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setShareFeedback('Imagen QR descargada (PNG). Puedes enviarla por WhatsApp o subirla en otro equipo.');
+      window.setTimeout(() => setShareFeedback(''), 3200);
+    } catch {
+      setShareFeedback('No se pudo descargar la imagen QR.');
+    }
   };
 
   const handleShareIp = async () => {
@@ -271,8 +301,21 @@ export const ServerQrPairing: React.FC<ServerQrPairingProps> = ({
 
   return (
     <div className="space-y-2">
-      {/* Primary QR + Scan + Share action bar */}
-      <div className="grid grid-cols-3 gap-1.5">
+      {/* Hidden shared file input for direct QR image upload on both PC and Android */}
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="image/*"
+        className="hidden"
+        onChange={(e) => {
+          const file = e.target.files?.[0] || null;
+          e.target.value = '';
+          handleScanImageFile(file);
+        }}
+      />
+
+      {/* Primary QR + Camera Scan + Image Upload + Share action bar */}
+      <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
         <button
           type="button"
           onClick={() => setQrOpen((v) => !v)}
@@ -284,16 +327,31 @@ export const ServerQrPairing: React.FC<ServerQrPairingProps> = ({
           }`}
         >
           <QrCode className="h-3.5 w-3.5 shrink-0" />
-          <span className="truncate">{qrOpen ? 'Ocultar QR' : 'Mostrar QR'}</span>
+          <span className="truncate">{qrOpen ? 'Ocultar QR' : 'Generar QR'}</span>
         </button>
 
         <button
           type="button"
-          onClick={() => setScannerOpen(true)}
+          onClick={() => {
+            setInlineScanError('');
+            setScannerOpen(true);
+          }}
           className="flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg border border-blue-500/40 bg-blue-500/10 px-2 text-[11px] font-bold text-blue-700 transition-colors hover:bg-blue-500/20 dark:text-blue-300"
         >
           <Camera className="h-3.5 w-3.5 shrink-0" />
-          <span className="truncate">Escanear QR</span>
+          <span className="truncate">Cámara QR</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setInlineScanError('');
+            fileInputRef.current?.click();
+          }}
+          className="flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg border border-indigo-500/40 bg-indigo-500/10 px-2 text-[11px] font-bold text-indigo-700 transition-colors hover:bg-indigo-500/20 dark:text-indigo-300"
+        >
+          <ImagePlus className="h-3.5 w-3.5 shrink-0" />
+          <span className="truncate">Subir QR</span>
         </button>
 
         <button
@@ -303,9 +361,15 @@ export const ServerQrPairing: React.FC<ServerQrPairingProps> = ({
           className="flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2 text-[11px] font-bold text-emerald-700 transition-colors hover:bg-emerald-500/20 disabled:opacity-45 dark:text-emerald-300"
         >
           <Share2 className="h-3.5 w-3.5 shrink-0" />
-          <span className="truncate">Compartir IP</span>
+          <span className="truncate">Compartir</span>
         </button>
       </div>
+
+      {inlineScanError && (
+        <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 py-1.5 text-[11px] font-medium text-amber-800 dark:text-amber-300">
+          {inlineScanError}
+        </div>
+      )}
 
       {shareFeedback && (
         <div className="flex items-center gap-1.5 rounded-lg bg-emerald-500/10 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
@@ -367,8 +431,19 @@ export const ServerQrPairing: React.FC<ServerQrPairingProps> = ({
               </button>
             </div>
             <p className="text-[10px] text-slate-500 dark:text-slate-400">
-              Al escanearlo se guardará esta IP fija automáticamente en ese dispositivo. Si una PC no tiene cámara, copia y pega la dirección manualmente.
+              Al escanearlo desde el celular (o subir la imagen en PC/Android) se conectará y guardará esta IP fija automáticamente en ese dispositivo.
             </p>
+            <div className="pt-1">
+              <button
+                type="button"
+                disabled={!qrDataUrl}
+                onClick={handleDownloadQr}
+                className="inline-flex min-h-[34px] items-center justify-center gap-1.5 rounded-lg bg-blue-600 px-3 text-[11px] font-bold text-white hover:bg-blue-700 disabled:opacity-50"
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span>Descargar Imagen QR (PNG)</span>
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -456,17 +531,6 @@ export const ServerQrPairing: React.FC<ServerQrPairingProps> = ({
               >
                 Cerrar
               </button>
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept="image/*"
-                className="hidden"
-                onChange={(e) => {
-                  const file = e.target.files?.[0] || null;
-                  e.target.value = '';
-                  handleScanImageFile(file);
-                }}
-              />
             </div>
           </div>
         </div>

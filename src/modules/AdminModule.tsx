@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 import { apiRequest, buildUploadUrl, uploadFile } from '../lib/api';
 import { syncSubscriptionToCloud } from '../lib/cloudMirror';
+import { TailscaleConfigSection } from '../components/TailscaleConfigSection';
 import {
   DEFAULT_ALERT_SOUND_ID,
   DEFAULT_CALENDAR_SOUND_ID,
@@ -1398,6 +1399,11 @@ export const AdminModule: React.FC<AdminModuleProps> = ({
           </div>
         </form>
       </section>
+
+      {/* ==========================================
+          2b. TAILSCALE, IP MANUAL Y QR (PC / ANDROID)
+          ========================================== */}
+      <TailscaleConfigSection company={company} notify={notify} />
 
       {/* ==========================================
           3. MASTER SUPERADMIN PANEL

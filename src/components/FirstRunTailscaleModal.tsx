@@ -3,10 +3,12 @@ import { CheckCircle2, Server, ShieldCheck, X } from 'lucide-react';
 import {
   getCustomServerBaseUrl,
   getEffectiveServerOrigin,
+  getSharedTailscaleUrl,
   getTunnelHeaders,
   isTailscaleHost,
   normalizeBaseUrl,
   setCustomServerBaseUrl,
+  setSharedTailscaleUrl,
   testServerConnection,
 } from '../lib/serverConnection';
 import type { PublicCompany } from '../types/erp';
@@ -43,12 +45,15 @@ export const FirstRunTailscaleModal: React.FC<FirstRunTailscaleModalProps> = ({
 }) => {
   const isAdmin = userRole === 'admin' || userRole === 'creador';
   const [open, setOpen] = useState(false);
-  const [serverUrl, setServerUrl] = useState(() => getCustomServerBaseUrl());
+  const [serverUrl, setServerUrl] = useState(
+    () => getCustomServerBaseUrl() || getSharedTailscaleUrl(company?.id)
+  );
   const [tailscaleUrls, setTailscaleUrls] = useState<string[]>([]);
   const [lanUrls, setLanUrls] = useState<string[]>([]);
   const [testing, setTesting] = useState(false);
   const [msg, setMsg] = useState('');
   const [msgOk, setMsgOk] = useState(true);
+  const [mixedBlockedUrl, setMixedBlockedUrl] = useState('');
 
   useEffect(() => {
     if (!isAdmin || !company?.id) return;
@@ -95,14 +100,19 @@ export const FirstRunTailscaleModal: React.FC<FirstRunTailscaleModalProps> = ({
     }
     setTesting(true);
     setMsg('');
+    setMixedBlockedUrl('');
     try {
       const result = await testServerConnection(raw);
       if (!result.ok) {
         setMsgOk(false);
         setMsg(result.error || 'No se pudo conectar con esa dirección.');
+        if (result.mixedContentBlocked) {
+          setMixedBlockedUrl(result.origin);
+        }
         return;
       }
       setCustomServerBaseUrl(result.origin);
+      if (result.isTailscale) setSharedTailscaleUrl(result.origin, company.id);
       setServerUrl(result.origin);
       if (result.lanUrls.length > 0) setLanUrls(result.lanUrls);
       if (result.tailscaleUrls.length > 0) setTailscaleUrls(result.tailscaleUrls);
@@ -116,6 +126,18 @@ export const FirstRunTailscaleModal: React.FC<FirstRunTailscaleModalProps> = ({
     } finally {
       setTesting(false);
     }
+  };
+
+  const handleSaveForQrOnly = () => {
+    const origin = normalizeBaseUrl(mixedBlockedUrl || serverUrl);
+    if (!origin) return;
+    setSharedTailscaleUrl(origin, company.id);
+    setServerUrl(origin);
+    setMixedBlockedUrl('');
+    markTailscaleWizardDone(company.id);
+    setMsgOk(true);
+    setMsg(`IP ${origin} guardada para QR y Compartir. Ya puedes usar "Mostrar QR" o "Compartir IP" para conectar tu Android/tablet.`);
+    onNotify('IP Tailscale guardada para QR', `Lista para compartir: ${origin}`);
   };
 
   return (
@@ -202,13 +224,24 @@ export const FirstRunTailscaleModal: React.FC<FirstRunTailscaleModalProps> = ({
 
         {msg && (
           <div
-            className={`rounded-lg px-3 py-2 text-[11px] font-medium ${
+            className={`space-y-2 rounded-xl border px-3 py-2.5 text-[11px] font-medium ${
               msgOk
-                ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-                : 'bg-amber-500/10 text-amber-700 dark:text-amber-300'
+                ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                : 'border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-300'
             }`}
           >
-            {msg}
+            <p className="leading-relaxed">{msg}</p>
+            {mixedBlockedUrl && (
+              <div className="flex flex-wrap gap-2 pt-0.5">
+                <button
+                  type="button"
+                  onClick={handleSaveForQrOnly}
+                  className="rounded-lg bg-emerald-600 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-700"
+                >
+                  Guardar IP para QR / Compartir
+                </button>
+              </div>
+            )}
           </div>
         )}
 

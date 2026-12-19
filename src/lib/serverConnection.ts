@@ -1,6 +1,45 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
 
 const SERVER_URL_STORAGE_KEY = 'cistek_sync_server_url';
+const SHARED_TAILSCALE_PREFIX = 'cistek_shared_ts_url:';
+
+export function getSharedTailscaleUrl(companyId?: string): string {
+  try {
+    const key = companyId ? `${SHARED_TAILSCALE_PREFIX}${companyId}` : `${SHARED_TAILSCALE_PREFIX}default`;
+    return localStorage.getItem(key) || '';
+  } catch {
+    return '';
+  }
+}
+
+export function setSharedTailscaleUrl(url: string | null, companyId?: string): void {
+  try {
+    const key = companyId ? `${SHARED_TAILSCALE_PREFIX}${companyId}` : `${SHARED_TAILSCALE_PREFIX}default`;
+    if (!url || !url.trim()) {
+      localStorage.removeItem(key);
+    } else {
+      localStorage.setItem(key, normalizeBaseUrl(url));
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function isMixedContentBlocked(targetUrl: string): boolean {
+  if (typeof window === 'undefined') return false;
+  if (isNativeCapacitorApp() || isElectronApp()) return false;
+  if (window.location.protocol !== 'https:') return false;
+  try {
+    const parsed = new URL(normalizeBaseUrl(targetUrl));
+    if (parsed.protocol !== 'http:') return false;
+    const host = parsed.hostname.toLowerCase();
+    // Browsers treat localhost / 127.0.0.1 as potentially trustworthy, unlike 100.x.x.x or 192.168.x.x
+    if (host === 'localhost' || host === '127.0.0.1') return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 export function isTailscaleIp(host: string): boolean {
   const match = host.trim().match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
@@ -144,6 +183,7 @@ export interface ServerTestResult {
   lanUrls: string[];
   tailscaleUrls: string[];
   isTailscale?: boolean;
+  mixedContentBlocked?: boolean;
   host?: string;
   error?: string;
 }
@@ -258,6 +298,21 @@ export async function testServerConnection(rawUrl: string, timeoutMs = 8000): Pr
     };
   }
 
+  if (isMixedContentBlocked(parsed.origin)) {
+    const tailscale = isTailscaleHost(parsed.origin);
+    return {
+      ok: false,
+      origin: parsed.origin,
+      lanUrls: [],
+      tailscaleUrls: [],
+      isTailscale: tailscale,
+      mixedContentBlocked: true,
+      error: tailscale
+        ? `Estás abriendo el ERP desde una página web segura (HTTPS) y el navegador bloquea conectar directo a ${parsed.origin} (HTTP). Úsala en la app Android (APK), en PC Windows (.exe) o abriendo ${parsed.origin} directo en Chrome. También puedes guardarla abajo para generar el QR y compartirla.`
+        : `El navegador bloquea conectar desde HTTPS a ${parsed.origin} (HTTP). Abre ${parsed.origin} directamente o usa la app Android / PC (.exe).`,
+    };
+  }
+
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -273,7 +328,7 @@ export async function testServerConnection(rawUrl: string, timeoutMs = 8000): Pr
         origin: parsed.origin,
         lanUrls: [],
         tailscaleUrls: [],
-        error: `No se encontró un servidor CISTek ERP en ${parsed.origin}. Verifica la IP de Tailscale/Wi-Fi, el puerto 3000 o la URL HTTPS.`,
+        error: `No se encontró un servidor CISTek ERP en ${parsed.origin}. Verifica que CISTek ERP esté abierto en la PC servidor y escuchando en el puerto 3000.`,
       };
     }
     const data = (await res.json()) as {
@@ -303,13 +358,14 @@ export async function testServerConnection(rawUrl: string, timeoutMs = 8000): Pr
   } catch (err) {
     const isAbort = err instanceof DOMException && err.name === 'AbortError';
     const tsHint = isTailscaleHost(parsed.origin)
-      ? ' Verifica que Tailscale esté ACTIVO (en verde) tanto en tu PC como en tu celular Android y con la misma cuenta.'
+      ? ' Revisa estos 3 puntos: (1) Tailscale activo en verde en ambos equipos con la misma cuenta, (2) CISTek ERP abierto en la PC servidor (puerto 3000), y (3) puerto TCP 3000 permitido en el Firewall de Windows.'
       : ' Verifica que la PC esté encendida, en la misma red Wi-Fi (o Tailscale) y con el puerto 3000 permitido en el Firewall de Windows.';
     return {
       ok: false,
       origin: parsed.origin,
       lanUrls: [],
       tailscaleUrls: [],
+      isTailscale: isTailscaleHost(parsed.origin),
       error: isAbort
         ? `Tiempo agotado al conectar con ${parsed.origin}.${tsHint}`
         : `No se pudo contactar ${parsed.origin}.${tsHint}`,

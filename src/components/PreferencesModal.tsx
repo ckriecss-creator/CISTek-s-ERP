@@ -28,11 +28,13 @@ import type { DesktopSettings } from '../lib/notifications';
 import {
   getCustomServerBaseUrl,
   getEffectiveServerOrigin,
+  getSharedTailscaleUrl,
   getTunnelHeaders,
   isElectronApp,
   isTailscaleHost,
   normalizeBaseUrl,
   setCustomServerBaseUrl,
+  setSharedTailscaleUrl,
   testServerConnection,
 } from '../lib/serverConnection';
 import {
@@ -134,12 +136,15 @@ export const PreferencesModal: React.FC<PreferencesModalProps> = ({
   const [soundError, setSoundError] = useState('');
 
   // Multi-device real-time sync URL
-  const [serverUrl, setServerUrl] = useState(() => getCustomServerBaseUrl());
+  const [serverUrl, setServerUrl] = useState(
+    () => getCustomServerBaseUrl() || getSharedTailscaleUrl(company?.id)
+  );
   const [lanInfo, setLanInfo] = useState<string[]>([]);
   const [tailscaleInfo, setTailscaleInfo] = useState<string[]>([]);
   const [serverMsg, setServerMsg] = useState('');
   const [serverMsgOk, setServerMsgOk] = useState(true);
   const [testingServer, setTestingServer] = useState(false);
+  const [mixedBlockedUrl, setMixedBlockedUrl] = useState('');
 
   const [saving, setSaving] = useState(false);
 
@@ -187,10 +192,11 @@ export const PreferencesModal: React.FC<PreferencesModalProps> = ({
     setCalendarSound(prefs.calendar_sound || DEFAULT_CALENDAR_SOUND_ID);
     setChatSound(prefs.chat_sound || DEFAULT_CHAT_SOUND_ID);
     setCustomSounds(prefs.custom_sounds || {});
-    setServerUrl(getCustomServerBaseUrl());
+    setServerUrl(getCustomServerBaseUrl() || getSharedTailscaleUrl(company?.id));
     setSoundError('');
     setServerMsg('');
     setServerMsgOk(true);
+    setMixedBlockedUrl('');
     setBackupMsg('');
     setBackupMsgOk(true);
     setConfirmCloudRestore(false);
@@ -317,8 +323,10 @@ export const PreferencesModal: React.FC<PreferencesModalProps> = ({
     const trimmed = (overrideUrl !== undefined ? overrideUrl : serverUrl).trim();
     if (overrideUrl !== undefined) setServerUrl(trimmed);
     setServerMsg('');
+    setMixedBlockedUrl('');
     if (!trimmed) {
       setCustomServerBaseUrl(null);
+      setSharedTailscaleUrl(null, company?.id);
       setServerMsgOk(true);
       setServerMsg('Restaurado a servidor automático. Recarga si cambiaste de servidor.');
       return;
@@ -329,9 +337,11 @@ export const PreferencesModal: React.FC<PreferencesModalProps> = ({
       if (!result.ok) {
         setServerMsgOk(false);
         setServerMsg(result.error || 'No se pudo conectar con ese servidor.');
+        if (result.mixedContentBlocked) setMixedBlockedUrl(result.origin);
         return;
       }
       setCustomServerBaseUrl(result.origin);
+      if (result.isTailscale) setSharedTailscaleUrl(result.origin, company?.id);
       setServerUrl(result.origin);
       if (result.lanUrls.length > 0) setLanInfo(result.lanUrls);
       if (result.tailscaleUrls.length > 0) setTailscaleInfo(result.tailscaleUrls);
@@ -1026,15 +1036,31 @@ export const PreferencesModal: React.FC<PreferencesModalProps> = ({
               </button>
             </div>
             {serverMsg && (
-              <p
-                className={`text-[11px] font-medium ${
+              <div
+                className={`space-y-2 rounded-xl border px-3 py-2 text-[11px] font-medium ${
                   serverMsgOk
-                    ? 'text-emerald-600 dark:text-emerald-400'
-                    : 'text-amber-600 dark:text-amber-400'
+                    ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                    : 'border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-300'
                 }`}
               >
-                {serverMsg}
-              </p>
+                <p>{serverMsg}</p>
+                {mixedBlockedUrl && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const origin = normalizeBaseUrl(mixedBlockedUrl || serverUrl);
+                      setSharedTailscaleUrl(origin, company?.id);
+                      setServerUrl(origin);
+                      setMixedBlockedUrl('');
+                      setServerMsgOk(true);
+                      setServerMsg(`IP ${origin} guardada para QR y Compartir. Ya puedes mostrar el QR o compartirla a tus celulares/tablets.`);
+                    }}
+                    className="rounded-lg bg-emerald-600 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-700"
+                  >
+                    Guardar IP para QR / Compartir
+                  </button>
+                )}
+              </div>
             )}
           </div>
 
