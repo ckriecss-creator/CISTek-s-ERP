@@ -26,6 +26,12 @@ import {
   isNativeCapacitorLocalOrigin,
 } from './lib/serverConnection';
 import {
+  isStandaloneToken,
+  loadStandaloneBootstrap,
+  saveStandaloneBootstrap,
+  updateStandalonePrefs,
+} from './lib/standaloneMode';
+import {
   DEFAULT_CALENDAR_SOUND_ID,
   DEFAULT_NOTIF_DURATION_SEC,
   installAudioUnlockListener,
@@ -231,7 +237,7 @@ export default function App() {
   }, [state, activeModule, canManageUpdates]);
 
   const refreshLatestUpdates = useCallback(async () => {
-    if (!token || isNativeCapacitorLocalOrigin()) return;
+    if (!token || isNativeCapacitorLocalOrigin() || isStandaloneToken(token)) return;
     try {
       const info = await fetchLatestUpdates();
       setLatestUpdates(info);
@@ -273,6 +279,18 @@ export default function App() {
 
   const loadBootstrap = useCallback(async () => {
     setLoadingBoot(true);
+    if (isStandaloneToken(getAuthToken())) {
+      const localBoot = loadStandaloneBootstrap();
+      if (localBoot) {
+        lastCompanyIdRef.current = localBoot.company.id;
+        setServerReachable(false);
+        setPendingOfflineCount(getOfflineQueue(localBoot.company.id).length);
+        setState(localBoot);
+        void ensureAndroidNotificationChannels();
+        setLoadingBoot(false);
+        return;
+      }
+    }
     try {
       const boot = await apiRequest<BootstrapData>('/api/bootstrap');
       setServerReachable(true);
@@ -468,7 +486,7 @@ export default function App() {
     let unmounted = false;
 
     const connect = () => {
-      if (unmounted || isNativeCapacitorLocalOrigin()) return;
+      if (unmounted || isNativeCapacitorLocalOrigin() || isStandaloneToken(token)) return;
       let ws: WebSocket;
       try {
         ws = new WebSocket(buildWsUrl(token));
@@ -831,6 +849,18 @@ export default function App() {
     : 'lg:flex-row';
 
   const handleSavePrefs = async (newPrefs: UserPreferences) => {
+    if (isStandaloneToken(token)) {
+      const savedLocal = updateStandalonePrefs(newPrefs);
+      setPreviewPrefs(null);
+      setState((prev) => {
+        if (!prev) return prev;
+        const next = { ...prev, me: { ...prev.me, prefs: savedLocal } };
+        saveStandaloneBootstrap(next);
+        return next;
+      });
+      notify('Preferencias Guardadas', 'Tu tema y configuración quedaron guardados en este Android.');
+      return;
+    }
     const saved = await apiRequest<UserPreferences>('/api/preferences', {
       method: 'POST',
       body: JSON.stringify(newPrefs),
@@ -845,6 +875,10 @@ export default function App() {
     const nextPrefs: UserPreferences = { ...(me.prefs || {}), chat_docked: nextDocked };
     setState((prev) => (prev ? { ...prev, me: { ...prev.me, prefs: nextPrefs } } : prev));
     if (nextDocked) setChatOpen(true);
+    if (isStandaloneToken(token)) {
+      updateStandalonePrefs(nextPrefs);
+      return;
+    }
     try {
       await apiRequest<UserPreferences>('/api/preferences', {
         method: 'POST',

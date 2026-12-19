@@ -376,7 +376,7 @@ export async function testServerConnection(rawUrl: string, timeoutMs = 8000): Pr
 }
 
 export const MISSING_ANDROID_SERVER_MSG =
-  'No hay servidor conectado. Abre "Conexión Servidor en Tiempo Real" abajo e ingresa tu IP de Tailscale (ej. http://100.x.x.x:3000), la IP local de tu PC o tu URL HTTPS.';
+  'Aún no hay una PC servidor conectada. Puedes entrar en "Usar en este Android (sin servidor PC)" o configurar tu IP de Tailscale / QR después en Configuración.';
 
 export const TAILSCALE_ANDROID_URL = 'https://play.google.com/store/apps/details?id=com.tailscale.ipn';
 export const TAILSCALE_WINDOWS_URL = 'https://tailscale.com/download/windows';

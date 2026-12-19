@@ -36,7 +36,11 @@ import {
   testServerConnection,
   type DiscoveredServer,
 } from '../lib/serverConnection';
-import type { FiscalData, PublicCompany, PublicUser } from '../types/erp';
+import {
+  buildStandaloneBootstrap,
+  makeStandaloneToken,
+} from '../lib/standaloneMode';
+import type { FiscalData, PublicCompany, PublicUser, RentActivityMode } from '../types/erp';
 import { PWAInstallButton } from './PWAInstallButton';
 import { ServerQrPairing } from './ServerQrPairing';
 
@@ -149,15 +153,16 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onAuthenticated }) => 
   const [bootstrapPass, setBootstrapPass] = useState('');
   const [bootstrapPassConfirm, setBootstrapPassConfirm] = useState('');
 
-  // Real-Time Server connection (for PC EXE & Android APK sync)
-  const [serverOpen, setServerOpen] = useState(() => isNativeCapacitorLocalOrigin());
+  // Real-Time Server connection (optional for Android standalone, syncs PC EXE & Android)
+  const [serverOpen, setServerOpen] = useState(false);
   const [serverUrlInput, setServerUrlInput] = useState(() => getCustomServerBaseUrl());
   const [serverStatusMsg, setServerStatusMsg] = useState(() => {
     if (!isNativeCapacitorLocalOrigin()) return '';
-    return canAutoDiscoverLan()
-      ? 'Buscando automáticamente tu PC CISTek ERP en el Wi-Fi...'
-      : 'Ingresa la IP de tu PC (ej. http://192.168.1.50:3000) o tu URL HTTPS antes de iniciar sesión.';
+    return 'Opcional: puedes entrar directo en modo Android o conectar a tu PC servidor por Tailscale / QR.';
   });
+  const [standaloneOpen, setStandaloneOpen] = useState(false);
+  const [standaloneBizName, setStandaloneBizName] = useState('');
+  const [standaloneMode, setStandaloneMode] = useState<RentActivityMode>('ambas');
   const [serverStatusOk, setServerStatusOk] = useState(false);
   const [testingServer, setTestingServer] = useState(false);
   const [lanIps, setLanIps] = useState<string[]>([]);
@@ -387,11 +392,21 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onAuthenticated }) => 
     setSuccess('');
     setSubmitting(true);
     try {
+      const { user: gUser, accessToken } = await googleSignIn();
       if (isNativeCapacitorLocalOrigin()) {
-        setServerOpen(true);
-        throw new Error(MISSING_ANDROID_SERVER_MSG);
+        const boot = buildStandaloneBootstrap({
+          email: gUser.email || undefined,
+          userName: gUser.displayName || gUser.email?.split('@')[0] || 'Administrador',
+          companyName:
+            standaloneBizName.trim() ||
+            (gUser.displayName ? `Negocio de ${gUser.displayName}` : 'Mi Negocio (Android)'),
+          activityMode: standaloneMode,
+        });
+        const localToken = makeStandaloneToken(boot.company.id);
+        setAuthToken(localToken);
+        onAuthenticated(localToken, boot.company, boot.me);
+        return;
       }
-      const { accessToken } = await googleSignIn();
       const googleLoginUrl = buildApiUrl('/api/auth/google-login');
       const rawRes = await fetch(googleLoginUrl, {
         method: 'POST',
@@ -1054,6 +1069,62 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onAuthenticated }) => 
             )}
 
             {renderGoogleButton('Iniciar Sesión con Google')}
+
+            {isNativeCapacitorLocalOrigin() && (
+              <div className="space-y-2 rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-3 text-left">
+                {!standaloneOpen ? (
+                  <button
+                    type="button"
+                    onClick={() => setStandaloneOpen(true)}
+                    className="flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-3 text-xs font-bold text-white hover:bg-emerald-700"
+                  >
+                    <Sparkles className="h-4 w-4 shrink-0" />
+                    <span>Usar solo en este Android (sin servidor PC)</span>
+                  </button>
+                ) : (
+                  <div className="space-y-2">
+                    <div className="text-xs font-bold text-emerald-700 dark:text-emerald-300">
+                      Iniciar en este teléfono sin PC servidor
+                    </div>
+                    <input
+                      type="text"
+                      value={standaloneBizName}
+                      onChange={(e) => setStandaloneBizName(e.target.value)}
+                      placeholder="Nombre de tu negocio (ej. Mi Tienda)"
+                      className="min-h-[40px] w-full rounded-lg border border-slate-200 bg-white px-3 text-xs dark:border-slate-700 dark:bg-slate-900"
+                    />
+                    <select
+                      value={standaloneMode}
+                      onChange={(e) => setStandaloneMode(e.target.value as RentActivityMode)}
+                      className="min-h-[40px] w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs dark:border-slate-700 dark:bg-slate-900"
+                    >
+                      <option value="ambas">Tienda + Restaurante</option>
+                      <option value="tienda">Solo Tienda / Punto de Venta</option>
+                      <option value="restaurante">Solo Restaurante</option>
+                      <option value="gimnasio">Gimnasio &amp; Socios</option>
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const boot = buildStandaloneBootstrap({
+                          companyName: standaloneBizName.trim() || 'Mi Negocio (Android)',
+                          activityMode: standaloneMode,
+                        });
+                        const localToken = makeStandaloneToken(boot.company.id);
+                        setAuthToken(localToken);
+                        onAuthenticated(localToken, boot.company, boot.me);
+                      }}
+                      className="flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 text-xs font-bold text-white hover:bg-emerald-700"
+                    >
+                      Entrar Ahora en Android
+                    </button>
+                  </div>
+                )}
+                <p className="text-[10.5px] leading-snug text-slate-600 dark:text-slate-400">
+                  Tus temas, alertas y datos se guardan directo en tu teléfono (sin PC). Podrás conectar tu IP de Tailscale / QR después en <strong>Configuración</strong>.
+                </p>
+              </div>
+            )}
 
             <div className="relative flex items-center py-1">
               <div className="flex-grow border-t border-slate-200 dark:border-slate-800" />
