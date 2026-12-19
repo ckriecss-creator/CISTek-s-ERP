@@ -78550,6 +78550,59 @@ async function analyzeChatMessageForPlan(params) {
 }
 
 // server.ts
+var GLOBAL_UI_FILE = import_path4.default.resolve(DATA_DIR, "global_ui_config.json");
+var VALID_DASHBOARD_LAYOUTS = /* @__PURE__ */ new Set([
+  "clasico",
+  "ejecutivo",
+  "comando",
+  "operativo",
+  "analitico",
+  "compacto",
+  "tarjetas"
+]);
+var VALID_COLOR_THEMES = /* @__PURE__ */ new Set([
+  "corporativo",
+  "esmeralda",
+  "oceano",
+  "amatista",
+  "ambar",
+  "rubi",
+  "grafito",
+  "coral",
+  "indigo",
+  "menta"
+]);
+var VALID_SEASONAL_MODES = /* @__PURE__ */ new Set([
+  "auto",
+  "none",
+  "patrias",
+  "muertos",
+  "revolucion",
+  "navidad",
+  "anio_nuevo",
+  "reyes",
+  "amor",
+  "primavera",
+  "nino",
+  "madres"
+]);
+function loadGlobalUiConfig() {
+  const raw = loadJson(GLOBAL_UI_FILE, {});
+  const dashboardLayout = VALID_DASHBOARD_LAYOUTS.has(raw.dashboardLayout) ? raw.dashboardLayout : "clasico";
+  const globalColorTheme = raw.globalColorTheme && VALID_COLOR_THEMES.has(raw.globalColorTheme) ? raw.globalColorTheme : "";
+  const seasonalMode = VALID_SEASONAL_MODES.has(raw.seasonalMode) ? raw.seasonalMode : "auto";
+  return {
+    dashboardLayout,
+    globalColorTheme,
+    forceGlobalColorTheme: Boolean(raw.forceGlobalColorTheme && globalColorTheme),
+    seasonalMode,
+    updatedAt: raw.updatedAt,
+    updatedBy: raw.updatedBy
+  };
+}
+function saveGlobalUiConfig(cfg) {
+  saveJson(GLOBAL_UI_FILE, cfg);
+}
 function getServerGemini() {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) return null;
@@ -78865,10 +78918,18 @@ app.get("/api/server-info", (_req, res) => {
   const nets = import_os.default.networkInterfaces();
   const port = Number(process.env.PORT || 3e3);
   const lanUrls = [];
+  const tailscaleUrls = [];
   for (const name of Object.keys(nets)) {
     for (const net of nets[name] || []) {
       if (net.family === "IPv4" && !net.internal && !net.address.startsWith("169.254.")) {
-        lanUrls.push(`http://${net.address}:${port}`);
+        const url = `http://${net.address}:${port}`;
+        const m2 = net.address.match(/^(\d{1,3})\.(\d{1,3})\./);
+        const isTs = Boolean(m2 && Number(m2[1]) === 100 && Number(m2[2]) >= 64 && Number(m2[2]) <= 127) || /tailscale/i.test(name);
+        if (isTs) {
+          if (!tailscaleUrls.includes(url)) tailscaleUrls.push(url);
+        } else {
+          if (!lanUrls.includes(url)) lanUrls.push(url);
+        }
       }
     }
   }
@@ -78878,6 +78939,7 @@ app.get("/api/server-info", (_req, res) => {
     port,
     host: import_os.default.hostname(),
     lanUrls,
+    tailscaleUrls,
     connectedClients: wss.clients.size,
     version: getAppPackageVersion(),
     activeWebVersion: activeWeb.version
@@ -79038,6 +79100,27 @@ wss.on("connection", (ws, req) => {
     emitOnlinePresence(auth.companyId);
     ws.on("pong", () => {
       ws.isAlive = true;
+    });
+    ws.on("message", (raw) => {
+      try {
+        if (!ws.companyId || !ws.username) return;
+        const text = typeof raw === "string" ? raw : raw.toString("utf8");
+        if (text.length > 2048) return;
+        const parsed = JSON.parse(text);
+        if (parsed.event === "typing" && parsed.destino) {
+          const payload = {
+            emisor: ws.username,
+            destino: parsed.destino,
+            typing: Boolean(parsed.typing)
+          };
+          if (parsed.destino === "GENERAL") {
+            broadcastToCompany(ws.companyId, "chat_escribiendo", payload);
+          } else {
+            broadcastToUser(ws.companyId, parsed.destino, "chat_escribiendo", payload);
+          }
+        }
+      } catch {
+      }
     });
     ws.on("close", () => {
       if (!ws.companyId || !ws.username) return;
@@ -80303,7 +80386,8 @@ app.get("/api/bootstrap", requireUserAuth, (req, res) => {
     gymMembers,
     gymPromos: allGymPromos,
     gymRoutines,
-    gymVisits
+    gymVisits,
+    globalUi: loadGlobalUiConfig()
   });
 });
 app.post("/api/alerts", requireUserAuth, (req, res) => {
@@ -81166,8 +81250,21 @@ app.get("/api/chat/history", requireUserAuth, (req, res) => {
 app.post("/api/chat/send", requireUserAuth, (req, res) => {
   const companyId = req.auth.companyId;
   const username = req.auth.username;
-  const { destino, mensaje, tipo, audioUrl, clientTxId, enableAi } = req.body;
-  if (!destino || !mensaje?.trim() && !audioUrl) {
+  const {
+    destino,
+    mensaje,
+    tipo,
+    audioUrl,
+    fileUrl,
+    fileName,
+    fileMime,
+    replyTo,
+    forwarded,
+    clientTxId,
+    enableAi
+  } = req.body;
+  const resolvedTipo = tipo === "audio" ? "audio" : tipo === "image" ? "image" : tipo === "file" ? "file" : "text";
+  if (!destino || !mensaje?.trim() && !audioUrl && !fileUrl) {
     res.status(400).json({ error: "Mensaje vac\xEDo" });
     return;
   }
@@ -81182,6 +81279,13 @@ app.post("/api/chat/send", requireUserAuth, (req, res) => {
       return;
     }
   }
+  const cleanReply = replyTo && replyTo.id && replyTo.emisor ? {
+    id: String(replyTo.id).slice(0, 120),
+    emisor: String(replyTo.emisor).slice(0, 120),
+    mensaje: String(replyTo.mensaje || "").slice(0, 180),
+    tipo: replyTo.tipo
+  } : void 0;
+  const fallbackText = resolvedTipo === "audio" ? "Nota de voz" : resolvedTipo === "image" ? "Imagen" : resolvedTipo === "file" ? fileName || "Archivo adjunto" : "";
   const now = /* @__PURE__ */ new Date();
   const msg = {
     id: `${Date.now()}_${import_crypto3.default.randomBytes(3).toString("hex")}`,
@@ -81189,9 +81293,14 @@ app.post("/api/chat/send", requireUserAuth, (req, res) => {
     ts: Math.floor(Date.now() / 1e3),
     emisor: username,
     destino,
-    mensaje: tipo === "audio" ? "Nota de voz" : (mensaje || "").trim(),
-    tipo: tipo === "audio" ? "audio" : "text",
-    audioUrl: tipo === "audio" ? audioUrl : void 0,
+    mensaje: (mensaje || "").trim() || fallbackText,
+    tipo: resolvedTipo,
+    audioUrl: resolvedTipo === "audio" ? audioUrl : void 0,
+    fileUrl: resolvedTipo === "image" || resolvedTipo === "file" ? fileUrl : void 0,
+    fileName: fileName ? String(fileName).slice(0, 200) : void 0,
+    fileMime: fileMime ? String(fileMime).slice(0, 120) : void 0,
+    replyTo: cleanReply,
+    forwarded: forwarded ? true : void 0,
     hora: formatTime12h(now),
     fecha: formatDate10(now),
     leido: false,
@@ -81202,7 +81311,7 @@ app.post("/api/chat/send", requireUserAuth, (req, res) => {
   broadcastChatEventFiltered(companyId, "recibir_mensaje_chat", msg);
   res.json(msg);
   const trimmed = msg.mensaje.trim();
-  if (msg.tipo === "text" && enableAi !== false && trimmed.length >= 8 && trimmed.split(/\s+/).length >= 2) {
+  if (msg.tipo === "text" && !msg.forwarded && enableAi !== false && trimmed.length >= 8 && trimmed.split(/\s+/).length >= 2) {
     void applyAiChatPlanForMessage(companyId, msg.id).catch((err) => {
       const code = err?.code;
       const noticeKey = `${companyId}:${username}:${code === "NO_GEMINI_KEY" ? "nokey" : "err"}`;
@@ -81216,6 +81325,105 @@ app.post("/api/chat/send", requireUserAuth, (req, res) => {
       }
     });
   }
+});
+app.post("/api/chat/react", requireUserAuth, (req, res) => {
+  const companyId = req.auth.companyId;
+  const username = req.auth.username;
+  const { messageId, emoji } = req.body;
+  const cleanEmoji = String(emoji || "").trim().slice(0, 12);
+  if (!messageId?.trim() || !cleanEmoji) {
+    res.status(400).json({ error: "messageId y emoji requeridos" });
+    return;
+  }
+  const p = getCompanyFile(companyId, "chat_logs/memoria.json");
+  const history = loadJson(p, []);
+  const target = history.find((m2) => m2.id === messageId.trim());
+  if (!target || target.deletedForAll) {
+    res.status(404).json({ error: "Mensaje no encontrado" });
+    return;
+  }
+  if (!canUserSeeChatMessage(target, username)) {
+    res.status(403).json({ error: "No tienes acceso a este mensaje" });
+    return;
+  }
+  const reactions = { ...target.reactions || {} };
+  const existingUsers = new Set(reactions[cleanEmoji] || []);
+  if (existingUsers.has(username)) {
+    existingUsers.delete(username);
+  } else {
+    existingUsers.add(username);
+  }
+  if (existingUsers.size > 0) {
+    reactions[cleanEmoji] = Array.from(existingUsers);
+  } else {
+    delete reactions[cleanEmoji];
+  }
+  target.reactions = Object.keys(reactions).length > 0 ? reactions : void 0;
+  saveJson(p, history);
+  broadcastChatEventFiltered(companyId, "chat_mensaje_actualizado", target);
+  res.json(filterChatMessageForUser(target, username));
+});
+app.patch("/api/chat/message/:id", requireUserAuth, (req, res) => {
+  const companyId = req.auth.companyId;
+  const username = req.auth.username;
+  const { mensaje } = req.body;
+  const cleanText = String(mensaje || "").trim();
+  if (!cleanText) {
+    res.status(400).json({ error: "El mensaje no puede estar vac\xEDo" });
+    return;
+  }
+  const p = getCompanyFile(companyId, "chat_logs/memoria.json");
+  const history = loadJson(p, []);
+  const target = history.find((m2) => m2.id === req.params.id);
+  if (!target || target.deletedForAll) {
+    res.status(404).json({ error: "Mensaje no encontrado" });
+    return;
+  }
+  if (!sameUser(target.emisor, username)) {
+    res.status(403).json({ error: "Solo puedes editar tus propios mensajes" });
+    return;
+  }
+  target.mensaje = cleanText;
+  target.editedAt = formatTime12h(/* @__PURE__ */ new Date());
+  saveJson(p, history);
+  broadcastChatEventFiltered(companyId, "chat_mensaje_actualizado", target);
+  res.json(filterChatMessageForUser(target, username));
+});
+app.post("/api/chat/pin/:id", requireUserAuth, (req, res) => {
+  const companyId = req.auth.companyId;
+  const username = req.auth.username;
+  const p = getCompanyFile(companyId, "chat_logs/memoria.json");
+  const history = loadJson(p, []);
+  const target = history.find((m2) => m2.id === req.params.id);
+  if (!target || target.deletedForAll) {
+    res.status(404).json({ error: "Mensaje no encontrado" });
+    return;
+  }
+  if (!canUserSeeChatMessage(target, username)) {
+    res.status(403).json({ error: "No tienes acceso a este mensaje" });
+    return;
+  }
+  const nextPinned = !target.pinned;
+  const isSameConv = (m2) => {
+    if (target.destino === "GENERAL") return m2.destino === "GENERAL";
+    return sameUser(m2.emisor, target.emisor) && sameUser(m2.destino, target.destino) || sameUser(m2.emisor, target.destino) && sameUser(m2.destino, target.emisor);
+  };
+  const updatedOthers = [];
+  if (nextPinned) {
+    for (const m2 of history) {
+      if (m2.id !== target.id && m2.pinned && isSameConv(m2)) {
+        m2.pinned = false;
+        updatedOthers.push(m2);
+      }
+    }
+  }
+  target.pinned = nextPinned;
+  saveJson(p, history);
+  for (const other of updatedOthers) {
+    broadcastChatEventFiltered(companyId, "chat_mensaje_actualizado", other);
+  }
+  broadcastChatEventFiltered(companyId, "chat_mensaje_actualizado", target);
+  res.json(filterChatMessageForUser(target, username));
 });
 app.post("/api/chat/analyze-message", requireUserAuth, async (req, res) => {
   const companyId = req.auth.companyId;
@@ -81276,12 +81484,20 @@ app.post("/api/chat/read", requireUserAuth, (req, res) => {
       mod = true;
     }
   }
-  if (mod) saveJson(p, history);
+  if (mod) {
+    saveJson(p, history);
+    if (conversacion === "GENERAL") {
+      broadcastToCompany(companyId, "chat_leido", { conversacion: "GENERAL", lector: username });
+    } else {
+      broadcastToUser(companyId, conversacion, "chat_leido", { conversacion: username, lector: username });
+    }
+  }
   res.json({ ok: true });
 });
 app.delete("/api/chat/message/:id", requireUserAuth, (req, res) => {
   const companyId = req.auth.companyId;
   const username = req.auth.username;
+  const scope = String(req.query.scope || "all");
   const p = getCompanyFile(companyId, "chat_logs/memoria.json");
   const history = loadJson(p, []);
   const target = history.find((m2) => m2.id === req.params.id);
@@ -81289,19 +81505,35 @@ app.delete("/api/chat/message/:id", requireUserAuth, (req, res) => {
     res.status(404).json({ error: "Mensaje no encontrado" });
     return;
   }
-  if (target.emisor !== username) {
-    res.status(403).json({ error: "Solo puedes eliminar tus propios mensajes" });
+  if (scope === "me") {
+    if (!canUserSeeChatMessage(target, username)) {
+      res.status(403).json({ error: "No tienes acceso a este mensaje" });
+      return;
+    }
+    const hidden = new Set(target.oculto_para || []);
+    hidden.add(username);
+    target.oculto_para = Array.from(hidden);
+    saveJson(p, history);
+    res.json({ ok: true, scope: "me", id: target.id });
     return;
   }
-  const updated = history.filter((m2) => m2.id !== req.params.id);
-  saveJson(p, updated);
-  if (target.destino === "GENERAL") {
-    broadcastToCompany(companyId, "fuerza_recarga_chat", { conversacion: "GENERAL" });
-  } else {
-    broadcastToUser(companyId, target.emisor, "fuerza_recarga_chat", { conversacion: target.destino });
-    broadcastToUser(companyId, target.destino, "fuerza_recarga_chat", { conversacion: target.emisor });
+  if (!sameUser(target.emisor, username)) {
+    res.status(403).json({ error: "Solo puedes eliminar para todos tus propios mensajes" });
+    return;
   }
-  res.json({ ok: true });
+  target.deletedForAll = true;
+  target.mensaje = "Se elimin\xF3 este mensaje";
+  target.tipo = "text";
+  target.audioUrl = void 0;
+  target.fileUrl = void 0;
+  target.fileName = void 0;
+  target.fileMime = void 0;
+  target.reactions = void 0;
+  target.pinned = false;
+  target.aiActions = void 0;
+  saveJson(p, history);
+  broadcastChatEventFiltered(companyId, "chat_mensaje_actualizado", target);
+  res.json({ ok: true, scope: "all", message: filterChatMessageForUser(target, username) });
 });
 app.post("/api/chat/clear-private", requireUserAuth, (req, res) => {
   const companyId = req.auth.companyId;
@@ -83079,6 +83311,31 @@ app.delete("/api/master/companies/:id", requireMasterCreator, (req, res) => {
   const udir = getCompanyUploadsDir(req.params.id);
   if (import_fs5.default.existsSync(udir)) import_fs5.default.rmSync(udir, { recursive: true, force: true });
   res.json({ ok: true });
+});
+app.get("/api/global-ui", (_req, res) => {
+  res.json(loadGlobalUiConfig());
+});
+app.post("/api/master/global-ui", requireMasterCreator, (req, res) => {
+  const body = req.body;
+  const current = loadGlobalUiConfig();
+  const dashboardLayout = body.dashboardLayout && VALID_DASHBOARD_LAYOUTS.has(body.dashboardLayout) ? body.dashboardLayout : current.dashboardLayout;
+  const rawColor = body.globalColorTheme !== void 0 ? body.globalColorTheme : current.globalColorTheme;
+  const globalColorTheme = rawColor && VALID_COLOR_THEMES.has(rawColor) ? rawColor : "";
+  const forceGlobalColorTheme = Boolean(
+    (body.forceGlobalColorTheme !== void 0 ? body.forceGlobalColorTheme : current.forceGlobalColorTheme) && globalColorTheme
+  );
+  const seasonalMode = body.seasonalMode && VALID_SEASONAL_MODES.has(body.seasonalMode) ? body.seasonalMode : current.seasonalMode;
+  const next = {
+    dashboardLayout,
+    globalColorTheme,
+    forceGlobalColorTheme,
+    seasonalMode,
+    updatedAt: (/* @__PURE__ */ new Date()).toISOString(),
+    updatedBy: req.auth?.username || "Creador"
+  };
+  saveGlobalUiConfig(next);
+  broadcastToAll("global_ui_updated", next);
+  res.json(next);
 });
 app.post("/api/master/generate-key", requireMasterCreator, (req, res) => {
   const { correo, meses } = req.body;

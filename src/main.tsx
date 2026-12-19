@@ -3,7 +3,12 @@ import { Capacitor } from '@capacitor/core';
 import { registerSW } from 'virtual:pwa-register';
 import App from './App.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
+import { consumePairingQueryFromUrl } from './lib/serverConnection.ts';
+import { applyCachedThemeEarly } from './lib/themes.ts';
 import './index.css';
+
+consumePairingQueryFromUrl();
+applyCachedThemeEarly();
 
 const isNativeApp =
   (() => {

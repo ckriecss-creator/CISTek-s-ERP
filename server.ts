@@ -90,11 +90,15 @@ import type {
   CashMovement,
   ChatAiActionSummary,
   ChatMessage,
+  ChatReplyRef,
   ClientItem,
+  ColorThemeId,
   CompanyRecord,
   CustomAlertButton,
+  DashboardLayoutId,
   DayMenu,
   FiscalData,
+  GlobalUiConfig,
   GymMembership,
   GymPromotion,
   GymRoutine,
@@ -108,12 +112,76 @@ import type {
   RestaurantOrder,
   RestaurantTable,
   SaleRecord,
+  SeasonalThemeId,
   StorageFolder,
   SupplierItem,
   SystemConfig,
   UserRecord,
   UserRole,
 } from './server/types.ts';
+
+const GLOBAL_UI_FILE = path.resolve(DATA_DIR, 'global_ui_config.json');
+const VALID_DASHBOARD_LAYOUTS = new Set<DashboardLayoutId>([
+  'clasico',
+  'ejecutivo',
+  'comando',
+  'operativo',
+  'analitico',
+  'compacto',
+  'tarjetas',
+]);
+const VALID_COLOR_THEMES = new Set<ColorThemeId>([
+  'corporativo',
+  'esmeralda',
+  'oceano',
+  'amatista',
+  'ambar',
+  'rubi',
+  'grafito',
+  'coral',
+  'indigo',
+  'menta',
+]);
+const VALID_SEASONAL_MODES = new Set<'auto' | 'none' | SeasonalThemeId>([
+  'auto',
+  'none',
+  'patrias',
+  'muertos',
+  'revolucion',
+  'navidad',
+  'anio_nuevo',
+  'reyes',
+  'amor',
+  'primavera',
+  'nino',
+  'madres',
+]);
+
+function loadGlobalUiConfig(): GlobalUiConfig {
+  const raw = loadJson<Partial<GlobalUiConfig>>(GLOBAL_UI_FILE, {});
+  const dashboardLayout = VALID_DASHBOARD_LAYOUTS.has(raw.dashboardLayout as DashboardLayoutId)
+    ? (raw.dashboardLayout as DashboardLayoutId)
+    : 'clasico';
+  const globalColorTheme =
+    raw.globalColorTheme && VALID_COLOR_THEMES.has(raw.globalColorTheme as ColorThemeId)
+      ? (raw.globalColorTheme as ColorThemeId)
+      : '';
+  const seasonalMode = VALID_SEASONAL_MODES.has(raw.seasonalMode as 'auto' | 'none' | SeasonalThemeId)
+    ? (raw.seasonalMode as 'auto' | 'none' | SeasonalThemeId)
+    : 'auto';
+  return {
+    dashboardLayout,
+    globalColorTheme,
+    forceGlobalColorTheme: Boolean(raw.forceGlobalColorTheme && globalColorTheme),
+    seasonalMode,
+    updatedAt: raw.updatedAt,
+    updatedBy: raw.updatedBy,
+  };
+}
+
+function saveGlobalUiConfig(cfg: GlobalUiConfig): void {
+  saveJson(GLOBAL_UI_FILE, cfg);
+}
 import { analyzeChatMessageForPlan } from './server/chatPlanner.ts';
 
 function getServerGemini(): GoogleGenAI | null {
@@ -477,10 +545,20 @@ app.get('/api/server-info', (_req, res) => {
   const nets = os.networkInterfaces();
   const port = Number(process.env.PORT || 3000);
   const lanUrls: string[] = [];
+  const tailscaleUrls: string[] = [];
   for (const name of Object.keys(nets)) {
     for (const net of nets[name] || []) {
       if (net.family === 'IPv4' && !net.internal && !net.address.startsWith('169.254.')) {
-        lanUrls.push(`http://${net.address}:${port}`);
+        const url = `http://${net.address}:${port}`;
+        const m = net.address.match(/^(\d{1,3})\.(\d{1,3})\./);
+        const isTs =
+          Boolean(m && Number(m[1]) === 100 && Number(m[2]) >= 64 && Number(m[2]) <= 127) ||
+          /tailscale/i.test(name);
+        if (isTs) {
+          if (!tailscaleUrls.includes(url)) tailscaleUrls.push(url);
+        } else {
+          if (!lanUrls.includes(url)) lanUrls.push(url);
+        }
       }
     }
   }
@@ -490,6 +568,7 @@ app.get('/api/server-info', (_req, res) => {
     port,
     host: os.hostname(),
     lanUrls,
+    tailscaleUrls,
     connectedClients: wss.clients.size,
     version: getAppPackageVersion(),
     activeWebVersion: activeWeb.version,
@@ -696,6 +775,29 @@ wss.on('connection', (ws: ClientSocket, req) => {
 
     ws.on('pong', () => {
       ws.isAlive = true;
+    });
+
+    ws.on('message', (raw) => {
+      try {
+        if (!ws.companyId || !ws.username) return;
+        const text = typeof raw === 'string' ? raw : raw.toString('utf8');
+        if (text.length > 2048) return;
+        const parsed = JSON.parse(text) as { event?: string; destino?: string; typing?: boolean };
+        if (parsed.event === 'typing' && parsed.destino) {
+          const payload = {
+            emisor: ws.username,
+            destino: parsed.destino,
+            typing: Boolean(parsed.typing),
+          };
+          if (parsed.destino === 'GENERAL') {
+            broadcastToCompany(ws.companyId, 'chat_escribiendo', payload);
+          } else {
+            broadcastToUser(ws.companyId, parsed.destino, 'chat_escribiendo', payload);
+          }
+        }
+      } catch {
+        // Ignore malformed socket frames
+      }
     });
 
     ws.on('close', () => {
@@ -2198,6 +2300,7 @@ app.get('/api/bootstrap', requireUserAuth, (req: AuthedRequest, res) => {
     gymPromos: allGymPromos,
     gymRoutines,
     gymVisits,
+    globalUi: loadGlobalUiConfig(),
   });
 });
 
@@ -3197,15 +3300,40 @@ app.get('/api/chat/history', requireUserAuth, (req: AuthedRequest, res) => {
 app.post('/api/chat/send', requireUserAuth, (req: AuthedRequest, res) => {
   const companyId = req.auth!.companyId;
   const username = req.auth!.username!;
-  const { destino, mensaje, tipo, audioUrl, clientTxId, enableAi } = req.body as {
+  const {
+    destino,
+    mensaje,
+    tipo,
+    audioUrl,
+    fileUrl,
+    fileName,
+    fileMime,
+    replyTo,
+    forwarded,
+    clientTxId,
+    enableAi,
+  } = req.body as {
     destino?: string;
     mensaje?: string;
-    tipo?: 'text' | 'audio';
+    tipo?: 'text' | 'audio' | 'image' | 'file';
     audioUrl?: string;
+    fileUrl?: string;
+    fileName?: string;
+    fileMime?: string;
+    replyTo?: ChatReplyRef;
+    forwarded?: boolean;
     clientTxId?: string;
     enableAi?: boolean;
   };
-  if (!destino || (!mensaje?.trim() && !audioUrl)) {
+  const resolvedTipo: ChatMessage['tipo'] =
+    tipo === 'audio'
+      ? 'audio'
+      : tipo === 'image'
+      ? 'image'
+      : tipo === 'file'
+      ? 'file'
+      : 'text';
+  if (!destino || (!mensaje?.trim() && !audioUrl && !fileUrl)) {
     res.status(400).json({ error: 'Mensaje vacío' });
     return;
   }
@@ -3222,6 +3350,25 @@ app.post('/api/chat/send', requireUserAuth, (req: AuthedRequest, res) => {
     }
   }
 
+  const cleanReply: ChatReplyRef | undefined =
+    replyTo && replyTo.id && replyTo.emisor
+      ? {
+          id: String(replyTo.id).slice(0, 120),
+          emisor: String(replyTo.emisor).slice(0, 120),
+          mensaje: String(replyTo.mensaje || '').slice(0, 180),
+          tipo: replyTo.tipo,
+        }
+      : undefined;
+
+  const fallbackText =
+    resolvedTipo === 'audio'
+      ? 'Nota de voz'
+      : resolvedTipo === 'image'
+      ? 'Imagen'
+      : resolvedTipo === 'file'
+      ? fileName || 'Archivo adjunto'
+      : '';
+
   const now = new Date();
   const msg: ChatMessage = {
     id: `${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
@@ -3229,9 +3376,14 @@ app.post('/api/chat/send', requireUserAuth, (req: AuthedRequest, res) => {
     ts: Math.floor(Date.now() / 1000),
     emisor: username,
     destino,
-    mensaje: tipo === 'audio' ? 'Nota de voz' : (mensaje || '').trim(),
-    tipo: tipo === 'audio' ? 'audio' : 'text',
-    audioUrl: tipo === 'audio' ? audioUrl : undefined,
+    mensaje: (mensaje || '').trim() || fallbackText,
+    tipo: resolvedTipo,
+    audioUrl: resolvedTipo === 'audio' ? audioUrl : undefined,
+    fileUrl: resolvedTipo === 'image' || resolvedTipo === 'file' ? fileUrl : undefined,
+    fileName: fileName ? String(fileName).slice(0, 200) : undefined,
+    fileMime: fileMime ? String(fileMime).slice(0, 120) : undefined,
+    replyTo: cleanReply,
+    forwarded: forwarded ? true : undefined,
     hora: formatTime12h(now),
     fecha: formatDate10(now),
     leido: false,
@@ -3246,6 +3398,7 @@ app.post('/api/chat/send', requireUserAuth, (req: AuthedRequest, res) => {
   const trimmed = msg.mensaje.trim();
   if (
     msg.tipo === 'text' &&
+    !msg.forwarded &&
     enableAi !== false &&
     trimmed.length >= 8 &&
     trimmed.split(/\s+/).length >= 2
@@ -3266,6 +3419,111 @@ app.post('/api/chat/send', requireUserAuth, (req: AuthedRequest, res) => {
       }
     });
   }
+});
+
+app.post('/api/chat/react', requireUserAuth, (req: AuthedRequest, res) => {
+  const companyId = req.auth!.companyId;
+  const username = req.auth!.username!;
+  const { messageId, emoji } = req.body as { messageId?: string; emoji?: string };
+  const cleanEmoji = String(emoji || '').trim().slice(0, 12);
+  if (!messageId?.trim() || !cleanEmoji) {
+    res.status(400).json({ error: 'messageId y emoji requeridos' });
+    return;
+  }
+  const p = getCompanyFile(companyId, 'chat_logs/memoria.json');
+  const history = loadJson<ChatMessage[]>(p, []);
+  const target = history.find((m) => m.id === messageId.trim());
+  if (!target || target.deletedForAll) {
+    res.status(404).json({ error: 'Mensaje no encontrado' });
+    return;
+  }
+  if (!canUserSeeChatMessage(target, username)) {
+    res.status(403).json({ error: 'No tienes acceso a este mensaje' });
+    return;
+  }
+  const reactions: Record<string, string[]> = { ...(target.reactions || {}) };
+  const existingUsers = new Set(reactions[cleanEmoji] || []);
+  if (existingUsers.has(username)) {
+    existingUsers.delete(username);
+  } else {
+    existingUsers.add(username);
+  }
+  if (existingUsers.size > 0) {
+    reactions[cleanEmoji] = Array.from(existingUsers);
+  } else {
+    delete reactions[cleanEmoji];
+  }
+  target.reactions = Object.keys(reactions).length > 0 ? reactions : undefined;
+  saveJson(p, history);
+  broadcastChatEventFiltered(companyId, 'chat_mensaje_actualizado', target);
+  res.json(filterChatMessageForUser(target, username));
+});
+
+app.patch('/api/chat/message/:id', requireUserAuth, (req: AuthedRequest, res) => {
+  const companyId = req.auth!.companyId;
+  const username = req.auth!.username!;
+  const { mensaje } = req.body as { mensaje?: string };
+  const cleanText = String(mensaje || '').trim();
+  if (!cleanText) {
+    res.status(400).json({ error: 'El mensaje no puede estar vacío' });
+    return;
+  }
+  const p = getCompanyFile(companyId, 'chat_logs/memoria.json');
+  const history = loadJson<ChatMessage[]>(p, []);
+  const target = history.find((m) => m.id === req.params.id);
+  if (!target || target.deletedForAll) {
+    res.status(404).json({ error: 'Mensaje no encontrado' });
+    return;
+  }
+  if (!sameUser(target.emisor, username)) {
+    res.status(403).json({ error: 'Solo puedes editar tus propios mensajes' });
+    return;
+  }
+  target.mensaje = cleanText;
+  target.editedAt = formatTime12h(new Date());
+  saveJson(p, history);
+  broadcastChatEventFiltered(companyId, 'chat_mensaje_actualizado', target);
+  res.json(filterChatMessageForUser(target, username));
+});
+
+app.post('/api/chat/pin/:id', requireUserAuth, (req: AuthedRequest, res) => {
+  const companyId = req.auth!.companyId;
+  const username = req.auth!.username!;
+  const p = getCompanyFile(companyId, 'chat_logs/memoria.json');
+  const history = loadJson<ChatMessage[]>(p, []);
+  const target = history.find((m) => m.id === req.params.id);
+  if (!target || target.deletedForAll) {
+    res.status(404).json({ error: 'Mensaje no encontrado' });
+    return;
+  }
+  if (!canUserSeeChatMessage(target, username)) {
+    res.status(403).json({ error: 'No tienes acceso a este mensaje' });
+    return;
+  }
+  const nextPinned = !target.pinned;
+  const isSameConv = (m: ChatMessage) => {
+    if (target.destino === 'GENERAL') return m.destino === 'GENERAL';
+    return (
+      (sameUser(m.emisor, target.emisor) && sameUser(m.destino, target.destino)) ||
+      (sameUser(m.emisor, target.destino) && sameUser(m.destino, target.emisor))
+    );
+  };
+  const updatedOthers: ChatMessage[] = [];
+  if (nextPinned) {
+    for (const m of history) {
+      if (m.id !== target.id && m.pinned && isSameConv(m)) {
+        m.pinned = false;
+        updatedOthers.push(m);
+      }
+    }
+  }
+  target.pinned = nextPinned;
+  saveJson(p, history);
+  for (const other of updatedOthers) {
+    broadcastChatEventFiltered(companyId, 'chat_mensaje_actualizado', other);
+  }
+  broadcastChatEventFiltered(companyId, 'chat_mensaje_actualizado', target);
+  res.json(filterChatMessageForUser(target, username));
 });
 
 app.post('/api/chat/analyze-message', requireUserAuth, async (req: AuthedRequest, res) => {
@@ -3330,13 +3588,21 @@ app.post('/api/chat/read', requireUserAuth, (req: AuthedRequest, res) => {
       mod = true;
     }
   }
-  if (mod) saveJson(p, history);
+  if (mod) {
+    saveJson(p, history);
+    if (conversacion === 'GENERAL') {
+      broadcastToCompany(companyId, 'chat_leido', { conversacion: 'GENERAL', lector: username });
+    } else {
+      broadcastToUser(companyId, conversacion, 'chat_leido', { conversacion: username, lector: username });
+    }
+  }
   res.json({ ok: true });
 });
 
 app.delete('/api/chat/message/:id', requireUserAuth, (req: AuthedRequest, res) => {
   const companyId = req.auth!.companyId;
   const username = req.auth!.username!;
+  const scope = String(req.query.scope || 'all');
   const p = getCompanyFile(companyId, 'chat_logs/memoria.json');
   const history = loadJson<ChatMessage[]>(p, []);
   const target = history.find((m) => m.id === req.params.id);
@@ -3344,19 +3610,35 @@ app.delete('/api/chat/message/:id', requireUserAuth, (req: AuthedRequest, res) =
     res.status(404).json({ error: 'Mensaje no encontrado' });
     return;
   }
-  if (target.emisor !== username) {
-    res.status(403).json({ error: 'Solo puedes eliminar tus propios mensajes' });
+  if (scope === 'me') {
+    if (!canUserSeeChatMessage(target, username)) {
+      res.status(403).json({ error: 'No tienes acceso a este mensaje' });
+      return;
+    }
+    const hidden = new Set(target.oculto_para || []);
+    hidden.add(username);
+    target.oculto_para = Array.from(hidden);
+    saveJson(p, history);
+    res.json({ ok: true, scope: 'me', id: target.id });
     return;
   }
-  const updated = history.filter((m) => m.id !== req.params.id);
-  saveJson(p, updated);
-  if (target.destino === 'GENERAL') {
-    broadcastToCompany(companyId, 'fuerza_recarga_chat', { conversacion: 'GENERAL' });
-  } else {
-    broadcastToUser(companyId, target.emisor, 'fuerza_recarga_chat', { conversacion: target.destino });
-    broadcastToUser(companyId, target.destino, 'fuerza_recarga_chat', { conversacion: target.emisor });
+  if (!sameUser(target.emisor, username)) {
+    res.status(403).json({ error: 'Solo puedes eliminar para todos tus propios mensajes' });
+    return;
   }
-  res.json({ ok: true });
+  target.deletedForAll = true;
+  target.mensaje = 'Se eliminó este mensaje';
+  target.tipo = 'text';
+  target.audioUrl = undefined;
+  target.fileUrl = undefined;
+  target.fileName = undefined;
+  target.fileMime = undefined;
+  target.reactions = undefined;
+  target.pinned = false;
+  target.aiActions = undefined;
+  saveJson(p, history);
+  broadcastChatEventFiltered(companyId, 'chat_mensaje_actualizado', target);
+  res.json({ ok: true, scope: 'all', message: filterChatMessageForUser(target, username) });
 });
 
 app.post('/api/chat/clear-private', requireUserAuth, (req: AuthedRequest, res) => {
@@ -5411,6 +5693,41 @@ app.delete('/api/master/companies/:id', requireMasterCreator, (req, res) => {
   const udir = getCompanyUploadsDir(req.params.id);
   if (fs.existsSync(udir)) fs.rmSync(udir, { recursive: true, force: true });
   res.json({ ok: true });
+});
+
+app.get('/api/global-ui', (_req, res) => {
+  res.json(loadGlobalUiConfig());
+});
+
+app.post('/api/master/global-ui', requireMasterCreator, (req: AuthedRequest, res) => {
+  const body = req.body as Partial<GlobalUiConfig>;
+  const current = loadGlobalUiConfig();
+  const dashboardLayout =
+    body.dashboardLayout && VALID_DASHBOARD_LAYOUTS.has(body.dashboardLayout)
+      ? body.dashboardLayout
+      : current.dashboardLayout;
+  const rawColor = body.globalColorTheme !== undefined ? body.globalColorTheme : current.globalColorTheme;
+  const globalColorTheme =
+    rawColor && VALID_COLOR_THEMES.has(rawColor as ColorThemeId) ? (rawColor as ColorThemeId) : '';
+  const forceGlobalColorTheme = Boolean(
+    (body.forceGlobalColorTheme !== undefined ? body.forceGlobalColorTheme : current.forceGlobalColorTheme) &&
+      globalColorTheme
+  );
+  const seasonalMode =
+    body.seasonalMode && VALID_SEASONAL_MODES.has(body.seasonalMode)
+      ? body.seasonalMode
+      : current.seasonalMode;
+  const next: GlobalUiConfig = {
+    dashboardLayout,
+    globalColorTheme,
+    forceGlobalColorTheme,
+    seasonalMode,
+    updatedAt: new Date().toISOString(),
+    updatedBy: req.auth?.username || 'Creador',
+  };
+  saveGlobalUiConfig(next);
+  broadcastToAll('global_ui_updated', next);
+  res.json(next);
 });
 
 app.post('/api/master/generate-key', requireMasterCreator, (req, res) => {

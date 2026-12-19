@@ -11,6 +11,7 @@ import {
   Volume2,
   X,
 } from 'lucide-react';
+import { ServerQrPairing } from './ServerQrPairing';
 import {
   downloadPortableBackupFile,
   getLatestCloudBackupMeta,
@@ -29,6 +30,8 @@ import {
   getEffectiveServerOrigin,
   getTunnelHeaders,
   isElectronApp,
+  isTailscaleHost,
+  normalizeBaseUrl,
   setCustomServerBaseUrl,
   testServerConnection,
 } from '../lib/serverConnection';
@@ -41,7 +44,30 @@ import {
   playCatalogSound,
   readAudioFileAsDataUrl,
 } from '../lib/soundCatalog';
-import type { CustomSoundEntry, PublicCompany, UserPreferences, UserRole } from '../types/erp';
+import {
+  COLOR_THEMES,
+  resolveEffectiveSeasonalTheme,
+} from '../lib/themes';
+import type {
+  ColorThemeId,
+  CustomSoundEntry,
+  CustomThemePalette,
+  GlobalUiConfig,
+  PublicCompany,
+  UserPreferences,
+  UserRole,
+} from '../types/erp';
+
+const REMEMBER_COMPANY_KEY = 'cistek_remembered_company';
+
+const DEFAULT_CUSTOM_THEME_DARK: CustomThemePalette = {
+  enabled: false,
+  accent: '#059669',
+  bg: '#04120e',
+  panel: '#08201a',
+  card: '#0c2b22',
+  radius: 'rounded',
+};
 
 interface PreferencesModalProps {
   open: boolean;
@@ -49,6 +75,8 @@ interface PreferencesModalProps {
   company?: PublicCompany;
   username?: string;
   role?: UserRole;
+  globalUi?: GlobalUiConfig;
+  onPreviewPrefs?: (prefs: UserPreferences) => void;
   onSave: (prefs: UserPreferences) => Promise<void>;
   onBackupRestored?: () => void;
   notify?: (title: string, msg: string) => void;
@@ -61,17 +89,34 @@ export const PreferencesModal: React.FC<PreferencesModalProps> = ({
   company,
   username,
   role,
+  globalUi,
+  onPreviewPrefs,
   onSave,
   onBackupRestored,
   notify,
   onClose,
 }) => {
   const [tema, setTema] = useState<'dark' | 'light'>(prefs.tema || 'dark');
+  const [colorTheme, setColorTheme] = useState<ColorThemeId>(prefs.color_theme || 'corporativo');
+  const [customTheme, setCustomTheme] = useState<CustomThemePalette>(
+    prefs.custom_theme || DEFAULT_CUSTOM_THEME_DARK
+  );
+  const [useSeasonalColors, setUseSeasonalColors] = useState<boolean>(
+    Boolean(prefs.usar_colores_festivos)
+  );
+  const [chatDocked, setChatDocked] = useState<boolean>(Boolean(prefs.chat_docked));
+  const [chatStyle, setChatStyle] = useState<'clasico' | 'moderno' | 'burbujas' | 'compacto'>(
+    prefs.chat_style || 'moderno'
+  );
+  const [rememberCompany, setRememberCompany] = useState<boolean>(false);
   const [layout, setLayout] = useState<'layout-left' | 'layout-right' | 'layout-bottom'>(
     prefs.layout || 'layout-left'
   );
   const [chatSize, setChatSize] = useState<number>(prefs.chat_size || 13);
   const [formatoHora, setFormatoHora] = useState<'12' | '24'>(prefs.formato_hora || '12');
+
+  const activeSeasonal = resolveEffectiveSeasonalTheme(globalUi);
+  const colorLockedByCreator = Boolean(globalUi?.forceGlobalColorTheme && globalUi.globalColorTheme);
 
   const [notifDuration, setNotifDuration] = useState<number>(
     prefs.notif_duration ?? DEFAULT_NOTIF_DURATION_SEC
@@ -91,6 +136,7 @@ export const PreferencesModal: React.FC<PreferencesModalProps> = ({
   // Multi-device real-time sync URL
   const [serverUrl, setServerUrl] = useState(() => getCustomServerBaseUrl());
   const [lanInfo, setLanInfo] = useState<string[]>([]);
+  const [tailscaleInfo, setTailscaleInfo] = useState<string[]>([]);
   const [serverMsg, setServerMsg] = useState('');
   const [serverMsgOk, setServerMsgOk] = useState(true);
   const [testingServer, setTestingServer] = useState(false);
@@ -117,6 +163,22 @@ export const PreferencesModal: React.FC<PreferencesModalProps> = ({
   useEffect(() => {
     if (!open) return;
     setTema(prefs.tema || 'dark');
+    setColorTheme(prefs.color_theme || 'corporativo');
+    setCustomTheme(prefs.custom_theme || DEFAULT_CUSTOM_THEME_DARK);
+    setUseSeasonalColors(Boolean(prefs.usar_colores_festivos));
+    setChatDocked(Boolean(prefs.chat_docked));
+    setChatStyle(prefs.chat_style || 'moderno');
+    try {
+      const savedRaw = localStorage.getItem(REMEMBER_COMPANY_KEY);
+      if (savedRaw && company) {
+        const parsed = JSON.parse(savedRaw) as { id?: string };
+        setRememberCompany(parsed?.id === company.id);
+      } else {
+        setRememberCompany(false);
+      }
+    } catch {
+      setRememberCompany(false);
+    }
     setLayout(prefs.layout || 'layout-left');
     setChatSize(prefs.chat_size || 13);
     setFormatoHora(prefs.formato_hora || '12');
@@ -139,8 +201,9 @@ export const PreferencesModal: React.FC<PreferencesModalProps> = ({
       .then((r) =>
         r.ok && (r.headers.get('content-type') || '').includes('application/json') ? r.json() : null
       )
-      .then((d: { lanUrls?: string[] } | null) => {
+      .then((d: { lanUrls?: string[]; tailscaleUrls?: string[] } | null) => {
         if (d?.lanUrls) setLanInfo(d.lanUrls);
+        if (d?.tailscaleUrls) setTailscaleInfo(d.tailscaleUrls);
       })
       .catch(() => {});
 
@@ -250,8 +313,9 @@ export const PreferencesModal: React.FC<PreferencesModalProps> = ({
     );
   };
 
-  const handleApplyServerUrl = async () => {
-    const trimmed = serverUrl.trim();
+  const handleApplyServerUrl = async (overrideUrl?: string) => {
+    const trimmed = (overrideUrl !== undefined ? overrideUrl : serverUrl).trim();
+    if (overrideUrl !== undefined) setServerUrl(trimmed);
     setServerMsg('');
     if (!trimmed) {
       setCustomServerBaseUrl(null);
@@ -270,8 +334,13 @@ export const PreferencesModal: React.FC<PreferencesModalProps> = ({
       setCustomServerBaseUrl(result.origin);
       setServerUrl(result.origin);
       if (result.lanUrls.length > 0) setLanInfo(result.lanUrls);
+      if (result.tailscaleUrls.length > 0) setTailscaleInfo(result.tailscaleUrls);
       setServerMsgOk(true);
-      setServerMsg(`Conectado a ${result.origin}. Recarga la app para sincronizar con ese servidor.`);
+      setServerMsg(
+        result.isTailscale
+          ? `Conectado por Tailscale a ${result.origin}. Quedó fijo en este equipo. Recarga para sincronizar.`
+          : `Conectado a ${result.origin}. Recarga la app para sincronizar con ese servidor.`
+      );
     } finally {
       setTestingServer(false);
     }
@@ -388,6 +457,55 @@ export const PreferencesModal: React.FC<PreferencesModalProps> = ({
     }
   };
 
+  const handleToggleRememberCompany = (checked: boolean) => {
+    setRememberCompany(checked);
+    if (!company) return;
+    try {
+      if (checked) {
+        localStorage.setItem(
+          REMEMBER_COMPANY_KEY,
+          JSON.stringify({
+            id: company.id,
+            nombre: company.nombre,
+            correo: company.correo,
+            sys: { nombre: company.nombre },
+          })
+        );
+        notify?.(
+          'Empresa Recordada',
+          'En este dispositivo solo tendrás que ingresar tu usuario y contraseña.'
+        );
+      } else {
+        localStorage.removeItem(REMEMBER_COMPANY_KEY);
+        notify?.('Empresa Olvidada', 'En el próximo inicio se pedirá nuevamente el correo.');
+      }
+    } catch {
+      // Ignore storage error
+    }
+  };
+
+  const emitPreview = (patch: Partial<UserPreferences>) => {
+    if (!onPreviewPrefs) return;
+    onPreviewPrefs({
+      ...prefs,
+      tema,
+      color_theme: colorTheme,
+      custom_theme: customTheme,
+      usar_colores_festivos: useSeasonalColors,
+      chat_docked: chatDocked,
+      chat_style: chatStyle,
+      layout,
+      chat_size: chatSize,
+      formato_hora: formatoHora,
+      notif_duration: notifDuration,
+      alert_sound: alertSound,
+      calendar_sound: calendarSound,
+      chat_sound: chatSound,
+      custom_sounds: customSounds,
+      ...patch,
+    });
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
@@ -395,6 +513,11 @@ export const PreferencesModal: React.FC<PreferencesModalProps> = ({
       await onSave({
         ...prefs,
         tema,
+        color_theme: colorTheme,
+        custom_theme: customTheme,
+        usar_colores_festivos: useSeasonalColors,
+        chat_docked: chatDocked,
+        chat_style: chatStyle,
         layout,
         chat_size: chatSize,
         formato_hora: formatoHora,
@@ -437,7 +560,11 @@ export const PreferencesModal: React.FC<PreferencesModalProps> = ({
               </label>
               <select
                 value={tema}
-                onChange={(e) => setTema(e.target.value as 'dark' | 'light')}
+                onChange={(e) => {
+                  const next = e.target.value as 'dark' | 'light';
+                  setTema(next);
+                  emitPreview({ tema: next });
+                }}
                 className="min-h-[42px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm dark:border-slate-700 dark:bg-slate-950"
               >
                 <option value="dark">Modo Oscuro</option>
@@ -459,6 +586,261 @@ export const PreferencesModal: React.FC<PreferencesModalProps> = ({
               </select>
             </div>
           </div>
+
+          {/* 10 Color Themes Selector + Per-User Custom Palette */}
+          <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 dark:border-slate-800 dark:bg-slate-950/60">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-bold text-slate-800 dark:text-slate-100">
+                Tus Temas de Color (PC y Android · vista previa en vivo)
+              </span>
+              {activeSeasonal && (
+                <span className="rounded-md bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-700 dark:text-amber-300">
+                  {activeSeasonal.emoji} {activeSeasonal.nombre}
+                </span>
+              )}
+            </div>
+            {colorLockedByCreator ? (
+              <p className="text-[11px] text-amber-700 dark:text-amber-300">
+                El creador estableció un tema global obligatorio para todas las empresas.
+              </p>
+            ) : (
+              <>
+                <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-5">
+                  {COLOR_THEMES.map((t) => {
+                    const selected = !customTheme.enabled && colorTheme === t.id;
+                    return (
+                      <button
+                        key={t.id}
+                        type="button"
+                        onClick={() => {
+                          const nextCustom = { ...customTheme, enabled: false };
+                          setColorTheme(t.id);
+                          setCustomTheme(nextCustom);
+                          setUseSeasonalColors(false);
+                          emitPreview({
+                            color_theme: t.id,
+                            custom_theme: nextCustom,
+                            usar_colores_festivos: false,
+                          });
+                        }}
+                        className={`flex flex-col items-start gap-1.5 rounded-lg border p-2 text-left transition-all ${
+                          selected
+                            ? 'border-blue-500 bg-white ring-2 ring-blue-500/30 dark:bg-slate-900'
+                            : 'border-slate-200 bg-white/70 hover:border-slate-300 dark:border-slate-800 dark:bg-slate-900/60'
+                        }`}
+                      >
+                        <div className="flex w-full items-center gap-1">
+                          {t.swatch.map((hex, i) => (
+                            <span
+                              key={i}
+                              className="h-3.5 flex-1 rounded-sm border border-black/10"
+                              style={{ backgroundColor: hex }}
+                            />
+                          ))}
+                        </div>
+                        <span className="w-full truncate text-[10px] font-semibold text-slate-700 dark:text-slate-200">
+                          {t.nombre.replace(/^(Azul|Verde|Cian|Morado|Ámbar|Rojo|Grafito|Coral|Índigo|Menta)\s+/i, '') || t.nombre}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Holiday color opt-in */}
+                {activeSeasonal && (
+                  <label className="flex cursor-pointer items-center justify-between gap-2 rounded-lg border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-[11px]">
+                    <span className="font-medium text-slate-700 dark:text-slate-200">
+                      {activeSeasonal.emoji} Aplicar colores festivos de <strong>{activeSeasonal.nombre}</strong> sobre mi tema
+                    </span>
+                    <input
+                      type="checkbox"
+                      checked={useSeasonalColors}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        const nextCustom = checked ? { ...customTheme, enabled: false } : customTheme;
+                        setUseSeasonalColors(checked);
+                        if (checked) setCustomTheme(nextCustom);
+                        emitPreview({ usar_colores_festivos: checked, custom_theme: nextCustom });
+                      }}
+                      className="h-4 w-4 shrink-0 accent-amber-600"
+                    />
+                  </label>
+                )}
+
+                {/* Per-user custom palette builder */}
+                <div className="space-y-2.5 rounded-lg border border-slate-200 bg-white/80 p-3 dark:border-slate-800 dark:bg-slate-900/70">
+                  <label className="flex cursor-pointer items-center justify-between gap-2">
+                    <div>
+                      <div className="text-[11px] font-bold text-slate-800 dark:text-slate-100">
+                        Crear Mi Propio Tema Personalizado
+                      </div>
+                      <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                        Se guarda en tu usuario y aplica a los 7 dashboards en todas tus sesiones.
+                      </div>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={customTheme.enabled}
+                      onChange={(e) => {
+                        const nextCustom = { ...customTheme, enabled: e.target.checked };
+                        setCustomTheme(nextCustom);
+                        if (e.target.checked) setUseSeasonalColors(false);
+                        emitPreview({
+                          custom_theme: nextCustom,
+                          usar_colores_festivos: e.target.checked ? false : useSeasonalColors,
+                        });
+                      }}
+                      className="h-4 w-4 shrink-0 accent-blue-600"
+                    />
+                  </label>
+
+                  {customTheme.enabled && (
+                    <div className="grid grid-cols-2 gap-2 pt-1 sm:grid-cols-4">
+                      <label className="flex flex-col gap-1 text-[10px] font-semibold text-slate-600 dark:text-slate-300">
+                        <span>Acento / Botones</span>
+                        <input
+                          type="color"
+                          value={customTheme.accent}
+                          onChange={(e) => {
+                            const nextCustom = { ...customTheme, enabled: true, accent: e.target.value };
+                            setCustomTheme(nextCustom);
+                            emitPreview({ custom_theme: nextCustom, usar_colores_festivos: false });
+                          }}
+                          className="h-9 w-full cursor-pointer rounded-md border border-slate-300 bg-transparent p-0.5 dark:border-slate-700"
+                        />
+                      </label>
+                      <label className="flex flex-col gap-1 text-[10px] font-semibold text-slate-600 dark:text-slate-300">
+                        <span>Fondo General</span>
+                        <input
+                          type="color"
+                          value={customTheme.bg}
+                          onChange={(e) => {
+                            const nextCustom = { ...customTheme, enabled: true, bg: e.target.value };
+                            setCustomTheme(nextCustom);
+                            emitPreview({ custom_theme: nextCustom, usar_colores_festivos: false });
+                          }}
+                          className="h-9 w-full cursor-pointer rounded-md border border-slate-300 bg-transparent p-0.5 dark:border-slate-700"
+                        />
+                      </label>
+                      <label className="flex flex-col gap-1 text-[10px] font-semibold text-slate-600 dark:text-slate-300">
+                        <span>Menú y Chat</span>
+                        <input
+                          type="color"
+                          value={customTheme.panel}
+                          onChange={(e) => {
+                            const nextCustom = { ...customTheme, enabled: true, panel: e.target.value };
+                            setCustomTheme(nextCustom);
+                            emitPreview({ custom_theme: nextCustom, usar_colores_festivos: false });
+                          }}
+                          className="h-9 w-full cursor-pointer rounded-md border border-slate-300 bg-transparent p-0.5 dark:border-slate-700"
+                        />
+                      </label>
+                      <label className="flex flex-col gap-1 text-[10px] font-semibold text-slate-600 dark:text-slate-300">
+                        <span>Tarjetas Dashboard</span>
+                        <input
+                          type="color"
+                          value={customTheme.card || customTheme.panel}
+                          onChange={(e) => {
+                            const nextCustom = { ...customTheme, enabled: true, card: e.target.value };
+                            setCustomTheme(nextCustom);
+                            emitPreview({ custom_theme: nextCustom, usar_colores_festivos: false });
+                          }}
+                          className="h-9 w-full cursor-pointer rounded-md border border-slate-300 bg-transparent p-0.5 dark:border-slate-700"
+                        />
+                      </label>
+                      <div className="col-span-2 flex items-center gap-2 pt-1 sm:col-span-4">
+                        <span className="text-[10px] font-semibold text-slate-500">Bordes:</span>
+                        {([
+                          { id: 'sharp', label: 'Recto' },
+                          { id: 'rounded', label: 'Medio' },
+                          { id: 'pill', label: 'Redondeado' },
+                        ] as const).map((r) => (
+                          <button
+                            key={r.id}
+                            type="button"
+                            onClick={() => {
+                              const nextCustom = { ...customTheme, enabled: true, radius: r.id };
+                              setCustomTheme(nextCustom);
+                              emitPreview({ custom_theme: nextCustom });
+                            }}
+                            className={`rounded-md border px-2.5 py-1 text-[10px] font-bold ${
+                              (customTheme.radius || 'rounded') === r.id
+                                ? 'border-blue-600 bg-blue-600 text-white'
+                                : 'border-slate-300 text-slate-600 dark:border-slate-700 dark:text-slate-300'
+                            }`}
+                          >
+                            {r.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
+          </div>
+
+          {/* Chat Visibility & Style */}
+          <div className="space-y-2.5 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 dark:border-slate-800 dark:bg-slate-950/60">
+            <label className="flex cursor-pointer items-center justify-between gap-3">
+              <div>
+                <div className="text-xs font-bold text-slate-800 dark:text-slate-100">
+                  Mantener Chat Siempre Visible en PC
+                </div>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Fija el chat a un costado del dashboard adaptado al diseño actual.
+                </p>
+              </div>
+              <input
+                type="checkbox"
+                checked={chatDocked}
+                onChange={(e) => setChatDocked(e.target.checked)}
+                className="h-4 w-4 shrink-0 accent-blue-600"
+              />
+            </label>
+            <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+              {([
+                { id: 'moderno', label: 'Moderno' },
+                { id: 'clasico', label: 'Clásico' },
+                { id: 'burbujas', label: 'Burbujas' },
+                { id: 'compacto', label: 'Compacto' },
+              ] as const).map((st) => (
+                <button
+                  key={st.id}
+                  type="button"
+                  onClick={() => setChatStyle(st.id)}
+                  className={`rounded-lg border px-2.5 py-1.5 text-[11px] font-bold transition-colors ${
+                    chatStyle === st.id
+                      ? 'border-blue-600 bg-blue-600 text-white'
+                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200'
+                  }`}
+                >
+                  {st.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Remember Company Toggle */}
+          {company && (
+            <label className="flex cursor-pointer items-start justify-between gap-3 rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-3.5">
+              <div className="min-w-0">
+                <div className="text-xs font-bold text-slate-900 dark:text-white">
+                  Recordar esta empresa en este dispositivo
+                </div>
+                <p className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-400">
+                  Al cerrar sesión en <strong>{company.nombre}</strong>, solo se te pedirá tu{' '}
+                  <strong>usuario y contraseña</strong> sin volver a escribir el correo.
+                </p>
+              </div>
+              <input
+                type="checkbox"
+                checked={rememberCompany}
+                onChange={(e) => handleToggleRememberCompany(e.target.checked)}
+                className="mt-1 h-4 w-4 shrink-0 accent-emerald-600"
+              />
+            </label>
+          )}
 
           <div className="hidden lg:block">
             <label className="mb-1.5 block text-xs font-medium text-slate-600 dark:text-slate-300">
@@ -535,30 +917,103 @@ export const PreferencesModal: React.FC<PreferencesModalProps> = ({
             {renderSoundRow('Sonido para Mensajes y Chat', 'chat', chatSound, setChatSound)}
           </div>
 
-          {/* SINCRONIZACIÓN MULTI-DISPOSITIVO */}
+          {/* SINCRONIZACIÓN MULTI-DISPOSITIVO + TAILSCALE */}
           <div className="space-y-2.5 border-t border-slate-200 pt-4 dark:border-slate-800">
-            <div className="flex items-center gap-2 text-emerald-600 dark:text-emerald-400">
-              <Server className="h-4 w-4" />
-              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                Sincronización PC EXE + Android en Tiempo Real
-              </h3>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-emerald-600 dark:text-emerald-400">
+                <Server className="h-4 w-4" />
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                  Sincronización PC EXE + Android (Tailscale / Red Local)
+                </h3>
+              </div>
+              {isTailscaleHost(serverUrl || getEffectiveServerOrigin()) && (
+                <span className="rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                  Tailscale Conectado
+                </span>
+              )}
             </div>
-            {lanInfo.length > 0 && (
-              <div className="rounded-xl border border-slate-200 bg-slate-50 p-2.5 text-[11px] text-slate-600 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-300">
-                <div className="font-semibold">Direcciones disponibles en tu red local:</div>
-                <div className="mt-1 space-y-0.5 font-mono text-blue-600 dark:text-blue-400">
-                  {lanInfo.map((u) => (
-                    <div key={u}>{u}</div>
+
+            {tailscaleInfo.length > 0 && (
+              <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-2.5 text-[11px] text-slate-700 dark:text-slate-200">
+                <div className="font-bold text-emerald-700 dark:text-emerald-300">
+                  IP fija Tailscale detectada en esta PC (úsalas en Android o PC fuera de tu red):
+                </div>
+                <div className="mt-1.5 flex flex-wrap gap-1.5">
+                  {tailscaleInfo.map((u) => (
+                    <button
+                      key={u}
+                      type="button"
+                      onClick={() => setServerUrl(u)}
+                      className="rounded-lg border border-emerald-500/40 bg-white px-2.5 py-1 font-mono text-[11px] font-semibold text-emerald-700 hover:bg-emerald-50 dark:bg-slate-900 dark:text-emerald-300 dark:hover:bg-emerald-950/40"
+                    >
+                      {u}
+                    </button>
                   ))}
                 </div>
               </div>
             )}
+
+            {lanInfo.length > 0 && (
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-2.5 text-[11px] text-slate-600 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-300">
+                <div className="font-semibold">Direcciones disponibles en tu red Wi-Fi local:</div>
+                <div className="mt-1 flex flex-wrap gap-1.5 font-mono text-blue-600 dark:text-blue-400">
+                  {lanInfo.map((u) => (
+                    <button
+                      key={u}
+                      type="button"
+                      onClick={() => setServerUrl(u)}
+                      className="rounded-md border border-slate-200 bg-white px-2 py-0.5 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:hover:bg-slate-800"
+                    >
+                      {u}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-2.5 text-[11px] text-slate-600 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-300">
+              <div className="font-bold text-slate-800 dark:text-slate-100">
+                Conectar con Tailscale en 3 pasos:
+              </div>
+              <ol className="mt-1 list-decimal space-y-0.5 pl-4 text-[10.5px]">
+                <li>Instala <strong>Tailscale</strong> en tu PC servidor y en tu Android/tablet (misma cuenta).</li>
+                <li>Verifica que ambos estén en verde (<strong>Connected</strong>) en la app de Tailscale.</li>
+                <li>
+                  En celular/tablet pulsa <strong>Escanear QR</strong> apuntando a la PC. Si no tiene cámara o es otra PC, escribe abajo la IP <span className="font-mono">100.x.x.x</span> y pulsa <strong>Probar y Fijar</strong>.
+                </li>
+              </ol>
+            </div>
+
+            <ServerQrPairing
+              currentUrl={serverUrl || getEffectiveServerOrigin()}
+              tailscaleUrls={tailscaleInfo}
+              lanUrls={lanInfo}
+              companyId={company?.id}
+              companyName={company?.nombre}
+              onScanned={(payload) => {
+                if (payload.companyId && payload.companyName) {
+                  try {
+                    localStorage.setItem(
+                      'cistek_remembered_company',
+                      JSON.stringify({ id: payload.companyId, nombre: payload.companyName })
+                    );
+                  } catch {
+                    // ignore storage error
+                  }
+                }
+                void handleApplyServerUrl(payload.url);
+              }}
+            />
+
             <div className="flex gap-2">
               <input
                 type="text"
                 value={serverUrl}
                 onChange={(e) => setServerUrl(e.target.value)}
-                placeholder="Ej. http://192.168.1.50:3000 o https://tu-servidor.com"
+                onBlur={() => {
+                  if (serverUrl.trim()) setServerUrl(normalizeBaseUrl(serverUrl));
+                }}
+                placeholder="Ej. 100.85.12.34 (Tailscale) o mi-pc.ts.net"
                 className="min-h-[40px] flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3 font-mono text-xs dark:border-slate-700 dark:bg-slate-950"
               />
               <button

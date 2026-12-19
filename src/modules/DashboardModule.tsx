@@ -21,9 +21,13 @@ import { apiRequest, buildUploadUrl, uploadFile } from '../lib/api';
 import { syncTransactionToCloud } from '../lib/cloudMirror';
 import { enqueueOfflineOp, isOfflineNetworkError, makeClientTxId } from '../lib/offlineSync';
 import { DEFAULT_ALERT_SOUND_ID, SOUND_CATALOG, playCatalogSound } from '../lib/soundCatalog';
+import { DashboardLayouts } from './DashboardLayouts';
 import type {
   AlertItem,
+  CalendarEvent,
   CustomAlertButton,
+  DashboardLayoutId,
+  ModuleKey,
   PostItNote,
   UserPreferences,
   UserRole,
@@ -34,10 +38,14 @@ interface DashboardModuleProps {
   username: string;
   role: UserRole;
   users: Array<{ nombre: string; correo: string; role: UserRole }>;
+  onlineUsers?: string[];
   alertas: AlertItem[];
   botones: CustomAlertButton[];
   notas: PostItNote[];
+  tareasCal?: CalendarEvent[];
   prefs: UserPreferences;
+  dashboardLayout?: DashboardLayoutId;
+  onSelectModule?: (m: ModuleKey) => void;
   onLocalAlertAdd?: (al: AlertItem) => void;
   onLocalNoteAdd?: (note: PostItNote) => void;
   notify: (title: string, msg: string) => void;
@@ -54,10 +62,14 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
   username,
   role,
   users,
+  onlineUsers = [],
   alertas,
   botones,
   notas,
+  tareasCal = [],
   prefs,
+  dashboardLayout = 'clasico',
+  onSelectModule,
   onLocalAlertAdd,
   onLocalNoteAdd,
   notify,
@@ -505,9 +517,61 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
   return (
     <div>
       {/* ========================================================
-          1. ORIGINAL PC DESKTOP DASHBOARD LAYOUT (lg and up)
+          1. CREATOR-SELECTED DESKTOP DASHBOARD (7 presets)
           ======================================================== */}
-      <div className="hidden h-[calc(100vh-3rem)] gap-5 overflow-hidden lg:flex">
+      {dashboardLayout !== 'clasico' && (
+        <DashboardLayouts
+          layout={dashboardLayout}
+          username={username}
+          role={role}
+          isAdmin={isAdmin}
+          users={users}
+          onlineUsers={onlineUsers}
+          alertas={alertas}
+          visibleAlerts={visibleAlerts}
+          botones={botones}
+          notas={notas}
+          tareasCal={tareasCal}
+          prefs={prefs}
+          timeStr={timeStr}
+          ampm={ampm}
+          dateStr={dateStr}
+          weatherTemp={weatherTemp}
+          quickDest={quickDest}
+          recipientOptions={recipientOptions}
+          filterMode={filterMode}
+          setFilterMode={setFilterMode}
+          toggleRecipient={toggleRecipient}
+          setQuickDest={setQuickDest}
+          sendAlert={sendAlert}
+          ownDesc={ownDesc}
+          setOwnDesc={setOwnDesc}
+          ownPri={ownPri}
+          setOwnPri={setOwnPri}
+          handleOwnTask={handleOwnTask}
+          noteTitle={noteTitle}
+          setNoteTitle={setNoteTitle}
+          noteBody={noteBody}
+          setNoteBody={setNoteBody}
+          handleAddNote={handleAddNote}
+          openNewBtnModal={() => {
+            setBtnEditId('');
+            setBtnName('');
+            setBtnPriority('Media');
+            setBtnColor('#2563eb');
+            setBtnSound(prefs.alert_sound || DEFAULT_ALERT_SOUND_ID);
+            setBtnModalOpen(true);
+          }}
+          onSelectModule={onSelectModule}
+          renderAlertCard={renderAlertCard}
+          renderPostItCard={renderPostItCard}
+        />
+      )}
+
+      {/* ========================================================
+          1b. ORIGINAL PC DESKTOP DASHBOARD LAYOUT ('clasico')
+          ======================================================== */}
+      <div className={`${dashboardLayout === 'clasico' ? 'hidden lg:flex' : 'hidden'} h-[calc(100vh-3rem)] gap-5 overflow-hidden`}>
         {/* LEFT COLUMN (w-[340px]) — COLLAPSIBLE ACCORDIONS */}
         <div className="flex w-[340px] shrink-0 flex-col gap-3 overflow-y-auto pr-1">
           {/* 1. Generador de Alertas */}

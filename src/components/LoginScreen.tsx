@@ -29,13 +29,16 @@ import {
   isElectronApp,
   isNativeCapacitorApp,
   isNativeCapacitorLocalOrigin,
+  isTailscaleHost,
   MISSING_ANDROID_SERVER_MSG,
+  normalizeBaseUrl,
   setCustomServerBaseUrl,
   testServerConnection,
   type DiscoveredServer,
 } from '../lib/serverConnection';
 import type { FiscalData, PublicCompany, PublicUser } from '../types/erp';
 import { PWAInstallButton } from './PWAInstallButton';
+import { ServerQrPairing } from './ServerQrPairing';
 
 interface LoginScreenProps {
   onAuthenticated: (token: string, company: PublicCompany, user: PublicUser) => void;
@@ -158,6 +161,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onAuthenticated }) => 
   const [serverStatusOk, setServerStatusOk] = useState(false);
   const [testingServer, setTestingServer] = useState(false);
   const [lanIps, setLanIps] = useState<string[]>([]);
+  const [tailscaleIps, setTailscaleIps] = useState<string[]>([]);
   const [discoveringLan, setDiscoveringLan] = useState(false);
   const [discoveredServers, setDiscoveredServers] = useState<DiscoveredServer[]>([]);
   const [copiedIp, setCopiedIp] = useState<string | null>(null);
@@ -184,9 +188,14 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onAuthenticated }) => 
       setCustomServerBaseUrl(trimmed ? result.origin : null);
       setServerUrlInput(trimmed ? result.origin : '');
       setLanIps(result.lanUrls || []);
+      setTailscaleIps(result.tailscaleUrls || []);
       setError('');
       setServerStatusOk(true);
-      setServerStatusMsg(`Conectado correctamente a ${result.origin}`);
+      setServerStatusMsg(
+        result.isTailscale
+          ? `Conectado por Tailscale a ${result.origin}`
+          : `Conectado correctamente a ${result.origin}`
+      );
       window.setTimeout(() => window.location.reload(), 300);
     } finally {
       if (mountedRef.current) setTestingServer(false);
@@ -281,9 +290,12 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onAuthenticated }) => 
         .then((r) =>
           r.ok && (r.headers.get('content-type') || '').includes('application/json') ? r.json() : null
         )
-        .then((d: { lanUrls?: string[] } | null) => {
+        .then((d: { lanUrls?: string[]; tailscaleUrls?: string[] } | null) => {
           if (mountedRef.current && Array.isArray(d?.lanUrls) && d.lanUrls.length > 0) {
             setLanIps(d.lanUrls);
+          }
+          if (mountedRef.current && Array.isArray(d?.tailscaleUrls) && d.tailscaleUrls.length > 0) {
+            setTailscaleIps(d.tailscaleUrls);
           }
         })
         .catch(() => {});
@@ -1557,8 +1569,9 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onAuthenticated }) => 
                       ? r.json()
                       : null
                   )
-                  .then((d: { lanUrls?: string[] } | null) => {
+                  .then((d: { lanUrls?: string[]; tailscaleUrls?: string[] } | null) => {
                     if (d?.lanUrls) setLanIps(d.lanUrls);
+                    if (d?.tailscaleUrls) setTailscaleIps(d.tailscaleUrls);
                   })
                   .catch(() => {});
               }
@@ -1622,6 +1635,31 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onAuthenticated }) => 
                 </div>
               )}
 
+              {tailscaleIps.length > 0 && (
+                <div className="space-y-1 rounded-lg border border-emerald-500/30 bg-emerald-500/5 p-2">
+                  <div className="text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
+                    IP fija Tailscale (fuera de tu red / datos móviles):
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {tailscaleIps.map((ipUrl) => (
+                      <button
+                        key={ipUrl}
+                        type="button"
+                        onClick={() => void handleCopyIp(ipUrl)}
+                        className="inline-flex items-center gap-1 rounded-md border border-emerald-500/40 bg-white px-2 py-1 font-mono text-[11px] font-semibold text-emerald-700 hover:bg-emerald-50 dark:bg-slate-900 dark:text-emerald-300"
+                      >
+                        <span>{ipUrl}</span>
+                        {copiedIp === ipUrl ? (
+                          <CheckCircle2 className="h-3 w-3 text-emerald-500" />
+                        ) : (
+                          <Copy className="h-3 w-3 opacity-70" />
+                        )}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               {lanIps.length > 0 && (
                 <div className="space-y-1">
                   <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
@@ -1647,17 +1685,51 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onAuthenticated }) => 
                 </div>
               )}
 
+              <div className="text-[10.5px] leading-snug text-slate-500 dark:text-slate-400">
+                <strong className="text-slate-700 dark:text-slate-200">¿Usas Tailscale?</strong> Actívalo en tu PC y en tu celular/tablet con la misma cuenta, escanea el QR de la PC o escribe abajo la IP{' '}
+                <span className="font-mono">100.x.x.x</span> (el puerto <span className="font-mono">:3000</span> se agrega solo).
+                {isTailscaleHost(serverUrlInput) && (
+                  <span className="ml-1 font-bold text-emerald-600 dark:text-emerald-400">
+                    · Tailscale detectado
+                  </span>
+                )}
+              </div>
+
+              <ServerQrPairing
+                currentUrl={serverUrlInput || getEffectiveServerOrigin()}
+                tailscaleUrls={tailscaleIps}
+                lanUrls={lanIps}
+                companyId={connectedCompany?.id}
+                companyName={connectedCompany?.nombre}
+                onScanned={(payload) => {
+                  if (payload.companyId && payload.companyName) {
+                    try {
+                      localStorage.setItem(
+                        'cistek_remembered_company',
+                        JSON.stringify({ id: payload.companyId, nombre: payload.companyName })
+                      );
+                    } catch {
+                      // ignore storage error
+                    }
+                  }
+                  void handleTestAndSaveServer(payload.url);
+                }}
+              />
+
               <input
                 type="text"
                 value={serverUrlInput}
                 onChange={(e) => setServerUrlInput(e.target.value)}
+                onBlur={() => {
+                  if (serverUrlInput.trim()) setServerUrlInput(normalizeBaseUrl(serverUrlInput));
+                }}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' && !testingServer) {
                     e.preventDefault();
                     void handleTestAndSaveServer();
                   }
                 }}
-                placeholder="http://192.168.1.50:3000 o https://tu-erp.com"
+                placeholder="100.x.x.x (Tailscale), 192.168.1.50 o https://tu-erp.com"
                 className="min-h-[38px] w-full rounded-lg border border-slate-200 bg-white px-2.5 font-mono text-xs dark:border-slate-700 dark:bg-slate-900"
               />
               <div className="flex gap-2">

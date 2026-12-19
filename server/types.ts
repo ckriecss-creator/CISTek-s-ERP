@@ -1,5 +1,49 @@
 export type UserRole = 'creador' | 'admin' | 'usuario/ventas' | 'user';
 
+export type DashboardLayoutId =
+  | 'clasico'
+  | 'ejecutivo'
+  | 'comando'
+  | 'operativo'
+  | 'analitico'
+  | 'compacto'
+  | 'tarjetas';
+
+export type ColorThemeId =
+  | 'corporativo'
+  | 'esmeralda'
+  | 'oceano'
+  | 'amatista'
+  | 'ambar'
+  | 'rubi'
+  | 'grafito'
+  | 'coral'
+  | 'indigo'
+  | 'menta';
+
+export type SeasonalThemeId =
+  | 'auto'
+  | 'none'
+  | 'patrias'
+  | 'muertos'
+  | 'revolucion'
+  | 'navidad'
+  | 'anio_nuevo'
+  | 'reyes'
+  | 'amor'
+  | 'primavera'
+  | 'nino'
+  | 'madres';
+
+export interface GlobalUiConfig {
+  dashboardLayout: DashboardLayoutId;
+  globalColorTheme?: ColorThemeId | '';
+  forceGlobalColorTheme?: boolean;
+  seasonalMode: SeasonalThemeId;
+  updatedBy?: string;
+  updatedAt?: string;
+}
+
 export type RentActivityMode = 'tienda' | 'restaurante' | 'gimnasio' | 'ambas' | 'personalizada';
 
 export interface ActivityBilling {
@@ -63,8 +107,22 @@ export interface CustomSoundEntry {
   filename?: string;
 }
 
+export interface CustomThemePalette {
+  enabled: boolean;
+  accent: string;
+  bg: string;
+  panel: string;
+  card?: string;
+  radius?: 'sharp' | 'rounded' | 'pill';
+}
+
 export interface UserPreferences {
   tema?: 'dark' | 'light';
+  color_theme?: ColorThemeId;
+  custom_theme?: CustomThemePalette;
+  usar_colores_festivos?: boolean;
+  chat_docked?: boolean;
+  chat_style?: 'clasico' | 'moderno' | 'burbujas' | 'compacto';
   layout?: 'layout-left' | 'layout-right' | 'layout-bottom';
   chat_size?: number;
   chat_snd?: string;
@@ -175,6 +233,13 @@ export interface ChatAiActionSummary {
   privateOnly: boolean;
 }
 
+export interface ChatReplyRef {
+  id: string;
+  emisor: string;
+  mensaje: string;
+  tipo?: 'text' | 'audio' | 'image' | 'file';
+}
+
 export interface ChatMessage {
   id: string;
   clientTxId?: string;
@@ -182,8 +247,17 @@ export interface ChatMessage {
   emisor: string;
   destino: string; // 'GENERAL' or username
   mensaje: string;
-  tipo: 'text' | 'audio';
+  tipo: 'text' | 'audio' | 'image' | 'file';
   audioUrl?: string;
+  fileUrl?: string;
+  fileName?: string;
+  fileMime?: string;
+  replyTo?: ChatReplyRef;
+  reactions?: Record<string, string[]>;
+  editedAt?: string;
+  deletedForAll?: boolean;
+  pinned?: boolean;
+  forwarded?: boolean;
   hora: string;
   fecha: string;
   leido: boolean;

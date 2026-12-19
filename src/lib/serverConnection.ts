@@ -2,10 +2,38 @@ import { Capacitor, registerPlugin } from '@capacitor/core';
 
 const SERVER_URL_STORAGE_KEY = 'cistek_sync_server_url';
 
+export function isTailscaleIp(host: string): boolean {
+  const match = host.trim().match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (!match) return false;
+  const a = Number(match[1]);
+  const b = Number(match[2]);
+  return a === 100 && b >= 64 && b <= 127;
+}
+
+export function isTailscaleHost(rawUrl: string): boolean {
+  if (!rawUrl || !rawUrl.trim()) return false;
+  try {
+    const candidate = /^https?:\/\//i.test(rawUrl.trim())
+      ? rawUrl.trim()
+      : `http://${rawUrl.trim()}`;
+    const host = new URL(candidate).hostname.toLowerCase();
+    return host.endsWith('.ts.net') || isTailscaleIp(host);
+  } catch {
+    const stripped = rawUrl.trim().replace(/^https?:\/\//i, '').split(/[/:?#]/)[0].toLowerCase();
+    return stripped.endsWith('.ts.net') || isTailscaleIp(stripped);
+  }
+}
+
 export function normalizeBaseUrl(raw: string): string {
   const trimmed = raw.trim().replace(/\/+$/, '');
   if (!trimmed) return '';
   if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  // Auto-append :3000 for bare IPv4 addresses (LAN / Tailscale 100.x.x.x) or bare .ts.net hostnames
+  const isBareIp = /^(\d{1,3}\.){3}\d{1,3}$/.test(trimmed);
+  const isBareTsNet = /^[a-z0-9.-]+\.ts\.net$/i.test(trimmed);
+  if (isBareIp || isBareTsNet) {
+    return `http://${trimmed}:3000`;
+  }
   return `http://${trimmed}`;
 }
 
@@ -114,6 +142,8 @@ export interface ServerTestResult {
   ok: boolean;
   origin: string;
   lanUrls: string[];
+  tailscaleUrls: string[];
+  isTailscale?: boolean;
   host?: string;
   error?: string;
 }
@@ -223,7 +253,8 @@ export async function testServerConnection(rawUrl: string, timeoutMs = 8000): Pr
       ok: false,
       origin,
       lanUrls: [],
-      error: 'Dirección inválida. Usa un formato como http://192.168.1.50:3000 o https://tu-erp.com',
+      tailscaleUrls: [],
+      error: 'Dirección inválida. Usa un formato como http://100.x.x.x:3000 (Tailscale), http://192.168.1.50:3000 o https://tu-erp.com',
     };
   }
 
@@ -241,33 +272,47 @@ export async function testServerConnection(rawUrl: string, timeoutMs = 8000): Pr
         ok: false,
         origin: parsed.origin,
         lanUrls: [],
-        error: `No se encontró un servidor CISTek ERP en ${parsed.origin}. Verifica la IP, el puerto 3000 o la URL HTTPS.`,
+        tailscaleUrls: [],
+        error: `No se encontró un servidor CISTek ERP en ${parsed.origin}. Verifica la IP de Tailscale/Wi-Fi, el puerto 3000 o la URL HTTPS.`,
       };
     }
-    const data = (await res.json()) as { ok?: boolean; lanUrls?: string[]; host?: string };
+    const data = (await res.json()) as {
+      ok?: boolean;
+      lanUrls?: string[];
+      tailscaleUrls?: string[];
+      host?: string;
+    };
     if (!data || data.ok !== true) {
       return {
         ok: false,
         origin: parsed.origin,
         lanUrls: [],
+        tailscaleUrls: [],
         error: `El equipo en ${parsed.origin} no respondió como servidor CISTek ERP.`,
       };
     }
+    const tailscale = isTailscaleHost(parsed.origin);
     return {
       ok: true,
       origin: parsed.origin,
       lanUrls: Array.isArray(data.lanUrls) ? data.lanUrls : [],
+      tailscaleUrls: Array.isArray(data.tailscaleUrls) ? data.tailscaleUrls : [],
+      isTailscale: tailscale,
       host: typeof data.host === 'string' ? data.host : undefined,
     };
   } catch (err) {
     const isAbort = err instanceof DOMException && err.name === 'AbortError';
+    const tsHint = isTailscaleHost(parsed.origin)
+      ? ' Verifica que Tailscale esté ACTIVO (en verde) tanto en tu PC como en tu celular Android y con la misma cuenta.'
+      : ' Verifica que la PC esté encendida, en la misma red Wi-Fi (o Tailscale) y con el puerto 3000 permitido en el Firewall de Windows.';
     return {
       ok: false,
       origin: parsed.origin,
       lanUrls: [],
+      tailscaleUrls: [],
       error: isAbort
-        ? `Tiempo agotado al conectar con ${parsed.origin}. Verifica que la PC esté encendida, en la misma red Wi-Fi y con el puerto 3000 permitido en el Firewall de Windows.`
-        : `No se pudo contactar ${parsed.origin}. Verifica IP, puerto 3000, Wi-Fi o certificado HTTPS.`,
+        ? `Tiempo agotado al conectar con ${parsed.origin}.${tsHint}`
+        : `No se pudo contactar ${parsed.origin}.${tsHint}`,
     };
   } finally {
     window.clearTimeout(timer);
@@ -275,4 +320,166 @@ export async function testServerConnection(rawUrl: string, timeoutMs = 8000): Pr
 }
 
 export const MISSING_ANDROID_SERVER_MSG =
-  'No hay servidor conectado. Abre "Conexión Servidor en Tiempo Real" abajo e ingresa la IP de tu PC (ej. http://192.168.1.50:3000) o la URL HTTPS de tu servidor.';
+  'No hay servidor conectado. Abre "Conexión Servidor en Tiempo Real" abajo e ingresa tu IP de Tailscale (ej. http://100.x.x.x:3000), la IP local de tu PC o tu URL HTTPS.';
+
+export const TAILSCALE_ANDROID_URL = 'https://play.google.com/store/apps/details?id=com.tailscale.ipn';
+export const TAILSCALE_WINDOWS_URL = 'https://tailscale.com/download/windows';
+
+export interface ParsedPairingPayload {
+  url: string;
+  companyId?: string;
+  companyName?: string;
+}
+
+export function buildPairingPayload(
+  rawUrl: string,
+  options?: { companyId?: string; companyName?: string }
+): string {
+  const normalized = normalizeBaseUrl(rawUrl);
+  if (!normalized) return '';
+  try {
+    const parsed = new URL(normalized);
+    parsed.searchParams.set('cistek_pair', '1');
+    if (options?.companyId) parsed.searchParams.set('cid', options.companyId);
+    if (options?.companyName) parsed.searchParams.set('cname', options.companyName.slice(0, 60));
+    return parsed.toString();
+  } catch {
+    return normalized;
+  }
+}
+
+export function parsePairingPayload(raw: string): ParsedPairingPayload | null {
+  const text = raw.trim();
+  if (!text) return null;
+
+  // 1. JSON payload
+  if (text.startsWith('{') && text.endsWith('}')) {
+    try {
+      const obj = JSON.parse(text) as Record<string, unknown>;
+      const candidate =
+        typeof obj.url === 'string'
+          ? obj.url
+          : typeof obj.serverUrl === 'string'
+          ? obj.serverUrl
+          : '';
+      const normalized = normalizeBaseUrl(candidate);
+      if (!normalized) return null;
+      const u = new URL(normalized);
+      if (!/^https?:$/i.test(u.protocol)) return null;
+      return {
+        url: u.origin,
+        companyId: typeof obj.companyId === 'string' ? obj.companyId : undefined,
+        companyName: typeof obj.companyName === 'string' ? obj.companyName : undefined,
+      };
+    } catch {
+      // fall through
+    }
+  }
+
+  // 2. Custom URI scheme (cistek://connect?url=... or cistek-erp://connect?url=...)
+  if (/^cistek(-erp)?:\/\//i.test(text)) {
+    try {
+      const fake = text.replace(/^cistek(-erp)?:\/\//i, 'http://local/');
+      const parsed = new URL(fake);
+      const target = parsed.searchParams.get('url') || parsed.searchParams.get('server') || '';
+      const normalized = normalizeBaseUrl(target);
+      if (!normalized) return null;
+      const u = new URL(normalized);
+      if (!/^https?:$/i.test(u.protocol)) return null;
+      return {
+        url: u.origin,
+        companyId: parsed.searchParams.get('cid') || undefined,
+        companyName: parsed.searchParams.get('cname') || undefined,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  // 3. Standard http(s) URL (including ?cistek_pair=1&cid=...&cname=...) or bare IP / .ts.net
+  const normalized = normalizeBaseUrl(text);
+  if (!normalized) return null;
+  try {
+    const parsed = new URL(normalized);
+    if (!/^https?:$/i.test(parsed.protocol)) return null;
+    return {
+      url: parsed.origin,
+      companyId: parsed.searchParams.get('cid') || undefined,
+      companyName: parsed.searchParams.get('cname') || undefined,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function buildTailscaleShareMessage(serverUrl: string, companyName?: string): string {
+  const origin = normalizeBaseUrl(serverUrl) || getEffectiveServerOrigin();
+  const isTs = isTailscaleHost(origin);
+  const title = companyName ? `CISTek ERP — ${companyName}` : 'CISTek ERP Corporativo';
+  const lines = [
+    `*${title}*`,
+    isTs
+      ? `IP fija del servidor (Tailscale): ${origin}`
+      : `Dirección del servidor: ${origin}`,
+    '',
+    'Para conectar tu celular, tablet o PC:',
+    ...(isTs
+      ? [
+          `1. Instala Tailscale (misma cuenta en todos los equipos):`,
+          `   • Android: ${TAILSCALE_ANDROID_URL}`,
+          `   • Windows: ${TAILSCALE_WINDOWS_URL}`,
+          `2. Actívalo en verde (Connected).`,
+          `3. Abre CISTek ERP → "Conexión Servidor en Tiempo Real" → escanea el QR de la PC o pega esta IP: ${origin}`,
+        ]
+      : [
+          `1. Conéctate al mismo Wi-Fi o activa Tailscale.`,
+          `2. Abre CISTek ERP → "Conexión Servidor en Tiempo Real" → escanea el QR de la PC o pega: ${origin}`,
+        ]),
+  ];
+  return lines.join('\n');
+}
+
+export function consumePairingQueryFromUrl(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const hasPair = params.get('cistek_pair') === '1';
+    const explicitServer = params.get('cistek_server');
+    if (!hasPair && !explicitServer) return;
+
+    if (explicitServer) {
+      const parsed = parsePairingPayload(explicitServer);
+      if (parsed?.url) {
+        setCustomServerBaseUrl(parsed.url);
+      }
+    } else if (hasPair && /^https?:$/i.test(window.location.protocol)) {
+      const host = window.location.hostname.toLowerCase();
+      if (host !== 'localhost' && host !== '127.0.0.1') {
+        setCustomServerBaseUrl(window.location.origin);
+      }
+    }
+
+    const cid = params.get('cid');
+    const cname = params.get('cname');
+    if (cid && cname) {
+      try {
+        localStorage.setItem(
+          'cistek_remembered_company',
+          JSON.stringify({ id: cid, nombre: cname })
+        );
+      } catch {
+        // ignore storage error
+      }
+    }
+
+    params.delete('cistek_pair');
+    params.delete('cistek_server');
+    params.delete('cid');
+    params.delete('cname');
+    const qs = params.toString();
+    const cleanUrl = `${window.location.pathname}${qs ? `?${qs}` : ''}${window.location.hash}`;
+    window.history.replaceState({}, '', cleanUrl);
+  } catch {
+    // ignore URL errors
+  }
+}

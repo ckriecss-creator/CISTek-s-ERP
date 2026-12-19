@@ -163,6 +163,7 @@ public class MainActivity extends BridgeActivity {
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(CistekUpdaterPlugin.class);
         registerPlugin(CistekDiscoveryPlugin.class);
+        registerPlugin(CistekThemePlugin.class);
         super.onCreate(savedInstanceState);
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
@@ -621,7 +622,63 @@ public class CistekDiscoveryPlugin extends Plugin {
 
 const discoveryPluginPath = path.join(path.dirname(mainActivityPath), 'CistekDiscoveryPlugin.java');
 fs.writeFileSync(discoveryPluginPath, discoveryPluginSource, 'utf8');
-console.log(`[prepare-android] MainActivity, CistekUpdaterPlugin y CistekDiscoveryPlugin actualizados (${pkgName}).`);
+
+// 3d. Native CistekThemePlugin.java (syncs Android status bar, nav bar, safe-area & icon contrast with active ERP theme)
+const themePluginSource = `package ${pkgName};
+
+import android.app.Activity;
+import android.graphics.Color;
+import android.os.Build;
+import android.view.Window;
+import androidx.core.view.WindowInsetsControllerCompat;
+import com.getcapacitor.Plugin;
+import com.getcapacitor.PluginCall;
+import com.getcapacitor.PluginMethod;
+import com.getcapacitor.annotation.CapacitorPlugin;
+
+@CapacitorPlugin(name = "CistekTheme")
+public class CistekThemePlugin extends Plugin {
+    @PluginMethod
+    public void setSystemBars(PluginCall call) {
+        final String bgHex = call.getString("bgColor", "#0f172a");
+        final String barHex = call.getString("barColor", bgHex);
+        final boolean isLight = Boolean.TRUE.equals(call.getBoolean("isLight", false));
+        final Activity activity = getActivity();
+        if (activity == null) {
+            call.resolve();
+            return;
+        }
+        activity.runOnUiThread(() -> {
+            try {
+                int bgColor = Color.parseColor(bgHex);
+                int barColor = Color.parseColor(barHex);
+                Window window = activity.getWindow();
+                if (window != null) {
+                    window.getDecorView().setBackgroundColor(barColor);
+                    if (Build.VERSION.SDK_INT < 35) {
+                        @SuppressWarnings("deprecation")
+                        Runnable applyBars = () -> {
+                            window.setStatusBarColor(barColor);
+                            window.setNavigationBarColor(bgColor);
+                        };
+                        applyBars.run();
+                    }
+                    WindowInsetsControllerCompat ctrl =
+                        new WindowInsetsControllerCompat(window, window.getDecorView());
+                    ctrl.setAppearanceLightStatusBars(isLight);
+                    ctrl.setAppearanceLightNavigationBars(isLight);
+                }
+            } catch (Exception ignored) {
+            }
+            call.resolve();
+        });
+    }
+}
+`;
+
+const themePluginPath = path.join(path.dirname(mainActivityPath), 'CistekThemePlugin.java');
+fs.writeFileSync(themePluginPath, themePluginSource, 'utf8');
+console.log(`[prepare-android] MainActivity, CistekUpdaterPlugin, CistekDiscoveryPlugin y CistekThemePlugin actualizados (${pkgName}).`);
 
 // 4. Gradle alignment (Kotlin 2.2.20 for @capacitor/local-notifications@8.x + proguard-optimize + heap)
 const rootGradlePath = path.join(ANDROID_DIR, 'build.gradle');

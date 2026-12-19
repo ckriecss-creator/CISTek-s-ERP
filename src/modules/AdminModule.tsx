@@ -33,14 +33,25 @@ import {
   playCatalogSound,
   readAudioFileAsDataUrl,
 } from '../lib/soundCatalog';
+import {
+  COLOR_THEMES,
+  DASHBOARD_PRESETS,
+  DEFAULT_GLOBAL_UI,
+  SEASONAL_THEMES,
+  detectMexicoHolidayTheme,
+} from '../lib/themes';
 import type {
   AuditEntry,
+  ColorThemeId,
   CompanyRentConfig,
   CustomSoundEntry,
+  DashboardLayoutId,
+  GlobalUiConfig,
   ModulePermissions,
   PublicCompany,
   PublicUser,
   RentActivityMode,
+  SeasonalThemeId,
   SystemConfig,
   UserPreferences,
   UserRole,
@@ -51,6 +62,8 @@ interface AdminModuleProps {
   user: PublicUser;
   sys: SystemConfig;
   auditoria: AuditEntry[];
+  globalUi?: GlobalUiConfig;
+  onGlobalUiUpdated?: (cfg: GlobalUiConfig) => void;
   onSavePrefs?: (prefs: UserPreferences) => Promise<void>;
   onCompanyUpdated: (partial: Partial<PublicCompany>) => void;
   notify: (title: string, msg: string) => void;
@@ -77,6 +90,8 @@ export const AdminModule: React.FC<AdminModuleProps> = ({
   user,
   sys,
   auditoria,
+  globalUi,
+  onGlobalUiUpdated,
   onSavePrefs,
   onCompanyUpdated,
   notify,
@@ -158,6 +173,54 @@ export const AdminModule: React.FC<AdminModuleProps> = ({
   const [keyEmail, setKeyEmail] = useState('');
   const [keyMonths, setKeyMonths] = useState('1');
   const [generatedKey, setGeneratedKey] = useState('');
+
+  // Master Creator Global UI (7 Dashboards, 10 Color Themes, Mexico Holiday Themes)
+  const effectiveInitUi = globalUi || DEFAULT_GLOBAL_UI;
+  const [uiDashLayout, setUiDashLayout] = useState<DashboardLayoutId>(effectiveInitUi.dashboardLayout);
+  const [uiGlobalColor, setUiGlobalColor] = useState<'' | ColorThemeId>(
+    effectiveInitUi.globalColorTheme || ''
+  );
+  const [uiForceColor, setUiForceColor] = useState<boolean>(
+    Boolean(effectiveInitUi.forceGlobalColorTheme)
+  );
+  const [uiSeasonalMode, setUiSeasonalMode] = useState<SeasonalThemeId>(effectiveInitUi.seasonalMode);
+  const [savingGlobalUi, setSavingGlobalUi] = useState(false);
+
+  useEffect(() => {
+    if (!globalUi) return;
+    setUiDashLayout(globalUi.dashboardLayout);
+    setUiGlobalColor(globalUi.globalColorTheme || '');
+    setUiForceColor(Boolean(globalUi.forceGlobalColorTheme));
+    setUiSeasonalMode(globalUi.seasonalMode);
+  }, [globalUi]);
+
+  const handleSaveGlobalUi = async () => {
+    setSavingGlobalUi(true);
+    try {
+      const updated = await apiRequest<GlobalUiConfig>('/api/master/global-ui', {
+        method: 'POST',
+        body: JSON.stringify({
+          dashboardLayout: uiDashLayout,
+          globalColorTheme: uiGlobalColor,
+          forceGlobalColorTheme: uiForceColor && Boolean(uiGlobalColor),
+          seasonalMode: uiSeasonalMode,
+        }),
+      });
+      onGlobalUiUpdated?.(updated);
+      notify(
+        'Apariencia Global Aplicada',
+        'El dashboard y tema se sincronizaron en todas las empresas y dispositivos conectados.'
+      );
+    } catch (err) {
+      notify('Error', (err as Error).message);
+    } finally {
+      setSavingGlobalUi(false);
+    }
+  };
+
+  const detectedHolidayId = detectMexicoHolidayTheme();
+  const detectedHolidayName =
+    SEASONAL_THEMES.find((s) => s.id === detectedHolidayId)?.nombre || 'Ninguna hoy';
 
   const [compEditId, setCompEditId] = useState('');
   const [compName, setCompName] = useState('');
@@ -1346,6 +1409,132 @@ export const AdminModule: React.FC<AdminModuleProps> = ({
             <h2 className="text-lg font-bold text-slate-900 dark:text-white">
               Panel Maestro Multi-Empresa (Creador General)
             </h2>
+          </div>
+
+          {/* GLOBAL UI: 7 Dashboards, 10 Color Themes & Mexico Holiday Themes */}
+          <div className="space-y-5 rounded-2xl border border-blue-500/35 bg-white p-5 shadow-xs dark:border-blue-500/30 dark:bg-slate-900">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Palette className="h-5 w-5 text-blue-600 dark:text-blue-400" />
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                    Control Global: 7 Dashboards, 10 Temas y Fechas de México
+                  </h3>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Solo el Creador puede aplicar estos cambios en tiempo real a todas las empresas y dispositivos.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={savingGlobalUi}
+                onClick={() => void handleSaveGlobalUi()}
+                className="min-h-[40px] rounded-xl bg-blue-600 px-4 text-xs font-bold text-white shadow-xs hover:bg-blue-700 disabled:opacity-60"
+              >
+                {savingGlobalUi ? 'Aplicando...' : 'Aplicar a Todas las Empresas'}
+              </button>
+            </div>
+
+            {/* 7 Dashboards Grid */}
+            <div>
+              <div className="mb-2 text-xs font-bold text-slate-700 dark:text-slate-200">
+                1. Selecciona el Dashboard Global (7 distribuciones)
+              </div>
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+                {DASHBOARD_PRESETS.map((preset) => {
+                  const active = uiDashLayout === preset.id;
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() => setUiDashLayout(preset.id)}
+                      className={`flex flex-col items-start rounded-xl border p-3 text-left transition-all ${
+                        active
+                          ? 'border-blue-600 bg-blue-50 ring-2 ring-blue-500/25 dark:bg-blue-950/30'
+                          : 'border-slate-200 bg-slate-50/60 hover:border-slate-300 dark:border-slate-800 dark:bg-slate-950/50'
+                      }`}
+                    >
+                      <div className="flex w-full items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-slate-900 dark:text-white">
+                          {preset.nombre}
+                        </span>
+                        <span
+                          className={`rounded px-1.5 py-0.5 text-[9px] font-bold uppercase ${
+                            active
+                              ? 'bg-blue-600 text-white'
+                              : 'bg-slate-200 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
+                          }`}
+                        >
+                          {preset.etiqueta}
+                        </span>
+                      </div>
+                      <p className="mt-1 text-[11px] leading-snug text-slate-500 dark:text-slate-400">
+                        {preset.descripcion}
+                      </p>
+                      <span className="mt-1.5 text-[10px] font-semibold text-blue-600 dark:text-blue-400">
+                        Ideal: {preset.idealPara}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Global Color Theme & Mexico Holiday Themes */}
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+              <div className="space-y-2.5 rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-slate-950">
+                <div className="text-xs font-bold text-slate-700 dark:text-slate-200">
+                  2. Tema de Color Global (10 opciones)
+                </div>
+                <select
+                  value={uiGlobalColor}
+                  onChange={(e) => setUiGlobalColor(e.target.value as '' | ColorThemeId)}
+                  className="min-h-[40px] w-full rounded-lg border border-slate-200 bg-white px-3 text-xs dark:border-slate-700 dark:bg-slate-900"
+                >
+                  <option value="">Permitir que cada usuario elija libremente</option>
+                  {COLOR_THEMES.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.nombre} — {t.descripcion}
+                    </option>
+                  ))}
+                </select>
+                <label className="flex cursor-pointer items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
+                  <input
+                    type="checkbox"
+                    disabled={!uiGlobalColor}
+                    checked={uiForceColor && Boolean(uiGlobalColor)}
+                    onChange={(e) => setUiForceColor(e.target.checked)}
+                    className="h-4 w-4 accent-blue-600"
+                  />
+                  <span>Forzar este color en todos los usuarios y empresas (sin permitir cambio individual)</span>
+                </label>
+              </div>
+
+              <div className="space-y-2.5 rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-slate-950">
+                <div className="flex items-center justify-between gap-2 text-xs font-bold text-slate-700 dark:text-slate-200">
+                  <span>3. Temas Especiales de Fechas de México</span>
+                  <span className="rounded bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-700 dark:text-amber-300">
+                    Hoy: {detectedHolidayName}
+                  </span>
+                </div>
+                <select
+                  value={uiSeasonalMode}
+                  onChange={(e) => setUiSeasonalMode(e.target.value as SeasonalThemeId)}
+                  className="min-h-[40px] w-full rounded-lg border border-slate-200 bg-white px-3 text-xs dark:border-slate-700 dark:bg-slate-900"
+                >
+                  <option value="auto">Automático por calendario de México (Patrias, Muertos, Navidad, Año Nuevo...)</option>
+                  <option value="none">Desactivado (solo tema de color normal)</option>
+                  {SEASONAL_THEMES.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.emoji} {s.nombre} ({s.fechas})
+                    </option>
+                  ))}
+                </select>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Al seleccionar una festividad o modo automático, todos los equipos muestran los colores y banner conmemorativo al instante.
+                </p>
+              </div>
+            </div>
           </div>
 
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">

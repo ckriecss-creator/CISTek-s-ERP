@@ -35,6 +35,7 @@ import { fetchLatestUpdates } from './lib/updater';
 import type { LatestUpdatesResponse } from './lib/updater';
 import { CalculatorModal } from './components/CalculatorModal';
 import { ChatPanel } from './components/ChatPanel';
+import { FirstRunTailscaleModal } from './components/FirstRunTailscaleModal';
 import { HelpdeskModal } from './components/HelpdeskModal';
 import { LoginScreen } from './components/LoginScreen';
 import { PreferencesModal } from './components/PreferencesModal';
@@ -50,11 +51,18 @@ import { PosModule } from './modules/PosModule';
 import { RestaurantModule } from './modules/RestaurantModule';
 import { UpdatesModule } from './modules/UpdatesModule';
 import { UserPanelModule } from './modules/UserPanelModule';
+import {
+  DEFAULT_GLOBAL_UI,
+  applyThemeToDocument,
+  resolveEffectiveColorTheme,
+  resolveEffectiveSeasonalTheme,
+} from './lib/themes';
 import type {
   AlertItem,
   BootstrapData,
   CalendarEvent,
   ChatMessage,
+  GlobalUiConfig,
   ModuleKey,
   PostItNote,
   PublicCompany,
@@ -84,8 +92,20 @@ export default function App() {
   const [chatOpen, setChatOpen] = useState(false);
   const [activeChat, setActiveChat] = useState<string | null>(null);
   const [incomingChatMsgs, setIncomingChatMsgs] = useState<ChatMessage[]>([]);
+  const [incomingTyping, setIncomingTyping] = useState<{
+    emisor: string;
+    destino: string;
+    typing: boolean;
+    ts: number;
+  } | null>(null);
+  const [incomingReadReceipt, setIncomingReadReceipt] = useState<{
+    conversacion: string;
+    lector: string;
+    ts: number;
+  } | null>(null);
   const [calcOpen, setCalcOpen] = useState(false);
   const [prefsOpen, setPrefsOpen] = useState(false);
+  const [previewPrefs, setPreviewPrefs] = useState<UserPreferences | null>(null);
   const [helpdeskOpen, setHelpdeskOpen] = useState(false);
   const [breakModalOpen, setBreakModalOpen] = useState(false);
   const [breakReason, setBreakReason] = useState('Salida a Comer');
@@ -137,8 +157,9 @@ export default function App() {
     []
   );
 
-  // Apply light/dark theme to <html>
-  const currentTheme = state?.me?.prefs?.tema || 'dark';
+  // Apply light/dark + 10 themes + per-user custom theme + Mexico holiday themes
+  const effectivePrefs = previewPrefs || state?.me?.prefs || {};
+  const currentTheme = effectivePrefs.tema || 'dark';
   useEffect(() => {
     stateRef.current = state;
     currentUserNameRef.current = state?.me?.nombre;
@@ -149,9 +170,33 @@ export default function App() {
     }
   }, [state]);
 
+  const effectiveGlobalUi: GlobalUiConfig = state?.globalUi || DEFAULT_GLOBAL_UI;
+  const effectiveColorTheme = useMemo(
+    () => resolveEffectiveColorTheme(effectivePrefs.color_theme, effectiveGlobalUi),
+    [effectivePrefs.color_theme, effectiveGlobalUi]
+  );
+  const effectiveSeasonalTheme = useMemo(
+    () => resolveEffectiveSeasonalTheme(effectiveGlobalUi),
+    [effectiveGlobalUi]
+  );
+
   useEffect(() => {
-    document.documentElement.classList.toggle('dark', currentTheme !== 'light');
-  }, [currentTheme]);
+    applyThemeToDocument(currentTheme, effectiveColorTheme, effectiveSeasonalTheme, {
+      customTheme: effectivePrefs.custom_theme,
+      forceGlobalColor: Boolean(effectiveGlobalUi.forceGlobalColorTheme && effectiveGlobalUi.globalColorTheme),
+      useSeasonalColors: Boolean(effectivePrefs.usar_colores_festivos),
+      seasonalMode: effectiveGlobalUi.seasonalMode,
+    });
+  }, [
+    currentTheme,
+    effectiveColorTheme,
+    effectiveSeasonalTheme,
+    effectivePrefs.custom_theme,
+    effectivePrefs.usar_colores_festivos,
+    effectiveGlobalUi.forceGlobalColorTheme,
+    effectiveGlobalUi.globalColorTheme,
+    effectiveGlobalUi.seasonalMode,
+  ]);
 
   // Guard active module against company rented activity or user permissions
   useEffect(() => {
@@ -552,6 +597,8 @@ export default function App() {
                   chatSidebar: prev.chatSidebar.map((m) => (m.id === updated.id ? updated : m)),
                 };
               }
+              case 'global_ui_updated':
+                return { ...prev, globalUi: payload as GlobalUiConfig };
               default:
                 return prev;
             }
@@ -563,6 +610,22 @@ export default function App() {
           if (event === 'chat_mensaje_actualizado') {
             const updated = payload as ChatMessage;
             setIncomingChatMsgs((curr) => [...curr.slice(-40), updated]);
+          } else if (event === 'chat_escribiendo') {
+            const info = payload as { emisor: string; destino: string; typing: boolean };
+            if (info?.emisor && info.emisor !== myName) {
+              setIncomingTyping({ ...info, ts: Date.now() });
+            }
+          } else if (event === 'chat_leido') {
+            const info = payload as { conversacion: string; lector: string };
+            if (info?.conversacion) {
+              setIncomingReadReceipt({ ...info, ts: Date.now() });
+            }
+          } else if (event === 'global_ui_updated') {
+            notify(
+              'Apariencia Global Actualizada',
+              'El creador actualizó el dashboard o tema para todas las empresas.',
+              'info'
+            );
           } else if (event === 'chat_ia_creado') {
             const info = payload as { summary?: string; kind?: ToastItem['kind'] };
             if (info?.summary) {
@@ -756,20 +819,40 @@ export default function App() {
   const layoutMode = me.prefs?.layout || 'layout-left';
   const myBreak = state.breaks[me.nombre];
 
-  const desktopLayoutClass =
-    layoutMode === 'layout-right'
-      ? 'lg:flex-row-reverse'
-      : layoutMode === 'layout-bottom'
-      ? 'lg:flex-col-reverse'
-      : 'lg:flex-row';
+  const activeDashLayout = effectiveGlobalUi.dashboardLayout || 'clasico';
+  const isTopMenuDash = activeDashLayout === 'ejecutivo' || activeDashLayout === 'compacto';
+  const isChatDocked = Boolean(me.prefs?.chat_docked);
+  const desktopLayoutClass = isTopMenuDash
+    ? 'lg:flex-col'
+    : layoutMode === 'layout-right'
+    ? 'lg:flex-row-reverse'
+    : layoutMode === 'layout-bottom'
+    ? 'lg:flex-col-reverse'
+    : 'lg:flex-row';
 
   const handleSavePrefs = async (newPrefs: UserPreferences) => {
     const saved = await apiRequest<UserPreferences>('/api/preferences', {
       method: 'POST',
       body: JSON.stringify(newPrefs),
     });
+    setPreviewPrefs(null);
     setState((prev) => (prev ? { ...prev, me: { ...prev.me, prefs: saved } } : prev));
-    notify('Preferencias Guardadas', 'Sonidos y visibilidad de notificaciones actualizados.');
+    notify('Preferencias Guardadas', 'Tu tema y configuración quedaron guardados para todas tus sesiones.');
+  };
+
+  const handleToggleChatDocked = async () => {
+    const nextDocked = !me.prefs?.chat_docked;
+    const nextPrefs: UserPreferences = { ...(me.prefs || {}), chat_docked: nextDocked };
+    setState((prev) => (prev ? { ...prev, me: { ...prev.me, prefs: nextPrefs } } : prev));
+    if (nextDocked) setChatOpen(true);
+    try {
+      await apiRequest<UserPreferences>('/api/preferences', {
+        method: 'POST',
+        body: JSON.stringify(nextPrefs),
+      });
+    } catch {
+      // Keep local preference active if offline
+    }
   };
 
   const handleRequestNotifications = async () => {
@@ -837,7 +920,7 @@ export default function App() {
 
   return (
     <div
-      className={`flex min-h-screen flex-col bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100 ${desktopLayoutClass}`}
+      className={`cistek-app-shell flex min-h-screen flex-col bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100 ${desktopLayoutClass}`}
       style={
         sys.fondo_estacional
           ? {
@@ -857,6 +940,8 @@ export default function App() {
         unreadTotal={unreadTotal}
         notifPermission={notifPermission}
         wakeLockActive={wakeLockActive}
+        dashboardLayout={activeDashLayout}
+        seasonalTheme={effectiveSeasonalTheme}
         onRequestNotifications={handleRequestNotifications}
         onToggleWakeLock={handleToggleWakeLock}
         onOpenChat={() => setChatOpen(true)}
@@ -867,7 +952,24 @@ export default function App() {
         canManageUpdates={canManageUpdates}
       />
 
-      <main className="min-w-0 flex-1 overflow-y-auto px-3 py-4 pb-24 sm:px-6 sm:py-6 lg:pb-8">
+      <div className={isTopMenuDash ? 'flex min-w-0 flex-1 overflow-hidden' : 'contents'}>
+      <main className="cistek-main-canvas min-w-0 flex-1 overflow-y-auto px-3 py-4 pb-24 sm:px-6 sm:py-6 lg:pb-8">
+        {effectiveSeasonalTheme && (
+          <div
+            className="mb-4 overflow-hidden rounded-xl border border-white/20 shadow-sm"
+            style={{ background: effectiveSeasonalTheme.bannerGradient }}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 bg-black/35 px-4 py-2 text-white backdrop-blur-[2px]">
+              <div className="flex items-center gap-2 text-xs font-bold tracking-wide sm:text-sm">
+                <span className="text-base leading-none">{effectiveSeasonalTheme.emoji}</span>
+                <span>{effectiveSeasonalTheme.saludo}</span>
+              </div>
+              <span className="rounded-md bg-white/15 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-white/95">
+                {effectiveSeasonalTheme.nombre} · {effectiveSeasonalTheme.fechas}
+              </span>
+            </div>
+          </div>
+        )}
         <UpdateBanner latestData={latestUpdates} onRefreshCheck={refreshLatestUpdates} />
         {(!isOnline || !serverReachable) && (
           <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-2.5 text-xs font-semibold text-amber-700 dark:text-amber-300">
@@ -913,10 +1015,14 @@ export default function App() {
             username={me.nombre}
             role={me.role}
             users={state.usuarios}
+            onlineUsers={state.onlineUsers}
             alertas={state.alertas}
             botones={state.botones}
             notas={me.notas || []}
+            tareasCal={state.tareasCal}
             prefs={me.prefs || {}}
+            dashboardLayout={effectiveGlobalUi.dashboardLayout}
+            onSelectModule={setActiveModule}
             onLocalAlertAdd={(al) =>
               setState((prev) => (prev ? { ...prev, alertas: [...prev.alertas, al] } : prev))
             }
@@ -1039,6 +1145,10 @@ export default function App() {
             user={me}
             sys={sys}
             auditoria={state.auditoria}
+            globalUi={effectiveGlobalUi}
+            onGlobalUiUpdated={(cfg) =>
+              setState((prev) => (prev ? { ...prev, globalUi: cfg } : prev))
+            }
             onSavePrefs={handleSavePrefs}
             onCompanyUpdated={(partial) =>
               setState((prev) =>
@@ -1057,6 +1167,62 @@ export default function App() {
         )}
       </main>
 
+      {/* DOCKED ALWAYS-VISIBLE CHAT (Desktop lg+) */}
+      {isChatDocked && (
+        <div className="hidden lg:flex lg:shrink-0">
+          <ChatPanel
+            open
+            docked
+            dashboardLayout={activeDashLayout}
+            chatStyle={effectivePrefs.chat_style || 'moderno'}
+            companyId={company.id}
+            currentUser={me.nombre}
+            currentRole={me.role}
+            users={state.usuarios}
+            onlineUsers={state.onlineUsers}
+            chatSidebar={state.chatSidebar}
+            noLeidos={state.noLeidos}
+            activeChat={activeChat || 'GENERAL'}
+            chatFontSize={me.prefs?.chat_size || 13}
+            incomingMessages={incomingChatMsgs}
+            incomingTyping={incomingTyping}
+            incomingReadReceipt={incomingReadReceipt}
+            onToggleDock={() => void handleToggleChatDocked()}
+            onSendTyping={(destino, typing) => {
+              try {
+                if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+                  wsRef.current.send(JSON.stringify({ event: 'typing', destino, typing }));
+                }
+              } catch {
+                // Ignore transient socket error
+              }
+            }}
+            gymOnlyMode={Boolean(
+              me.modulos?.gimnasio_cliente ||
+                (me.role !== 'admin' &&
+                  me.role !== 'creador' &&
+                  me.modulos?.gimnasio_coach &&
+                  !me.modulos?.punto_venta &&
+                  !me.modulos?.restaurante &&
+                  !me.modulos?.contabilidad) ||
+                (company.id !== 'master' &&
+                  (company.modulos?.gimnasio || company.renta?.gimnasio?.activa) &&
+                  !company.modulos?.punto_venta &&
+                  !company.modulos?.restaurante)
+            )}
+            onClose={() => void handleToggleChatDocked()}
+            onSelectChat={setActiveChat}
+            onClearUnread={(conv) =>
+              setState((prev) =>
+                prev ? { ...prev, noLeidos: { ...prev.noLeidos, [conv]: 0 } } : prev
+              )
+            }
+            notify={notify}
+          />
+        </div>
+      )}
+      </div>
+
       {/* FLOATING TOOLS (PC & ANDROID) */}
       <div className="fixed bottom-20 right-4 z-40 flex flex-col gap-2.5 lg:bottom-5 lg:right-5 lg:gap-3">
         <button
@@ -1067,19 +1233,21 @@ export default function App() {
         >
           <Calculator className="h-5 w-5 lg:h-6 lg:w-6" />
         </button>
-        <button
-          type="button"
-          onClick={() => setChatOpen(true)}
-          aria-label="Abrir Mensajería"
-          className="relative hidden h-12 w-12 items-center justify-center rounded-2xl bg-blue-600 text-white shadow-lg hover:bg-blue-700 lg:flex lg:h-[54px] lg:w-[54px] lg:rounded-full"
-        >
-          <MessageSquare className="h-5 w-5 lg:h-6 lg:w-6" />
-          {unreadTotal > 0 && (
-            <span className="absolute -right-1 -top-1 rounded-full bg-red-600 px-1.5 text-[10px] font-bold text-white tabular-nums">
-              {unreadTotal}
-            </span>
-          )}
-        </button>
+        {!isChatDocked && (
+          <button
+            type="button"
+            onClick={() => setChatOpen(true)}
+            aria-label="Abrir Mensajería"
+            className="relative hidden h-12 w-12 items-center justify-center rounded-2xl bg-blue-600 text-white shadow-lg hover:bg-blue-700 lg:flex lg:h-[54px] lg:w-[54px] lg:rounded-full"
+          >
+            <MessageSquare className="h-5 w-5 lg:h-6 lg:w-6" />
+            {unreadTotal > 0 && (
+              <span className="absolute -right-1 -top-1 rounded-full bg-red-600 px-1.5 text-[10px] font-bold text-white tabular-nums">
+                {unreadTotal}
+              </span>
+            )}
+          </button>
+        )}
       </div>
 
       {/* VISIBLE PERSISTENT NOTIFICATION BANNER STACK (WINDOWS & ANDROID) */}
@@ -1129,10 +1297,21 @@ export default function App() {
         company={company}
         username={me.nombre}
         role={me.role}
+        globalUi={effectiveGlobalUi}
+        onPreviewPrefs={(next) => setPreviewPrefs(next)}
         onSave={handleSavePrefs}
         onBackupRestored={() => void loadBootstrap()}
         notify={(title, msg) => notify(title, msg)}
-        onClose={() => setPrefsOpen(false)}
+        onClose={() => {
+          setPreviewPrefs(null);
+          setPrefsOpen(false);
+        }}
+      />
+
+      <FirstRunTailscaleModal
+        company={company}
+        userRole={me.role}
+        onNotify={(title, msg) => notify(title, msg)}
       />
 
       <HelpdeskModal
@@ -1150,7 +1329,10 @@ export default function App() {
       />
 
       <ChatPanel
-        open={chatOpen}
+        open={chatOpen && !isChatDocked}
+        docked={false}
+        dashboardLayout={activeDashLayout}
+        chatStyle={effectivePrefs.chat_style || 'moderno'}
         companyId={company.id}
         currentUser={me.nombre}
         currentRole={me.role}
@@ -1161,6 +1343,18 @@ export default function App() {
         activeChat={activeChat}
         chatFontSize={me.prefs?.chat_size || 13}
         incomingMessages={incomingChatMsgs}
+        incomingTyping={incomingTyping}
+        incomingReadReceipt={incomingReadReceipt}
+        onToggleDock={() => void handleToggleChatDocked()}
+        onSendTyping={(destino, typing) => {
+          try {
+            if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+              wsRef.current.send(JSON.stringify({ event: 'typing', destino, typing }));
+            }
+          } catch {
+            // Ignore transient socket error
+          }
+        }}
         gymOnlyMode={Boolean(
           me.modulos?.gimnasio_cliente ||
             (me.role !== 'admin' &&

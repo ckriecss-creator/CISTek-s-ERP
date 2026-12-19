@@ -23,7 +23,14 @@ import {
   X,
 } from 'lucide-react';
 import { buildUploadUrl } from '../lib/api';
-import type { ModuleKey, PublicCompany, PublicUser, SystemConfig } from '../types/erp';
+import type { SeasonalThemeDef } from '../lib/themes';
+import type {
+  DashboardLayoutId,
+  ModuleKey,
+  PublicCompany,
+  PublicUser,
+  SystemConfig,
+} from '../types/erp';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface NavItemDef {
@@ -44,6 +51,8 @@ interface SidebarNavProps {
   unreadTotal: number;
   notifPermission: NotificationPermission | 'unsupported';
   wakeLockActive: boolean;
+  dashboardLayout?: DashboardLayoutId;
+  seasonalTheme?: SeasonalThemeDef | null;
   onRequestNotifications: () => void;
   onToggleWakeLock: () => void;
   onOpenChat: () => void;
@@ -69,6 +78,8 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
   unreadTotal,
   notifPermission,
   wakeLockActive,
+  dashboardLayout = 'clasico',
+  seasonalTheme = null,
   onRequestNotifications,
   onToggleWakeLock,
   onOpenChat,
@@ -255,7 +266,20 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
   const dateStr = `${DAYS[now.getDay()]} ${now.getDate()} ${MONTHS[now.getMonth()]}`;
 
   const layoutMode = user.prefs?.layout || 'layout-left';
-  const isBottomDesktop = layoutMode === 'layout-bottom';
+  const isTopBarDash = dashboardLayout === 'ejecutivo' || dashboardLayout === 'compacto';
+  const isBottomDesktop = !isTopBarDash && layoutMode === 'layout-bottom';
+  const isCompactRail = dashboardLayout === 'comando' || collapsed;
+  const isFloatingBento = dashboardLayout === 'tarjetas';
+  const isOperativoDash = dashboardLayout === 'operativo';
+  const isAnaliticoDash = dashboardLayout === 'analitico';
+
+  const seasonalStripeEl = seasonalTheme ? (
+    <div
+      className="h-1 w-full shrink-0"
+      style={{ background: seasonalTheme.bannerGradient }}
+      aria-hidden="true"
+    />
+  ) : null;
 
   const renderDesktopNavBtn = (
     key: ModuleKey,
@@ -264,22 +288,32 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
     colorClass: string
   ) => {
     const active = activeModule === key;
+    const shapeCls = isFloatingBento
+      ? 'rounded-2xl'
+      : isOperativoDash
+      ? 'min-h-[48px] rounded-xl text-sm'
+      : isAnaliticoDash
+      ? 'rounded-r-lg rounded-l-none border-l-4'
+      : 'rounded-lg';
+    const activeCls = isAnaliticoDash
+      ? active
+        ? 'border-blue-600 bg-blue-500/15 text-blue-600 dark:text-blue-400'
+        : `border-transparent ${colorClass} hover:bg-blue-500/10`
+      : active
+      ? 'bg-blue-600 text-white shadow-sm'
+      : `${colorClass} hover:bg-blue-600 hover:text-white`;
     return (
       <button
         key={key}
         type="button"
         title={label}
         onClick={() => handleSelect(key)}
-        className={`mx-2.5 flex min-h-[40px] w-[calc(100%-1.25rem)] items-center gap-3.5 rounded-lg px-4 py-2 text-[13px] font-bold transition-colors ${
-          collapsed ? 'justify-center px-0' : ''
-        } ${
-          active
-            ? 'bg-blue-600 text-white'
-            : `${colorClass} hover:bg-blue-600 hover:text-white`
-        }`}
+        className={`mx-2.5 flex min-h-[40px] w-[calc(100%-1.25rem)] items-center gap-3.5 px-4 py-2 text-[13px] font-bold transition-all ${
+          isCompactRail ? 'justify-center px-0' : ''
+        } ${shapeCls} ${activeCls}`}
       >
-        <Icon className="h-4 w-4 shrink-0" />
-        {!collapsed && <span className="truncate">{label}</span>}
+        <Icon className={isOperativoDash ? 'h-5 w-5 shrink-0' : 'h-4 w-4 shrink-0'} />
+        {!isCompactRail && <span className="truncate">{label}</span>}
       </button>
     );
   };
@@ -287,9 +321,11 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
   return (
     <>
       {/* ==================================================
-          MOBILE TOP BAR (Android/Smartphone) — PRESERVED
+          MOBILE TOP BAR (Android/Smartphone) — THEMED
           ================================================== */}
-      <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-slate-200 bg-white/95 px-3 backdrop-blur-md dark:border-slate-800 dark:bg-slate-900/95 lg:hidden">
+      <header className="cistek-panel-menu sticky top-0 z-30 flex flex-col border-b border-slate-200 backdrop-blur-md dark:border-white/10 lg:hidden">
+        {seasonalStripeEl}
+        <div className="flex h-14 items-center justify-between px-3">
         <div className="flex min-w-0 items-center gap-2.5">
           <button
             type="button"
@@ -346,6 +382,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
             )}
           </button>
         </div>
+        </div>
       </header>
 
       {/* MOBILE DRAWER OVERLAY */}
@@ -355,7 +392,8 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
             className="fixed inset-0 bg-black/50 backdrop-blur-xs"
             onClick={() => setMobileDrawerOpen(false)}
           />
-          <div className="relative z-10 flex h-full w-72 max-w-[85vw] flex-col border-r border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+          <div className="cistek-panel-menu relative z-10 flex h-full w-72 max-w-[85vw] flex-col border-r border-slate-200 dark:border-white/10">
+            {seasonalStripeEl}
             <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3 dark:border-slate-800">
               <div className="min-w-0">
                 <div className="truncate text-sm font-bold text-slate-900 dark:text-white">
@@ -473,7 +511,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
       )}
 
       {/* MOBILE BOTTOM TAB BAR (Thumb-Zone Ergonomics) */}
-      <nav className="fixed bottom-0 left-0 right-0 z-30 grid h-16 grid-cols-5 border-t border-slate-200 bg-white/95 pb-safe backdrop-blur-md dark:border-slate-800 dark:bg-slate-900/95 lg:hidden">
+      <nav className="cistek-panel-menu fixed bottom-0 left-0 right-0 z-30 grid h-16 grid-cols-5 border-t border-slate-200 pb-safe backdrop-blur-md dark:border-white/10 lg:hidden">
         {mobilePrimaryTabs.map((item) => {
           const Icon = item.icon;
           const active = activeModule === item.key;
@@ -502,10 +540,110 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
       </nav>
 
       {/* ==================================================
-          ORIGINAL PC DESKTOP SIDEBAR / BOTTOM BAR (lg and up)
+          PC DESKTOP MENU PANEL — ADAPTED TO DASHBOARD & THEME
           ================================================== */}
-      {isBottomDesktop ? (
-        <aside className="hidden h-[75px] w-full shrink-0 items-center justify-between gap-4 border-t border-slate-200 bg-white px-4 dark:border-white/10 dark:bg-[#111827] lg:flex">
+      {isTopBarDash ? (
+        <header className="cistek-panel-menu sticky top-0 z-30 hidden w-full shrink-0 flex-col border-b border-slate-200 shadow-xs dark:border-white/10 lg:flex">
+          {seasonalStripeEl}
+          <div
+            className={`flex items-center justify-between gap-3 px-4 ${
+              dashboardLayout === 'compacto' ? 'h-12' : 'h-16'
+            }`}
+          >
+            {/* Brand */}
+            <div className="flex shrink-0 items-center gap-2.5">
+              <img
+                src={sys.logo ? buildUploadUrl(company.id, sys.logo) : '/cistek-logo.png'}
+                alt={company.nombre}
+                className={`rounded-xl object-cover shadow-xs ${
+                  dashboardLayout === 'compacto' ? 'h-8 w-8' : 'h-10 w-10'
+                }`}
+                referrerPolicy="no-referrer"
+              />
+              <div className="min-w-0 leading-tight">
+                <div className="max-w-[160px] truncate text-xs font-bold text-slate-900 dark:text-white">
+                  {company.nombre}
+                </div>
+                {dashboardLayout !== 'compacto' && (
+                  <div className="truncate text-[10px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    {user.nombre} · {user.role}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Horizontal Nav */}
+            <nav className="flex min-w-0 flex-1 items-center justify-center gap-1 overflow-x-auto px-2">
+              {navItems.map((item) => {
+                const Icon = item.icon;
+                const active = activeModule === item.key;
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    onClick={() => handleSelect(item.key)}
+                    title={item.label}
+                    className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap font-bold transition-all ${
+                      dashboardLayout === 'compacto'
+                        ? 'h-8 rounded-lg px-2.5 text-[11px]'
+                        : 'h-10 rounded-xl px-3.5 text-xs'
+                    } ${
+                      active
+                        ? 'bg-blue-600 text-white shadow-xs'
+                        : 'text-slate-600 hover:bg-blue-500/10 hover:text-blue-600 dark:text-slate-300 dark:hover:text-white'
+                    }`}
+                  >
+                    <Icon className="h-3.5 w-3.5 shrink-0" />
+                    <span>{item.shortLabel}</span>
+                  </button>
+                );
+              })}
+            </nav>
+
+            {/* Right Utility Controls */}
+            <div className="flex shrink-0 items-center gap-1.5">
+              <button
+                type="button"
+                onClick={onOpenPreferences}
+                title="Temas y Preferencias"
+                className="flex h-9 w-9 items-center justify-center rounded-xl text-purple-500 hover:bg-purple-500/10 dark:text-purple-400"
+              >
+                <Paintbrush className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                onClick={onOpenHelpdesk}
+                title="Soporte HelpDesk"
+                className="flex h-9 w-9 items-center justify-center rounded-xl text-teal-600 hover:bg-teal-500/10 dark:text-teal-400"
+              >
+                <Headset className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                onClick={onOpenBreak}
+                title="Tomar Break"
+                className="flex h-9 w-9 items-center justify-center rounded-xl text-amber-500 hover:bg-amber-500/10"
+              >
+                <Coffee className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                onClick={onLogout}
+                title="Cerrar Sesión"
+                className={`flex items-center gap-1.5 rounded-xl bg-red-600 font-bold text-white hover:bg-red-700 ${
+                  dashboardLayout === 'compacto' ? 'h-8 px-2.5 text-[11px]' : 'h-9 px-3 text-xs'
+                }`}
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                {dashboardLayout !== 'compacto' && <span>Salida</span>}
+              </button>
+            </div>
+          </div>
+        </header>
+      ) : isBottomDesktop ? (
+        <aside className="cistek-panel-menu hidden w-full shrink-0 flex-col border-t border-slate-200 dark:border-white/10 lg:flex">
+          {seasonalStripeEl}
+          <div className="flex h-[75px] w-full items-center justify-between gap-4 px-4">
           <div className="flex items-center gap-2 overflow-x-auto">
             {navItems.map((item) => {
               const Icon = item.icon;
@@ -554,21 +692,35 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
               <span>Salida</span>
             </button>
           </div>
+          </div>
         </aside>
       ) : (
         <aside
-          className={`relative hidden h-screen shrink-0 flex-col border-slate-200 bg-white transition-all duration-300 dark:border-white/10 dark:bg-[#111827] lg:flex ${
-            layoutMode === 'layout-right' ? 'border-l' : 'border-r'
-          } ${collapsed ? 'w-20' : 'w-[250px]'}`}
+          className={`cistek-panel-menu relative hidden shrink-0 flex-col overflow-hidden border-slate-200 transition-all duration-300 dark:border-white/10 lg:flex ${
+            isFloatingBento
+              ? 'm-3 h-[calc(100vh-1.5rem)] rounded-3xl border shadow-lg'
+              : `h-screen ${layoutMode === 'layout-right' ? 'border-l' : 'border-r'}`
+          } ${
+            dashboardLayout === 'comando'
+              ? 'w-[84px]'
+              : collapsed
+              ? 'w-20'
+              : isAnaliticoDash
+              ? 'w-[260px]'
+              : 'w-[250px]'
+          }`}
         >
+          {seasonalStripeEl}
           {/* Classic edge collapse bar */}
-          <div
-            onClick={() => setCollapsed((c) => !c)}
-            title="Contraer/Expandir Menú"
-            className={`absolute top-0 z-20 h-full w-1.5 cursor-pointer bg-slate-400/15 opacity-0 transition-all hover:bg-blue-500 hover:opacity-100 ${
-              layoutMode === 'layout-right' ? 'left-0' : 'right-0'
-            }`}
-          />
+          {dashboardLayout !== 'comando' && (
+            <div
+              onClick={() => setCollapsed((c) => !c)}
+              title="Contraer/Expandir Menú"
+              className={`absolute top-0 z-20 h-full w-1.5 cursor-pointer bg-slate-400/15 opacity-0 transition-all hover:bg-blue-500 hover:opacity-100 ${
+                layoutMode === 'layout-right' ? 'left-0' : 'right-0'
+              }`}
+            />
+          )}
 
           {/* .nav-top */}
           <div className="shrink-0 border-b border-slate-200 px-3 pt-6 pb-4 dark:border-white/10">
@@ -578,7 +730,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
                   src={buildUploadUrl(company.id, sys.logo)}
                   alt={company.nombre}
                   className={`rounded-xl object-contain drop-shadow-xs ${
-                    collapsed ? 'h-11 w-11' : 'h-16 w-16'
+                    isCompactRail ? 'h-11 w-11' : 'h-16 w-16'
                   }`}
                   referrerPolicy="no-referrer"
                 />
@@ -592,15 +744,21 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
                     src="/cistek-logo.png"
                     alt="CISTek's ERP"
                     className={`rounded-xl object-cover shadow-sm transition-all ${
-                      collapsed ? 'h-11 w-11' : 'h-20 w-20'
+                      isCompactRail ? 'h-11 w-11' : 'h-20 w-20'
                     }`}
                   />
                 </button>
               )}
             </div>
 
+            {dashboardLayout === 'comando' && (
+              <div className="mb-1 flex items-center justify-center">
+                <span className="inline-flex h-2.5 w-2.5 animate-pulse rounded-full bg-emerald-500" title="En Vivo" />
+              </div>
+            )}
+
             {/* Compact sidebar clock shown when not on Inicio & not collapsed (matching original) */}
-            {activeModule !== 'inicio' && !collapsed && (
+            {activeModule !== 'inicio' && !isCompactRail && (
               <div className="mb-3 rounded-lg border border-slate-200 bg-slate-100/70 p-2.5 text-center dark:border-white/10 dark:bg-white/5">
                 <div className="text-[10px] font-medium uppercase text-slate-500 dark:text-slate-400">
                   {dateStr}
@@ -621,7 +779,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
             )}
 
             {/* User info box */}
-            {!collapsed && (
+            {!isCompactRail && (
               <div className="text-center">
                 <div className="truncate text-base font-bold text-amber-500 dark:text-yellow-400">
                   {user.nombre}
@@ -650,12 +808,12 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
               type="button"
               title="Personalizar UI"
               onClick={onOpenPreferences}
-              className={`mx-2.5 flex min-h-[40px] w-[calc(100%-1.25rem)] items-center gap-3.5 rounded-lg px-4 py-2 text-[13px] font-bold text-purple-500 transition-colors hover:bg-blue-600 hover:text-white dark:text-purple-400 ${
-                collapsed ? 'justify-center px-0' : ''
-              }`}
+              className={`mx-2.5 flex min-h-[40px] w-[calc(100%-1.25rem)] items-center gap-3.5 px-4 py-2 text-[13px] font-bold text-purple-500 transition-colors hover:bg-blue-600 hover:text-white dark:text-purple-400 ${
+                isFloatingBento ? 'rounded-2xl' : 'rounded-lg'
+              } ${isCompactRail ? 'justify-center px-0' : ''}`}
             >
               <Paintbrush className="h-4 w-4 shrink-0" />
-              {!collapsed && <span className="truncate">Personalizar UI</span>}
+              {!isCompactRail && <span className="truncate">Personalizar UI</span>}
             </button>
 
             <div className="my-2 border-b border-slate-200 dark:border-white/10" />
@@ -682,12 +840,12 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
               type="button"
               title="Soporte HelpDesk"
               onClick={onOpenHelpdesk}
-              className={`mx-2.5 flex min-h-[40px] w-[calc(100%-1.25rem)] items-center gap-3.5 rounded-lg px-4 py-2 text-[13px] font-bold text-teal-600 transition-colors hover:bg-blue-600 hover:text-white dark:text-teal-400 ${
-                collapsed ? 'justify-center px-0' : ''
-              }`}
+              className={`mx-2.5 flex min-h-[40px] w-[calc(100%-1.25rem)] items-center gap-3.5 px-4 py-2 text-[13px] font-bold text-teal-600 transition-colors hover:bg-blue-600 hover:text-white dark:text-teal-400 ${
+                isFloatingBento ? 'rounded-2xl' : 'rounded-lg'
+              } ${isCompactRail ? 'justify-center px-0' : ''}`}
             >
               <Headset className="h-4 w-4 shrink-0" />
-              {!collapsed && (
+              {!isCompactRail && (
                 <span className="truncate">
                   {company.id === 'master' ? 'Bandeja HelpDesk' : 'Soporte CISTek'}
                 </span>
@@ -697,26 +855,28 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
 
           {/* .nav-footer */}
           <div className="shrink-0 space-y-2 border-t border-slate-200 p-3 dark:border-white/10">
-            {!collapsed && <PWAInstallButton />}
+            {!isCompactRail && <PWAInstallButton />}
             <button
               type="button"
               title="Tomar Break"
               onClick={onOpenBreak}
-              className={`flex min-h-[40px] w-full items-center gap-3 rounded-lg px-3 text-[13px] font-bold text-amber-500 transition-colors hover:bg-amber-500/10 ${
-                collapsed ? 'justify-center' : ''
-              }`}
+              className={`flex min-h-[40px] w-full items-center gap-3 px-3 text-[13px] font-bold text-amber-500 transition-colors hover:bg-amber-500/10 ${
+                isFloatingBento ? 'rounded-2xl' : 'rounded-lg'
+              } ${isCompactRail ? 'justify-center' : ''}`}
             >
               <Coffee className="h-4 w-4 shrink-0" />
-              {!collapsed && <span>Break</span>}
+              {!isCompactRail && <span>Break</span>}
             </button>
             <button
               type="button"
               title="Cerrar Sesión"
               onClick={onLogout}
-              className="flex min-h-[42px] w-full items-center justify-center gap-2 rounded-lg bg-red-600 px-3 text-sm font-bold text-white transition-colors hover:bg-red-700"
+              className={`flex min-h-[42px] w-full items-center justify-center gap-2 bg-red-600 px-3 text-sm font-bold text-white transition-colors hover:bg-red-700 ${
+                isFloatingBento ? 'rounded-2xl' : 'rounded-lg'
+              }`}
             >
               <LogOut className="h-4 w-4 shrink-0" />
-              {!collapsed && <span>Salida</span>}
+              {!isCompactRail && <span>Salida</span>}
             </button>
           </div>
         </aside>
