@@ -1107,6 +1107,7 @@ export default function App() {
             events={state.tareasCal}
             users={state.usuarios}
             prefs={me.prefs || {}}
+            onSavePrefs={handleSavePrefs}
             onLocalEventAdd={(ev) =>
               setState((prev) => (prev ? { ...prev, tareasCal: [...prev.tareasCal, ev] } : prev))
             }

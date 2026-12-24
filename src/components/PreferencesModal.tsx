@@ -52,6 +52,13 @@ import {
   COLOR_THEMES,
   resolveEffectiveSeasonalTheme,
 } from '../lib/themes';
+import {
+  CALENDAR_THEME_OPTIONS,
+  readStoredCalendarTheme,
+  readStoredShowHolidays,
+  saveLocalCalendarPrefs,
+  type CalendarThemeId,
+} from '../lib/calendarThemes';
 import type {
   ColorThemeId,
   CustomSoundEntry,
@@ -134,6 +141,14 @@ export const PreferencesModal: React.FC<PreferencesModalProps> = ({
   const [chatSound, setChatSound] = useState<string>(prefs.chat_sound || DEFAULT_CHAT_SOUND_ID);
   const [customSounds, setCustomSounds] = useState<Record<string, CustomSoundEntry>>(
     prefs.custom_sounds || {}
+  );
+  const [calendarTheme, setCalendarTheme] = useState<CalendarThemeId>(
+    (prefs.calendar_theme as CalendarThemeId) || readStoredCalendarTheme()
+  );
+  const [calendarShowHolidays, setCalendarShowHolidays] = useState<boolean>(
+    typeof prefs.calendar_show_holidays === 'boolean'
+      ? prefs.calendar_show_holidays
+      : readStoredShowHolidays()
   );
   const [soundError, setSoundError] = useState('');
 
@@ -567,6 +582,8 @@ export const PreferencesModal: React.FC<PreferencesModalProps> = ({
       calendar_sound: calendarSound,
       chat_sound: chatSound,
       custom_sounds: customSounds,
+      calendar_theme: calendarTheme,
+      calendar_show_holidays: calendarShowHolidays,
       ...patch,
     });
   };
@@ -575,6 +592,7 @@ export const PreferencesModal: React.FC<PreferencesModalProps> = ({
     e.preventDefault();
     setSaving(true);
     try {
+      saveLocalCalendarPrefs(calendarTheme, calendarShowHolidays);
       await onSave({
         ...prefs,
         tema,
@@ -591,6 +609,8 @@ export const PreferencesModal: React.FC<PreferencesModalProps> = ({
         calendar_sound: calendarSound,
         chat_sound: chatSound,
         custom_sounds: customSounds,
+        calendar_theme: calendarTheme,
+        calendar_show_holidays: calendarShowHolidays,
       });
       onClose();
     } finally {
@@ -980,6 +1000,50 @@ export const PreferencesModal: React.FC<PreferencesModalProps> = ({
               setCalendarSound
             )}
             {renderSoundRow('Sonido para Mensajes y Chat', 'chat', chatSound, setChatSound)}
+          </div>
+
+          {/* ESTÉTICA DEL CALENDARIO */}
+          <div className="space-y-2.5 border-t border-slate-200 pt-4 dark:border-slate-800">
+            <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+              Estética del Calendario (Estaciones y Fechas de México)
+            </h3>
+            <div className="space-y-2">
+              <label className="block text-xs font-medium text-slate-600 dark:text-slate-300">
+                Estilo visual por usuario
+              </label>
+              <select
+                value={calendarTheme}
+                onChange={(e) => {
+                  const val = e.target.value as CalendarThemeId;
+                  setCalendarTheme(val);
+                  saveLocalCalendarPrefs(val, calendarShowHolidays);
+                  emitPreview({ calendar_theme: val });
+                }}
+                className="min-h-[42px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs dark:border-slate-700 dark:bg-slate-950"
+              >
+                {CALENDAR_THEME_OPTIONS.map((opt) => (
+                  <option key={opt.id} value={opt.id}>
+                    {opt.emoji} {opt.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <label className="flex cursor-pointer items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs dark:border-slate-700 dark:bg-slate-950">
+              <span className="font-medium text-slate-700 dark:text-slate-200">
+                Mostrar fechas importantes de México y estaciones
+              </span>
+              <input
+                type="checkbox"
+                checked={calendarShowHolidays}
+                onChange={(e) => {
+                  const checked = e.target.checked;
+                  setCalendarShowHolidays(checked);
+                  saveLocalCalendarPrefs(calendarTheme, checked);
+                  emitPreview({ calendar_show_holidays: checked });
+                }}
+                className="h-4 w-4 rounded accent-blue-600"
+              />
+            </label>
           </div>
 
           {/* SINCRONIZACIÓN MULTI-DISPOSITIVO + TAILSCALE */}

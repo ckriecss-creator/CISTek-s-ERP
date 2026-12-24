@@ -117,6 +117,8 @@ export interface UserPreferences {
   calendar_sound?: string; // catalog id or 'custom:calendar'
   chat_sound?: string; // catalog id or 'custom:chat'
   custom_sounds?: Record<string, CustomSoundEntry>;
+  calendar_theme?: string; // 'auto' or aesthetic theme id
+  calendar_show_holidays?: boolean;
 }
 
 export interface PostItNote {

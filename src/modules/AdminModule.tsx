@@ -27,6 +27,7 @@ import {
 import { apiRequest, buildUploadUrl, uploadFile } from '../lib/api';
 import { syncSubscriptionToCloud } from '../lib/cloudMirror';
 import { TailscaleConfigSection } from '../components/TailscaleConfigSection';
+import { ServerPromoteSection } from '../components/ServerPromoteSection';
 import {
   DEFAULT_ALERT_SOUND_ID,
   DEFAULT_CALENDAR_SOUND_ID,
@@ -1456,8 +1457,9 @@ export const AdminModule: React.FC<AdminModuleProps> = ({
       </section>
 
       {/* ==========================================
-          2b. TAILSCALE, IP MANUAL Y QR (PC / ANDROID)
+          2b. SERVIDOR PRINCIPAL, TAILSCALE, IP MANUAL Y QR (PC / ANDROID)
           ========================================== */}
+      <ServerPromoteSection company={company} notify={notify} />
       <TailscaleConfigSection company={company} notify={notify} />
 
       {/* ==========================================

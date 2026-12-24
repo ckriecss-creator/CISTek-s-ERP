@@ -2742,7 +2742,17 @@ app.post('/api/preferences', requireUserAuth, (req: AuthedRequest, res) => {
     res.status(404).json({ error: 'Usuario no encontrado' });
     return;
   }
-  user.prefs = { ...(user.prefs || {}), ...(req.body as UserRecord['prefs']) };
+  const incoming = (req.body || {}) as Record<string, unknown>;
+  const safePatch: Partial<NonNullable<UserRecord['prefs']>> = {
+    ...(incoming as UserRecord['prefs']),
+  };
+  if ('calendar_theme' in incoming && typeof incoming.calendar_theme === 'string') {
+    safePatch.calendar_theme = incoming.calendar_theme.replace(/[^a-z0-9_]/gi, '').slice(0, 40) || 'auto';
+  }
+  if ('calendar_show_holidays' in incoming) {
+    safePatch.calendar_show_holidays = Boolean(incoming.calendar_show_holidays);
+  }
+  user.prefs = { ...(user.prefs || {}), ...safePatch };
   saveUser(companyId, user);
   broadcastToUser(companyId, username, 'prefs_actualizadas', user.prefs);
   res.json(user.prefs);
@@ -2799,6 +2809,7 @@ const BACKUP_SECTION_FILES = new Set<string>([
   'chat_logs/memoria.json',
   'config/alertas.json',
   'config/almacen.json',
+  'config/bascula.json',
   'config/botones.json',
   'config/clientes.json',
   'config/compras.json',
@@ -2813,10 +2824,12 @@ const BACKUP_SECTION_FILES = new Set<string>([
   'logs/auditoria.json',
   'logs/breaks.json',
   'logs/caja.json',
+  'logs/cfdi_requests.json',
   'logs/contabilidad.json',
   'logs/cotizaciones.json',
   'logs/cuentas_clientes.json',
   'logs/cuentas_empleados.json',
+  'logs/pedidos_pos.json',
   'logs/restaurante_historial.json',
   'logs/restaurante_mesas.json',
   'logs/restaurante_pedidos.json',
@@ -3300,6 +3313,26 @@ app.get('/api/backup/export', requireAdmin, (req: AuthedRequest, res) => {
     }
   }
 
+  const uploadsDir = getCompanyUploadsDir(companyId);
+  const uploads: Array<{ filename: string; size: number; url: string }> = [];
+  let uploadsTotalBytes = 0;
+  try {
+    const entries = fs.readdirSync(uploadsDir, { withFileTypes: true });
+    for (const entry of entries) {
+      if (!entry.isFile() || entry.isSymbolicLink()) continue;
+      const safeName = path.basename(entry.name);
+      const stat = fs.statSync(resolveInside(uploadsDir, safeName));
+      uploads.push({
+        filename: safeName,
+        size: stat.size,
+        url: `/api/uploads/${encodeURIComponent(companyId)}/${encodeURIComponent(safeName)}`,
+      });
+      uploadsTotalBytes += stat.size;
+    }
+  } catch {
+    // Ignore unreadable uploads directory
+  }
+
   res.json({
     ok: true,
     format: 'cistek-backup-v1',
@@ -3310,7 +3343,8 @@ app.get('/api/backup/export', requireAdmin, (req: AuthedRequest, res) => {
     company: comp,
     users,
     files,
-    stats: { fileCount, totalRecords },
+    uploads,
+    stats: { fileCount, totalRecords, uploadsCount: uploads.length, uploadsTotalBytes },
   });
 });
 
@@ -3447,6 +3481,399 @@ app.post('/api/backup/restore', requireAdmin, (req: AuthedRequest, res) => {
     restoredFiles,
     restoredUsers,
     preRestoreBackup: preRestoreName,
+  });
+});
+
+function getLocalNetworkUrls(): { port: number; lanUrls: string[]; tailscaleUrls: string[] } {
+  const nets = os.networkInterfaces();
+  const port = Number(process.env.PORT || 3000);
+  const lanUrls: string[] = [];
+  const tailscaleUrls: string[] = [];
+  for (const name of Object.keys(nets)) {
+    for (const net of nets[name] || []) {
+      if (net.family === 'IPv4' && !net.internal && !net.address.startsWith('169.254.')) {
+        const url = `http://${net.address}:${port}`;
+        const m = net.address.match(/^(\d{1,3})\.(\d{1,3})\./);
+        const isTs =
+          Boolean(m && Number(m[1]) === 100 && Number(m[2]) >= 64 && Number(m[2]) <= 127) ||
+          /tailscale/i.test(name);
+        if (isTs) {
+          if (!tailscaleUrls.includes(url)) tailscaleUrls.push(url);
+        } else {
+          if (!lanUrls.includes(url)) lanUrls.push(url);
+        }
+      }
+    }
+  }
+  return { port, lanUrls, tailscaleUrls };
+}
+
+function validateRemoteServerUrl(raw: string): URL {
+  const trimmed = String(raw || '').trim().replace(/\/+$/, '');
+  if (!trimmed) {
+    throw new Error('Debes indicar la dirección del servidor de origen.');
+  }
+  const withProto = /^https?:\/\//i.test(trimmed) ? trimmed : `http://${trimmed}`;
+  let parsed: URL;
+  try {
+    parsed = new URL(withProto);
+  } catch {
+    throw new Error('La dirección del servidor de origen no es válida.');
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error('Solo se permiten direcciones HTTP o HTTPS.');
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (
+    host === '169.254.169.254' ||
+    host === 'metadata.google.internal' ||
+    host === 'metadata.goog' ||
+    host === '0.0.0.0' ||
+    host.startsWith('169.254.')
+  ) {
+    throw new Error('Dirección no permitida por seguridad.');
+  }
+  return parsed;
+}
+
+app.get('/api/server/status', requireUserAuth, (req: AuthedRequest, res) => {
+  const companyId = req.auth!.companyId;
+  const companies = loadCompanies();
+  const comp = companies.find((c) => c.id === companyId) || null;
+  const netInfo = getLocalNetworkUrls();
+  const uploadsDir = getCompanyUploadsDir(companyId);
+  let uploadsCount = 0;
+  let uploadsSizeBytes = 0;
+  try {
+    const entries = fs.readdirSync(uploadsDir, { withFileTypes: true });
+    for (const entry of entries) {
+      if (!entry.isFile() || entry.isSymbolicLink()) continue;
+      uploadsCount += 1;
+    }
+    uploadsSizeBytes = getDirSizeBytes(uploadsDir);
+  } catch {
+    // ignore
+  }
+  let jsonFilesCount = 0;
+  for (const relPath of BACKUP_SECTION_FILES) {
+    try {
+      if (fs.existsSync(getCompanyFile(companyId, relPath))) jsonFilesCount += 1;
+    } catch {
+      // ignore
+    }
+  }
+  res.json({
+    ok: true,
+    host: os.hostname(),
+    port: netInfo.port,
+    lanUrls: netInfo.lanUrls,
+    tailscaleUrls: netInfo.tailscaleUrls,
+    connectedClients: wss.clients.size,
+    version: getAppPackageVersion(),
+    companyId,
+    companyName: comp?.nombre || companyId,
+    companiesCount: companies.length,
+    uploadsCount,
+    uploadsSizeBytes,
+    jsonFilesCount,
+  });
+});
+
+app.post('/api/server/promote-from-remote', requireAdmin, async (req: AuthedRequest, res) => {
+  const companyId = req.auth!.companyId;
+  const username = req.auth!.username!;
+  const role = req.auth!.role!;
+  const body = (req.body || {}) as {
+    sourceUrl?: string;
+    sourceToken?: string;
+    includeUploads?: boolean;
+  };
+
+  let parsedOrigin: URL;
+  try {
+    parsedOrigin = validateRemoteServerUrl(body.sourceUrl || '');
+  } catch (err) {
+    res.status(400).json({ error: (err as Error).message });
+    return;
+  }
+
+  const origin = parsedOrigin.origin;
+  const sourceToken = (body.sourceToken || extractBearerToken(req) || '').trim();
+  if (!sourceToken) {
+    res.status(400).json({ error: 'Se requiere sesión válida (token) en el servidor de origen.' });
+    return;
+  }
+
+  const isNgrok = /\.ngrok(-free)?\.(dev|app|io)$/i.test(parsedOrigin.hostname);
+  const reqHeaders: Record<string, string> = {
+    Accept: 'application/json',
+    Authorization: `Bearer ${sourceToken}`,
+    ...(isNgrok ? { 'ngrok-skip-browser-warning': 'true' } : {}),
+  };
+
+  let backupPayload: {
+    format?: string;
+    companyId?: string;
+    company?: Record<string, unknown> | null;
+    users?: unknown[];
+    files?: Record<string, unknown>;
+    uploads?: Array<{ filename: string; size?: number; url?: string }>;
+  };
+
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 30000);
+    let exportRes: Response;
+    try {
+      exportRes = await fetch(`${origin}/api/backup/export`, {
+        method: 'GET',
+        headers: reqHeaders,
+        signal: controller.signal,
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+
+    if (!exportRes.ok) {
+      const errText = await exportRes.text().catch(() => '');
+      const statusMsg =
+        exportRes.status === 401 || exportRes.status === 403
+          ? 'El servidor de origen rechazó la autorización. Inicia sesión como Administrador en el servidor de origen o pega su token de acceso.'
+          : `El servidor de origen respondió con error HTTP ${exportRes.status}.`;
+      res.status(502).json({ error: statusMsg, detail: errText.slice(0, 200) });
+      return;
+    }
+
+    backupPayload = (await exportRes.json()) as typeof backupPayload;
+  } catch (err) {
+    const msg =
+      err instanceof Error && err.name === 'AbortError'
+        ? `Tiempo agotado al conectar con ${origin}.`
+        : `No se pudo conectar al servidor de origen (${origin}): ${(err as Error).message}`;
+    res.status(502).json({ error: msg });
+    return;
+  }
+
+  if (!backupPayload || backupPayload.format !== 'cistek-backup-v1') {
+    res.status(502).json({ error: 'El respaldo recibido del servidor de origen no tiene un formato válido.' });
+    return;
+  }
+
+  // Save safety backup locally before overwriting
+  const prePromoteName = `.pre_promote_${Date.now()}.json`;
+  const prePromotePath = getCompanyFile(companyId, `logs/${prePromoteName}`);
+  try {
+    const prevFiles: Record<string, unknown> = {};
+    for (const relPath of BACKUP_SECTION_FILES) {
+      const fp = getCompanyFile(companyId, relPath);
+      if (fs.existsSync(fp)) prevFiles[relPath] = loadJson<unknown>(fp, null);
+    }
+    saveJson(prePromotePath, {
+      format: 'cistek-backup-v1',
+      exportedAt: new Date().toISOString(),
+      companyId,
+      company: loadCompanies().find((c) => c.id === companyId) || null,
+      users: loadCompanyUsers(companyId),
+      files: prevFiles,
+    });
+  } catch {
+    // Continue even if local snapshot fails
+  }
+
+  // Restore company metadata safely
+  if (backupPayload.company && typeof backupPayload.company === 'object' && !Array.isArray(backupPayload.company)) {
+    const companies = loadCompanies();
+    const idx = companies.findIndex((c) => c.id === companyId);
+    if (idx >= 0) {
+      const current = companies[idx];
+      const src = backupPayload.company as Partial<CompanyRecord>;
+      companies[idx] = {
+        ...current,
+        nombre: typeof src.nombre === 'string' && src.nombre.trim() ? src.nombre.trim() : current.nombre,
+        rfc: typeof src.rfc === 'string' ? src.rfc : current.rfc,
+        fiscal: src.fiscal && typeof src.fiscal === 'object' ? src.fiscal : current.fiscal,
+        correo: typeof src.correo === 'string' && src.correo.trim() ? src.correo.trim() : current.correo,
+        vencimiento:
+          companyId === 'master' && role === 'creador' && typeof src.vencimiento === 'string'
+            ? src.vencimiento
+            : current.vencimiento,
+        status:
+          companyId === 'master' && role === 'creador' && (src.status === 'activo' || src.status === 'inactivo')
+            ? src.status
+            : current.status,
+      };
+      saveCompanies(companies);
+    }
+  }
+
+  // Restore users safely
+  let restoredUsers = 0;
+  if (Array.isArray(backupPayload.users)) {
+    const canRestoreCreator = companyId === 'master' && role === 'creador';
+    for (const rawUser of backupPayload.users) {
+      if (!rawUser || typeof rawUser !== 'object' || Array.isArray(rawUser)) continue;
+      const u = rawUser as Partial<UserRecord>;
+      if (typeof u.nombre !== 'string' || !u.nombre.trim()) continue;
+      if (typeof u.passwordHash !== 'string' || !u.passwordHash.trim()) continue;
+      const safeRole: UserRole =
+        u.role === 'creador'
+          ? canRestoreCreator
+            ? 'creador'
+            : 'admin'
+          : u.role === 'admin' || u.role === 'usuario/ventas' || u.role === 'user'
+          ? u.role
+          : 'user';
+      saveUser(companyId, {
+        id: typeof u.id === 'string' && u.id.trim() ? u.id : `usr_${Date.now()}_${restoredUsers}`,
+        nombre: u.nombre.trim(),
+        nombreCompleto: typeof u.nombreCompleto === 'string' ? u.nombreCompleto : undefined,
+        correo: typeof u.correo === 'string' ? u.correo.trim() : '',
+        passwordHash: u.passwordHash,
+        role: safeRole,
+        telefono: typeof u.telefono === 'string' ? u.telefono : undefined,
+        direccion: typeof u.direccion === 'string' ? u.direccion : undefined,
+        status: u.status === 'baja' ? 'baja' : 'activo',
+        modulos:
+          u.modulos && typeof u.modulos === 'object'
+            ? u.modulos
+            : {
+                archivos: false,
+                punto_venta: false,
+                restaurante: false,
+                contabilidad: false,
+                configuracion: false,
+              },
+        notas: Array.isArray(u.notas) ? u.notas : [],
+        prefs: u.prefs && typeof u.prefs === 'object' ? u.prefs : {},
+      });
+      restoredUsers += 1;
+    }
+  }
+
+  // Restore allowed JSON files
+  let restoredFiles = 0;
+  const incomingFiles =
+    backupPayload.files && typeof backupPayload.files === 'object' && !Array.isArray(backupPayload.files)
+      ? backupPayload.files
+      : {};
+  for (const [relPath, data] of Object.entries(incomingFiles)) {
+    if (!BACKUP_SECTION_FILES.has(relPath)) continue;
+    if (data === null || data === undefined) continue;
+    saveJson(getCompanyFile(companyId, relPath), data);
+    restoredFiles += 1;
+  }
+
+  // Pull active uploaded files (Almacén, logos, product images, etc.)
+  const remoteCid = sanitizeIdentifier(String(backupPayload.companyId || companyId));
+  const localUploadsDir = getCompanyUploadsDir(companyId);
+  const candidateFiles = new Set<string>();
+  if (Array.isArray(backupPayload.uploads)) {
+    for (const item of backupPayload.uploads) {
+      if (item && typeof item.filename === 'string' && item.filename.trim()) {
+        candidateFiles.add(path.basename(item.filename.trim()));
+      }
+    }
+  }
+  const almacen = incomingFiles['config/almacen.json'];
+  if (Array.isArray(almacen)) {
+    for (const folder of almacen) {
+      const archivos = (folder as { archivos?: Array<{ filename?: string }> })?.archivos;
+      if (Array.isArray(archivos)) {
+        for (const f of archivos) {
+          if (f && typeof f.filename === 'string' && f.filename.trim()) {
+            candidateFiles.add(path.basename(f.filename.trim()));
+          }
+        }
+      }
+    }
+  }
+
+  let downloadedUploads = 0;
+  let failedUploads = 0;
+  if (body.includeUploads !== false && candidateFiles.size > 0) {
+    const maxFiles = 500;
+    const maxFileBytes = 100 * 1024 * 1024;
+    let processed = 0;
+    for (const rawName of candidateFiles) {
+      if (processed >= maxFiles) break;
+      processed += 1;
+      const safeName = path.basename(rawName);
+      if (!safeName || safeName === '.' || safeName === '..') continue;
+      let destPath: string;
+      try {
+        destPath = resolveInside(localUploadsDir, safeName);
+      } catch {
+        failedUploads += 1;
+        continue;
+      }
+      const fileUrl = `${origin}/api/uploads/${encodeURIComponent(remoteCid)}/${encodeURIComponent(safeName)}?t=${encodeURIComponent(sourceToken)}`;
+      try {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 30000);
+        let fileRes: Response;
+        try {
+          fileRes = await fetch(fileUrl, {
+            method: 'GET',
+            headers: {
+              Authorization: `Bearer ${sourceToken}`,
+              ...(isNgrok ? { 'ngrok-skip-browser-warning': 'true' } : {}),
+            },
+            signal: controller.signal,
+          });
+        } finally {
+          clearTimeout(timer);
+        }
+        if (!fileRes.ok) {
+          failedUploads += 1;
+          continue;
+        }
+        const contentLen = Number(fileRes.headers.get('content-length') || 0);
+        if (contentLen > maxFileBytes) {
+          failedUploads += 1;
+          continue;
+        }
+        const arrayBuf = await fileRes.arrayBuffer();
+        if (arrayBuf.byteLength > maxFileBytes) {
+          failedUploads += 1;
+          continue;
+        }
+        const tmpPath = `${destPath}.${Date.now()}.tmp`;
+        fs.writeFileSync(tmpPath, Buffer.from(arrayBuf));
+        fs.renameSync(tmpPath, destPath);
+        downloadedUploads += 1;
+      } catch {
+        failedUploads += 1;
+      }
+    }
+  }
+
+  const netInfo = getLocalNetworkUrls();
+  appendAudit(
+    companyId,
+    username,
+    'Promoción a Servidor',
+    `Equipo convertido en servidor jalando datos desde ${origin}: ${restoredFiles} JSON, ${restoredUsers} usuario(s), ${downloadedUploads} archivo(s) de Almacén${failedUploads ? ` (${failedUploads} omitidos)` : ''}.`
+  );
+  broadcastToCompany(companyId, 'backup_restaurado', {
+    restoredBy: username,
+    restoredAt: new Date().toISOString(),
+  });
+
+  res.json({
+    ok: true,
+    sourceOrigin: origin,
+    restoredFiles,
+    restoredUsers,
+    downloadedUploads,
+    failedUploads,
+    prePromoteBackup: prePromoteName,
+    localServerInfo: {
+      host: os.hostname(),
+      port: netInfo.port,
+      lanUrls: netInfo.lanUrls,
+      tailscaleUrls: netInfo.tailscaleUrls,
+      version: getAppPackageVersion(),
+    },
   });
 });
 

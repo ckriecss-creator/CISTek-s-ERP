@@ -1,0 +1,727 @@
+export type CalendarThemeId =
+  | 'auto'
+  | 'clasico'
+  | 'feriados_mx'
+  | 'primavera'
+  | 'verano'
+  | 'otono'
+  | 'invierno'
+  | 'nocturno_aurora'
+  | 'minimal_papel'
+  | 'festivo_dorado';
+
+export interface MexicanHoliday {
+  id: string;
+  month: number; // 0-indexed (0 = Jan, 11 = Dec)
+  day: number;
+  title: string;
+  shortTitle: string;
+  emoji: string;
+  category: 'civica' | 'festiva' | 'familia' | 'estacion';
+  description: string;
+  badgeClass: string;
+}
+
+export interface CalendarAestheticPreset {
+  id: Exclude<CalendarThemeId, 'auto'>;
+  name: string;
+  subtitle: string;
+  emoji: string;
+  swatchClass: string;
+  bannerClass: string;
+  bannerTextClass: string;
+  bannerSubTextClass: string;
+  bannerButtonClass: string;
+  gridWrapperClass: string;
+  weekdayClass: string;
+  dayCellClass: string;
+  todayCellClass: string;
+  todayNumberClass: string;
+  decorativeOverlay: string; // CSS background-image radial pattern
+  cornerMotif: string; // subtle watermark emoji/text
+}
+
+export interface CalendarThemeOption {
+  id: CalendarThemeId;
+  name: string;
+  subtitle: string;
+  emoji: string;
+  swatchClass: string;
+}
+
+/**
+ * Computes the 3rd Sunday of June (Día del Padre in Mexico) for any year.
+ */
+function getThirdSundayOfJune(year: number): number {
+  const june1Day = new Date(year, 5, 1).getDay(); // 0 = Sunday
+  const firstSunday = june1Day === 0 ? 1 : 8 - june1Day;
+  return firstSunday + 14;
+}
+
+const BADGE_CLASSES: Record<MexicanHoliday['category'], string> = {
+  civica:
+    'bg-emerald-600/15 text-emerald-800 border-emerald-500/30 dark:bg-emerald-500/20 dark:text-emerald-200 dark:border-emerald-400/30',
+  festiva:
+    'bg-rose-600/15 text-rose-800 border-rose-500/30 dark:bg-rose-500/20 dark:text-rose-200 dark:border-rose-400/30',
+  familia:
+    'bg-amber-500/15 text-amber-800 border-amber-500/30 dark:bg-amber-500/20 dark:text-amber-200 dark:border-amber-400/30',
+  estacion:
+    'bg-sky-500/15 text-sky-800 border-sky-500/30 dark:bg-sky-500/20 dark:text-sky-200 dark:border-sky-400/30',
+};
+
+export function getMexicanHolidaysForYear(year: number): MexicanHoliday[] {
+  const fathersDay = getThirdSundayOfJune(year);
+  return [
+    {
+      id: 'anio-nuevo',
+      month: 0,
+      day: 1,
+      title: 'Año Nuevo',
+      shortTitle: 'Año Nuevo',
+      emoji: '🎆',
+      category: 'festiva',
+      description: 'Inicio de un nuevo año y día de descanso obligatorio en México.',
+      badgeClass: BADGE_CLASSES.festiva,
+    },
+    {
+      id: 'reyes',
+      month: 0,
+      day: 6,
+      title: 'Día de Reyes',
+      shortTitle: 'Reyes',
+      emoji: '👑',
+      category: 'familia',
+      description: 'Tradicional Rosca de Reyes y celebración familiar en México.',
+      badgeClass: BADGE_CLASSES.familia,
+    },
+    {
+      id: 'constitucion',
+      month: 1,
+      day: 5,
+      title: 'Día de la Constitución Mexicana',
+      shortTitle: 'Constitución',
+      emoji: '📜',
+      category: 'civica',
+      description: 'Aniversario de la promulgación de la Constitución Política de 1917.',
+      badgeClass: BADGE_CLASSES.civica,
+    },
+    {
+      id: 'san-valentin',
+      month: 1,
+      day: 14,
+      title: 'Día del Amor y la Amistad',
+      shortTitle: 'Amor y Amistad',
+      emoji: '❤️',
+      category: 'festiva',
+      description: 'Celebración del cariño, la amistad y el compañerismo.',
+      badgeClass: BADGE_CLASSES.festiva,
+    },
+    {
+      id: 'bandera',
+      month: 1,
+      day: 24,
+      title: 'Día de la Bandera de México',
+      shortTitle: 'Día Bandera',
+      emoji: '🇲🇽',
+      category: 'civica',
+      description: 'Conmemoración nacional al lábaro patrio mexicano.',
+      badgeClass: BADGE_CLASSES.civica,
+    },
+    {
+      id: 'juarez-primavera',
+      month: 2,
+      day: 21,
+      title: 'Natalicio de Benito Juárez e Inicio de Primavera',
+      shortTitle: 'Primavera / Juárez',
+      emoji: '🌸',
+      category: 'estacion',
+      description: 'Fecha cívica nacional y equinoccio de primavera en el hemisferio norte.',
+      badgeClass: BADGE_CLASSES.estacion,
+    },
+    {
+      id: 'nino',
+      month: 3,
+      day: 30,
+      title: 'Día del Niño',
+      shortTitle: 'Día del Niño',
+      emoji: '🎈',
+      category: 'familia',
+      description: 'Celebración mexicana dedicada a las niñas y los niños.',
+      badgeClass: BADGE_CLASSES.familia,
+    },
+    {
+      id: 'trabajo',
+      month: 4,
+      day: 1,
+      title: 'Día del Trabajo',
+      shortTitle: 'Día Trabajo',
+      emoji: '🛠️',
+      category: 'civica',
+      description: 'Día Internacional del Trabajo, descanso obligatorio en México.',
+      badgeClass: BADGE_CLASSES.civica,
+    },
+    {
+      id: 'puebla',
+      month: 4,
+      day: 5,
+      title: 'Batalla de Puebla',
+      shortTitle: '5 de Mayo',
+      emoji: '🇲🇽',
+      category: 'civica',
+      description: 'Conmemoración de la victoria del Ejército Mexicano en Puebla (1862).',
+      badgeClass: BADGE_CLASSES.civica,
+    },
+    {
+      id: 'madres',
+      month: 4,
+      day: 10,
+      title: 'Día de las Madres',
+      shortTitle: 'Día Madres',
+      emoji: '💐',
+      category: 'familia',
+      description: 'Celebración especial en honor a todas las mamás de México.',
+      badgeClass: BADGE_CLASSES.familia,
+    },
+    {
+      id: 'maestro',
+      month: 4,
+      day: 15,
+      title: 'Día del Maestro',
+      shortTitle: 'Día Maestro',
+      emoji: '📚',
+      category: 'familia',
+      description: 'Reconocimiento a la labor de las maestras y maestros.',
+      badgeClass: BADGE_CLASSES.familia,
+    },
+    {
+      id: 'padre',
+      month: 5,
+      day: fathersDay,
+      title: 'Día del Padre',
+      shortTitle: 'Día del Padre',
+      emoji: '👔',
+      category: 'familia',
+      description: 'Tercer domingo de junio dedicado a celebrar a todos los papás.',
+      badgeClass: BADGE_CLASSES.familia,
+    },
+    {
+      id: 'verano',
+      month: 5,
+      day: 21,
+      title: 'Inicio del Verano',
+      shortTitle: 'Verano',
+      emoji: '☀️',
+      category: 'estacion',
+      description: 'Solsticio de verano: el día más largo del año.',
+      badgeClass: BADGE_CLASSES.estacion,
+    },
+    {
+      id: 'abuelo',
+      month: 7,
+      day: 28,
+      title: 'Día del Abuelo',
+      shortTitle: 'Día Abuelo',
+      emoji: '🤍',
+      category: 'familia',
+      description: 'Celebración mexicana en honor a las abuelas y abuelos.',
+      badgeClass: BADGE_CLASSES.familia,
+    },
+    {
+      id: 'grito',
+      month: 8,
+      day: 15,
+      title: 'Grito de Independencia',
+      shortTitle: 'El Grito',
+      emoji: '🎉',
+      category: 'civica',
+      description: 'Noche mexicana que conmemora el Grito de Dolores de 1810.',
+      badgeClass: BADGE_CLASSES.civica,
+    },
+    {
+      id: 'independencia',
+      month: 8,
+      day: 16,
+      title: 'Día de la Independencia de México',
+      shortTitle: 'Independencia',
+      emoji: '🇲🇽',
+      category: 'civica',
+      description: 'Aniversario del inicio de la Independencia de México. Descanso obligatorio.',
+      badgeClass: BADGE_CLASSES.civica,
+    },
+    {
+      id: 'otono',
+      month: 8,
+      day: 22,
+      title: 'Inicio del Otoño',
+      shortTitle: 'Otoño',
+      emoji: '🍂',
+      category: 'estacion',
+      description: 'Equinoccio de otoño: llegan tonos cálidos y días más frescos.',
+      badgeClass: BADGE_CLASSES.estacion,
+    },
+    {
+      id: 'raza',
+      month: 9,
+      day: 12,
+      title: 'Día de la Raza',
+      shortTitle: '12 de Oct',
+      emoji: '🌎',
+      category: 'civica',
+      description: 'Conmemoración del encuentro cultural entre América y Europa.',
+      badgeClass: BADGE_CLASSES.civica,
+    },
+    {
+      id: 'muertos-1',
+      month: 10,
+      day: 1,
+      title: 'Día de Muertos (Todos los Santos)',
+      shortTitle: 'Todos Santos',
+      emoji: '🌼',
+      category: 'festiva',
+      description: 'Tradición mexicana dedicada a los niños difuntos y ofrendas de cempasúchil.',
+      badgeClass: BADGE_CLASSES.festiva,
+    },
+    {
+      id: 'muertos-2',
+      month: 10,
+      day: 2,
+      title: 'Día de Muertos (Fieles Difuntos)',
+      shortTitle: 'Día Muertos',
+      emoji: '💀',
+      category: 'festiva',
+      description: 'Patrimonio cultural mexicano con altares, velas y flor de cempasúchil.',
+      badgeClass: BADGE_CLASSES.festiva,
+    },
+    {
+      id: 'revolucion',
+      month: 10,
+      day: 20,
+      title: 'Día de la Revolución Mexicana',
+      shortTitle: 'Revolución',
+      emoji: '🇲🇽',
+      category: 'civica',
+      description: 'Aniversario del inicio de la Revolución Mexicana de 1910.',
+      badgeClass: BADGE_CLASSES.civica,
+    },
+    {
+      id: 'guadalupe',
+      month: 11,
+      day: 12,
+      title: 'Día de la Virgen de Guadalupe',
+      shortTitle: '12 de Dic',
+      emoji: '🕯️',
+      category: 'festiva',
+      description: 'Celebración tradicional de gran arraigo en todo México.',
+      badgeClass: BADGE_CLASSES.festiva,
+    },
+    {
+      id: 'invierno',
+      month: 11,
+      day: 21,
+      title: 'Inicio del Invierno',
+      shortTitle: 'Invierno',
+      emoji: '❄️',
+      category: 'estacion',
+      description: 'Solsticio de invierno: la noche más larga del año.',
+      badgeClass: BADGE_CLASSES.estacion,
+    },
+    {
+      id: 'nochebuena',
+      month: 11,
+      day: 24,
+      title: 'Nochebuena',
+      shortTitle: 'Nochebuena',
+      emoji: '🎄',
+      category: 'festiva',
+      description: 'Víspera de Navidad y reunión familiar.',
+      badgeClass: BADGE_CLASSES.festiva,
+    },
+    {
+      id: 'navidad',
+      month: 11,
+      day: 25,
+      title: 'Navidad',
+      shortTitle: 'Navidad',
+      emoji: '🎁',
+      category: 'festiva',
+      description: 'Celebración navideña y día de descanso obligatorio en México.',
+      badgeClass: BADGE_CLASSES.festiva,
+    },
+    {
+      id: 'fin-anio',
+      month: 11,
+      day: 31,
+      title: 'Fin de Año',
+      shortTitle: 'Fin de Año',
+      emoji: '🥂',
+      category: 'festiva',
+      description: 'Último día del año. ¡Felices fiestas!',
+      badgeClass: BADGE_CLASSES.festiva,
+    },
+  ];
+}
+
+export function getMexicanHolidaysForMonth(year: number, month: number): MexicanHoliday[] {
+  return getMexicanHolidaysForYear(year).filter((h) => h.month === month);
+}
+
+export const CALENDAR_AESTHETIC_PRESETS: Record<
+  Exclude<CalendarThemeId, 'auto'>,
+  CalendarAestheticPreset
+> = {
+  clasico: {
+    id: 'clasico',
+    name: 'Clásico Corporativo',
+    subtitle: 'Limpio, profesional y enfocado en productividad.',
+    emoji: '📅',
+    swatchClass: 'bg-gradient-to-br from-slate-700 via-blue-700 to-indigo-800',
+    bannerClass:
+      'border-slate-200 bg-gradient-to-r from-white via-slate-50 to-blue-50 dark:border-slate-800 dark:from-slate-900 dark:via-slate-900 dark:to-blue-950/60',
+    bannerTextClass: 'text-slate-900 dark:text-white',
+    bannerSubTextClass: 'text-slate-500 dark:text-slate-400',
+    bannerButtonClass: 'bg-blue-600 text-white hover:bg-blue-700',
+    gridWrapperClass:
+      'border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900',
+    weekdayClass: 'text-slate-500 dark:text-slate-400',
+    dayCellClass:
+      'border-slate-200/90 bg-slate-50/50 hover:border-blue-500 dark:border-slate-800 dark:bg-slate-950/40',
+    todayCellClass:
+      'border-blue-500 bg-blue-50/70 ring-1 ring-blue-500/30 dark:bg-blue-950/30',
+    todayNumberClass: 'text-blue-600 dark:text-blue-400',
+    decorativeOverlay: 'none',
+    cornerMotif: '',
+  },
+  feriados_mx: {
+    id: 'feriados_mx',
+    name: 'Feriados de México',
+    subtitle: 'Acentos patrios verde, blanco y rojo con brillo festivo.',
+    emoji: '🇲🇽',
+    swatchClass: 'bg-gradient-to-r from-emerald-700 via-white to-red-700',
+    bannerClass:
+      'border-emerald-600/40 bg-gradient-to-r from-emerald-800 via-emerald-700 to-red-700 shadow-sm',
+    bannerTextClass: 'text-white',
+    bannerSubTextClass: 'text-emerald-100',
+    bannerButtonClass: 'bg-white/95 text-emerald-900 hover:bg-white',
+    gridWrapperClass:
+      'border-emerald-500/30 bg-gradient-to-br from-emerald-50/60 via-white to-red-50/50 dark:border-emerald-700/40 dark:from-emerald-950/30 dark:via-slate-900 dark:to-red-950/25',
+    weekdayClass: 'text-emerald-800 dark:text-emerald-300',
+    dayCellClass:
+      'border-emerald-200/70 bg-white/80 hover:border-red-500 dark:border-emerald-900/50 dark:bg-slate-950/60',
+    todayCellClass:
+      'border-red-500 bg-emerald-50/80 ring-2 ring-emerald-500/30 dark:border-red-400 dark:bg-emerald-950/40',
+    todayNumberClass: 'text-red-600 dark:text-red-400',
+    decorativeOverlay:
+      'radial-gradient(circle at 85% 18%, rgba(255,255,255,0.22) 0, transparent 36%), radial-gradient(circle at 12% 85%, rgba(250,204,21,0.18) 0, transparent 35%)',
+    cornerMotif: '🇲🇽',
+  },
+  primavera: {
+    id: 'primavera',
+    name: 'Primavera Floral',
+    subtitle: 'Verde fresco, rosa cerezo y luz de jardín.',
+    emoji: '🌸',
+    swatchClass: 'bg-gradient-to-br from-emerald-400 via-pink-300 to-amber-200',
+    bannerClass:
+      'border-pink-300/60 bg-gradient-to-r from-emerald-500 via-teal-400 to-pink-400 shadow-sm',
+    bannerTextClass: 'text-white',
+    bannerSubTextClass: 'text-white/90',
+    bannerButtonClass: 'bg-white text-emerald-800 hover:bg-emerald-50',
+    gridWrapperClass:
+      'border-pink-200/80 bg-gradient-to-br from-emerald-50/60 via-white to-pink-50/70 dark:border-pink-900/40 dark:from-emerald-950/25 dark:via-slate-900 dark:to-pink-950/25',
+    weekdayClass: 'text-emerald-700 dark:text-pink-300',
+    dayCellClass:
+      'border-pink-200/60 bg-white/85 hover:border-pink-400 dark:border-emerald-900/40 dark:bg-slate-950/55',
+    todayCellClass:
+      'border-pink-500 bg-pink-50/80 ring-2 ring-emerald-400/30 dark:bg-pink-950/35',
+    todayNumberClass: 'text-pink-600 dark:text-pink-300',
+    decorativeOverlay:
+      'radial-gradient(circle at 15% 20%, rgba(255,255,255,0.32) 0, transparent 28%), radial-gradient(circle at 82% 75%, rgba(253,186,116,0.28) 0, transparent 35%)',
+    cornerMotif: '🌸',
+  },
+  verano: {
+    id: 'verano',
+    name: 'Verano Tropical',
+    subtitle: 'Turquesa costero, coral vibrante y sol cálido.',
+    emoji: '☀️',
+    swatchClass: 'bg-gradient-to-br from-cyan-400 via-sky-500 to-orange-400',
+    bannerClass:
+      'border-cyan-300/60 bg-gradient-to-r from-cyan-600 via-sky-500 to-amber-500 shadow-sm',
+    bannerTextClass: 'text-white',
+    bannerSubTextClass: 'text-cyan-50',
+    bannerButtonClass: 'bg-white text-sky-900 hover:bg-amber-50',
+    gridWrapperClass:
+      'border-cyan-200/80 bg-gradient-to-br from-cyan-50/70 via-white to-amber-50/60 dark:border-cyan-900/40 dark:from-cyan-950/25 dark:via-slate-900 dark:to-amber-950/20',
+    weekdayClass: 'text-cyan-800 dark:text-cyan-300',
+    dayCellClass:
+      'border-cyan-200/60 bg-white/85 hover:border-amber-400 dark:border-cyan-900/40 dark:bg-slate-950/55',
+    todayCellClass:
+      'border-amber-500 bg-amber-50/70 ring-2 ring-cyan-400/40 dark:bg-amber-950/30',
+    todayNumberClass: 'text-amber-600 dark:text-amber-300',
+    decorativeOverlay:
+      'radial-gradient(circle at 90% 15%, rgba(254,240,138,0.4) 0, transparent 32%), radial-gradient(circle at 10% 80%, rgba(103,232,249,0.28) 0, transparent 36%)',
+    cornerMotif: '☀️',
+  },
+  otono: {
+    id: 'otono',
+    name: 'Otoño Cálido',
+    subtitle: 'Ámbar, cempasúchil, terracota y atardecer dorado.',
+    emoji: '🍂',
+    swatchClass: 'bg-gradient-to-br from-amber-500 via-orange-600 to-rose-800',
+    bannerClass:
+      'border-orange-400/50 bg-gradient-to-r from-amber-600 via-orange-600 to-rose-800 shadow-sm',
+    bannerTextClass: 'text-white',
+    bannerSubTextClass: 'text-amber-100',
+    bannerButtonClass: 'bg-amber-50 text-orange-950 hover:bg-white',
+    gridWrapperClass:
+      'border-amber-300/60 bg-gradient-to-br from-amber-50/75 via-orange-50/40 to-rose-50/50 dark:border-orange-900/40 dark:from-amber-950/25 dark:via-slate-900 dark:to-rose-950/25',
+    weekdayClass: 'text-orange-800 dark:text-amber-300',
+    dayCellClass:
+      'border-amber-200/70 bg-white/80 hover:border-orange-500 dark:border-orange-900/40 dark:bg-slate-950/55',
+    todayCellClass:
+      'border-orange-500 bg-amber-100/70 ring-2 ring-orange-400/35 dark:bg-orange-950/40',
+    todayNumberClass: 'text-orange-700 dark:text-amber-300',
+    decorativeOverlay:
+      'radial-gradient(circle at 80% 25%, rgba(253,224,71,0.28) 0, transparent 30%), radial-gradient(circle at 18% 82%, rgba(251,146,60,0.25) 0, transparent 34%)',
+    cornerMotif: '🍂',
+  },
+  invierno: {
+    id: 'invierno',
+    name: 'Invierno Polar',
+    subtitle: 'Azul glaciar, plata suave y calma invernal.',
+    emoji: '❄️',
+    swatchClass: 'bg-gradient-to-br from-slate-800 via-sky-700 to-indigo-400',
+    bannerClass:
+      'border-sky-300/50 bg-gradient-to-r from-slate-800 via-sky-800 to-indigo-700 shadow-sm',
+    bannerTextClass: 'text-white',
+    bannerSubTextClass: 'text-sky-100',
+    bannerButtonClass: 'bg-sky-50 text-slate-900 hover:bg-white',
+    gridWrapperClass:
+      'border-sky-200/80 bg-gradient-to-br from-sky-50/80 via-slate-50 to-indigo-50/60 dark:border-sky-900/50 dark:from-slate-900 dark:via-sky-950/35 dark:to-indigo-950/35',
+    weekdayClass: 'text-sky-800 dark:text-sky-300',
+    dayCellClass:
+      'border-sky-200/60 bg-white/80 hover:border-sky-400 dark:border-sky-900/45 dark:bg-slate-950/60',
+    todayCellClass:
+      'border-sky-500 bg-sky-100/70 ring-2 ring-indigo-400/35 dark:bg-sky-950/45',
+    todayNumberClass: 'text-sky-700 dark:text-sky-300',
+    decorativeOverlay:
+      'radial-gradient(circle at 20% 20%, rgba(255,255,255,0.28) 0, transparent 22%), radial-gradient(circle at 86% 70%, rgba(186,230,253,0.28) 0, transparent 34%)',
+    cornerMotif: '❄️',
+  },
+  nocturno_aurora: {
+    id: 'nocturno_aurora',
+    name: 'Aurora Nocturna',
+    subtitle: 'Índigo profundo con destellos esmeralda y cian.',
+    emoji: '🌌',
+    swatchClass: 'bg-gradient-to-br from-slate-950 via-indigo-900 to-emerald-500',
+    bannerClass:
+      'border-indigo-500/40 bg-gradient-to-r from-slate-950 via-indigo-950 to-teal-900 shadow-sm',
+    bannerTextClass: 'text-white',
+    bannerSubTextClass: 'text-teal-200',
+    bannerButtonClass: 'bg-emerald-500 text-slate-950 hover:bg-emerald-400',
+    gridWrapperClass:
+      'border-indigo-500/30 bg-gradient-to-br from-slate-950 via-indigo-950/90 to-slate-900 text-slate-100',
+    weekdayClass: 'text-teal-300',
+    dayCellClass:
+      'border-indigo-800/70 bg-slate-900/70 hover:border-emerald-400 text-slate-100',
+    todayCellClass:
+      'border-emerald-400 bg-emerald-950/60 ring-2 ring-emerald-400/35 text-white',
+    todayNumberClass: 'text-emerald-300',
+    decorativeOverlay:
+      'radial-gradient(circle at 75% 15%, rgba(52,211,153,0.25) 0, transparent 35%), radial-gradient(circle at 20% 85%, rgba(99,102,241,0.3) 0, transparent 40%)',
+    cornerMotif: '🌌',
+  },
+  minimal_papel: {
+    id: 'minimal_papel',
+    name: 'Papel Minimalista',
+    subtitle: 'Estilo agenda impresa en tono crema cálido y tinta.',
+    emoji: '📖',
+    swatchClass: 'bg-gradient-to-br from-stone-100 via-amber-50 to-stone-300',
+    bannerClass:
+      'border-stone-300 bg-gradient-to-r from-stone-50 via-amber-50/60 to-stone-100 dark:border-stone-700 dark:from-stone-900 dark:via-stone-900 dark:to-stone-800',
+    bannerTextClass: 'text-stone-900 dark:text-stone-100',
+    bannerSubTextClass: 'text-stone-600 dark:text-stone-400',
+    bannerButtonClass: 'bg-stone-900 text-stone-50 hover:bg-stone-800 dark:bg-stone-100 dark:text-stone-900',
+    gridWrapperClass:
+      'border-stone-300 bg-[#fdfaf3] dark:border-stone-700 dark:bg-stone-900',
+    weekdayClass: 'text-stone-600 dark:text-stone-400',
+    dayCellClass:
+      'border-stone-200 bg-white/80 hover:border-stone-500 dark:border-stone-800 dark:bg-stone-950/60',
+    todayCellClass:
+      'border-stone-800 bg-amber-100/60 ring-1 ring-stone-700/30 dark:border-amber-400 dark:bg-stone-800',
+    todayNumberClass: 'text-stone-900 dark:text-amber-300',
+    decorativeOverlay: 'none',
+    cornerMotif: '',
+  },
+  festivo_dorado: {
+    id: 'festivo_dorado',
+    name: 'Gala Dorada',
+    subtitle: 'Grafito elegante con acentos oro para celebraciones.',
+    emoji: '✨',
+    swatchClass: 'bg-gradient-to-br from-zinc-900 via-amber-600 to-yellow-300',
+    bannerClass:
+      'border-amber-500/45 bg-gradient-to-r from-zinc-900 via-neutral-900 to-amber-900 shadow-sm',
+    bannerTextClass: 'text-amber-50',
+    bannerSubTextClass: 'text-amber-200/90',
+    bannerButtonClass: 'bg-amber-400 text-zinc-950 hover:bg-amber-300',
+    gridWrapperClass:
+      'border-amber-400/40 bg-gradient-to-br from-amber-50/40 via-white to-zinc-100/70 dark:border-amber-500/30 dark:from-zinc-950 dark:via-zinc-900 dark:to-amber-950/25',
+    weekdayClass: 'text-amber-700 dark:text-amber-300',
+    dayCellClass:
+      'border-amber-200/60 bg-white/85 hover:border-amber-500 dark:border-zinc-800 dark:bg-zinc-950/65',
+    todayCellClass:
+      'border-amber-500 bg-amber-50 ring-2 ring-amber-400/40 dark:bg-amber-950/40',
+    todayNumberClass: 'text-amber-600 dark:text-amber-300',
+    decorativeOverlay:
+      'radial-gradient(circle at 82% 20%, rgba(251,191,36,0.28) 0, transparent 32%), radial-gradient(circle at 12% 85%, rgba(245,158,11,0.18) 0, transparent 32%)',
+    cornerMotif: '✨',
+  },
+};
+
+export const CALENDAR_THEME_OPTIONS: CalendarThemeOption[] = [
+  {
+    id: 'auto',
+    name: 'Automático (México y Estaciones)',
+    subtitle: 'Cambia según la estación y fechas especiales del mes.',
+    emoji: '🪄',
+    swatchClass: 'bg-gradient-to-r from-emerald-500 via-amber-400 to-rose-500',
+  },
+  ...Object.values(CALENDAR_AESTHETIC_PRESETS).map((p) => ({
+    id: p.id,
+    name: p.name,
+    subtitle: p.subtitle,
+    emoji: p.emoji,
+    swatchClass: p.swatchClass,
+  })),
+];
+
+export interface ResolvedCalendarAesthetic {
+  preset: CalendarAestheticPreset;
+  contextLabel: string;
+  contextEmoji: string;
+  isAuto: boolean;
+}
+
+/**
+ * Resolves the aesthetic for a given viewed month & year.
+ * In 'auto' mode it picks celebratory Mexican or seasonal themes per month!
+ */
+export function resolveCalendarAesthetic(
+  themeId: string | undefined,
+  month: number
+): ResolvedCalendarAesthetic {
+  const safeId = (themeId || 'auto') as CalendarThemeId;
+  if (safeId !== 'auto' && safeId in CALENDAR_AESTHETIC_PRESETS) {
+    const preset = CALENDAR_AESTHETIC_PRESETS[safeId as Exclude<CalendarThemeId, 'auto'>];
+    return {
+      preset,
+      contextLabel: preset.name,
+      contextEmoji: preset.emoji,
+      isAuto: false,
+    };
+  }
+
+  // Automatic seasonal + Mexican festive mapping per month
+  if (month === 8) {
+    return {
+      preset: CALENDAR_AESTHETIC_PRESETS.feriados_mx,
+      contextLabel: 'Mes Patrio · Independencia de México',
+      contextEmoji: '🇲🇽',
+      isAuto: true,
+    };
+  }
+  if (month === 10) {
+    return {
+      preset: CALENDAR_AESTHETIC_PRESETS.otono,
+      contextLabel: 'Otoño · Día de Muertos y Revolución Mexicana',
+      contextEmoji: '🌼',
+      isAuto: true,
+    };
+  }
+  if (month === 11) {
+    return {
+      preset: CALENDAR_AESTHETIC_PRESETS.festivo_dorado,
+      contextLabel: 'Invierno · Fiestas Decembrinas y Navidad',
+      contextEmoji: '🎄',
+      isAuto: true,
+    };
+  }
+  if (month === 0 || month === 1) {
+    return {
+      preset: CALENDAR_AESTHETIC_PRESETS.invierno,
+      contextLabel:
+        month === 0
+          ? 'Invierno · Año Nuevo y Día de Reyes'
+          : 'Invierno · Constitución, Bandera y Amistad',
+      contextEmoji: month === 0 ? '❄️' : '🇲🇽',
+      isAuto: true,
+    };
+  }
+  if (month >= 2 && month <= 4) {
+    const label =
+      month === 2
+        ? 'Primavera · Natalicio de Benito Juárez'
+        : month === 3
+        ? 'Primavera · Día del Niño'
+        : 'Primavera · Día de las Madres y Maestro';
+    return {
+      preset: CALENDAR_AESTHETIC_PRESETS.primavera,
+      contextLabel: label,
+      contextEmoji: '🌸',
+      isAuto: true,
+    };
+  }
+  if (month >= 5 && month <= 7) {
+    const label =
+      month === 5
+        ? 'Verano · Día del Padre'
+        : month === 7
+        ? 'Verano · Día del Abuelo'
+        : 'Estación de Verano';
+    return {
+      preset: CALENDAR_AESTHETIC_PRESETS.verano,
+      contextLabel: label,
+      contextEmoji: '☀️',
+      isAuto: true,
+    };
+  }
+
+  return {
+    preset: CALENDAR_AESTHETIC_PRESETS.otono,
+    contextLabel: 'Estación de Otoño · Día de la Raza',
+    contextEmoji: '🍂',
+    isAuto: true,
+  };
+}
+
+export const CALENDAR_THEME_STORAGE_KEY = 'cistek_calendar_theme';
+export const CALENDAR_HOLIDAYS_STORAGE_KEY = 'cistek_calendar_show_holidays';
+
+export function readStoredCalendarTheme(): CalendarThemeId {
+  try {
+    const v = localStorage.getItem(CALENDAR_THEME_STORAGE_KEY);
+    if (v === 'auto' || (v && v in CALENDAR_AESTHETIC_PRESETS)) {
+      return v as CalendarThemeId;
+    }
+  } catch {
+    // ignore
+  }
+  return 'auto';
+}
+
+export function readStoredShowHolidays(): boolean {
+  try {
+    const v = localStorage.getItem(CALENDAR_HOLIDAYS_STORAGE_KEY);
+    if (v === 'false') return false;
+  } catch {
+    // ignore
+  }
+  return true;
+}
+
+export function saveLocalCalendarPrefs(theme: CalendarThemeId, showHolidays: boolean): void {
+  try {
+    localStorage.setItem(CALENDAR_THEME_STORAGE_KEY, theme);
+    localStorage.setItem(CALENDAR_HOLIDAYS_STORAGE_KEY, showHolidays ? 'true' : 'false');
+  } catch {
+    // ignore
+  }
+}

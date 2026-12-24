@@ -133,6 +133,8 @@ export interface UserPreferences {
   calendar_sound?: string;
   chat_sound?: string;
   custom_sounds?: Record<string, CustomSoundEntry>;
+  calendar_theme?: string;
+  calendar_show_holidays?: boolean;
 }
 
 export interface PostItNote {
