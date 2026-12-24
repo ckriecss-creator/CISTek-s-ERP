@@ -2746,6 +2746,9 @@ app.post('/api/preferences', requireUserAuth, (req: AuthedRequest, res) => {
   const safePatch: Partial<NonNullable<UserRecord['prefs']>> = {
     ...(incoming as UserRecord['prefs']),
   };
+  if ('tema' in incoming && (incoming.tema === 'auto' || incoming.tema === 'dark' || incoming.tema === 'light')) {
+    safePatch.tema = incoming.tema;
+  }
   if ('calendar_theme' in incoming && typeof incoming.calendar_theme === 'string') {
     safePatch.calendar_theme = incoming.calendar_theme.replace(/[^a-z0-9_]/gi, '').slice(0, 40) || 'auto';
   }
@@ -4880,14 +4883,17 @@ app.post(
     const ai = getServerGemini();
     if (!ai) {
       res.status(503).json({
-        error: 'El servicio de análisis IA no está configurado en el servidor.',
+        error:
+          'El servicio de IA no está activo. Configura la variable GEMINI_API_KEY en el servidor (Settings > Secrets en la nube, o archivo .env en tu PC servidor) y reinicia.',
       });
       return;
     }
 
     const file = req.file;
     if (!file) {
-      res.status(400).json({ error: 'Adjunta un archivo de productos (CSV, TXT, JSON, PDF o imagen).' });
+      res.status(400).json({
+        error: 'Adjunta un archivo de productos (Excel .xlsx/.xls/.ods, CSV, TSV, TXT, JSON, XML, PDF o imagen).',
+      });
       return;
     }
 

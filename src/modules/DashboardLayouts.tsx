@@ -6,10 +6,12 @@ import {
   CalendarClock,
   CheckCircle2,
   Cloud,
+  Crown,
   Dumbbell,
   FolderArchive,
   LayoutGrid,
   ListTodo,
+  Paperclip,
   Pin,
   Plus,
   ShoppingCart,
@@ -63,6 +65,15 @@ export interface AltDashboardProps {
   ownPri: 'Baja' | 'Media' | 'Alta';
   setOwnPri: (v: 'Baja' | 'Media' | 'Alta') => void;
   handleOwnTask: (e: React.FormEvent) => Promise<void>;
+  adminDesc: string;
+  setAdminDesc: (v: string) => void;
+  adminPri: 'Baja' | 'Media' | 'Alta';
+  setAdminPri: (v: 'Baja' | 'Media' | 'Alta') => void;
+  adminDest: string[];
+  setAdminDest: (v: string[]) => void;
+  adminFile: File | null;
+  setAdminFile: (f: File | null) => void;
+  handleAdminTask: (e: React.FormEvent) => Promise<void>;
   noteTitle: string;
   setNoteTitle: (v: string) => void;
   noteBody: string;
@@ -187,6 +198,196 @@ export const DashboardLayouts: React.FC<AltDashboardProps> = (p) => {
     </div>
   );
 
+  const ownTaskFormCard = (
+    <form
+      onSubmit={p.handleOwnTask}
+      className="space-y-2 rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900"
+    >
+      <h3 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
+        <ListTodo className="h-3.5 w-3.5" /> Nueva Tarea Propia
+      </h3>
+      <input
+        type="text"
+        required
+        value={p.ownDesc}
+        onChange={(e) => p.setOwnDesc(e.target.value)}
+        placeholder="¿Qué necesitas hacer hoy?"
+        className="min-h-[38px] w-full rounded-lg border border-slate-200 bg-slate-50 px-3 text-xs dark:border-slate-700 dark:bg-slate-950"
+      />
+      <div className="flex gap-2">
+        <select
+          value={p.ownPri}
+          onChange={(e) => p.setOwnPri(e.target.value as 'Baja' | 'Media' | 'Alta')}
+          className="min-h-[38px] rounded-lg border border-slate-200 bg-slate-50 px-2 text-xs dark:border-slate-700 dark:bg-slate-950"
+        >
+          <option value="Alta">Alta</option>
+          <option value="Media">Media</option>
+          <option value="Baja">Baja</option>
+        </select>
+        <button
+          type="submit"
+          className="min-h-[38px] flex-1 rounded-lg bg-emerald-600 text-xs font-bold text-white hover:bg-emerald-700"
+        >
+          Registrar Tarea
+        </button>
+      </div>
+    </form>
+  );
+
+  const adminTaskFormCard = p.isAdmin ? (
+    <form
+      onSubmit={p.handleAdminTask}
+      className="space-y-2 rounded-2xl border border-red-500/30 bg-white p-4 dark:border-red-500/25 dark:bg-slate-900"
+    >
+      <h3 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-red-600 dark:text-red-400">
+        <Crown className="h-3.5 w-3.5" /> Admin Tareas (Asignar)
+      </h3>
+      <div className="flex max-h-20 flex-wrap gap-1 overflow-y-auto rounded-lg bg-slate-50 p-1.5 dark:bg-slate-950">
+        {p.recipientOptions.map((opt) => {
+          const selected = p.adminDest.includes(opt);
+          return (
+            <button
+              key={opt}
+              type="button"
+              onClick={() => p.toggleRecipient(p.adminDest, p.setAdminDest, opt)}
+              className={`rounded-md border px-2 py-0.5 text-[10px] font-semibold ${
+                selected
+                  ? 'border-red-500 bg-red-500/15 font-bold text-red-600 dark:text-red-300'
+                  : 'border-transparent bg-slate-200/70 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
+              }`}
+            >
+              {opt === 'GENERAL' ? 'TODOS' : opt}
+            </button>
+          );
+        })}
+      </div>
+      <input
+        type="text"
+        required
+        value={p.adminDesc}
+        onChange={(e) => p.setAdminDesc(e.target.value)}
+        placeholder="Instrucción para el equipo..."
+        className="min-h-[38px] w-full rounded-lg border border-slate-200 bg-slate-50 px-3 text-xs dark:border-slate-700 dark:bg-slate-950"
+      />
+      <div className="flex gap-2">
+        <select
+          value={p.adminPri}
+          onChange={(e) => p.setAdminPri(e.target.value as 'Baja' | 'Media' | 'Alta')}
+          className="min-h-[38px] rounded-lg border border-slate-200 bg-slate-50 px-2 text-xs dark:border-slate-700 dark:bg-slate-950"
+        >
+          <option value="Alta">Alta</option>
+          <option value="Media">Media</option>
+          <option value="Baja">Baja</option>
+        </select>
+        <label className="flex min-h-[38px] min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-[11px] text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300">
+          <Paperclip className="h-3.5 w-3.5 shrink-0" />
+          <span className="truncate">{p.adminFile ? p.adminFile.name : 'Adjunto'}</span>
+          <input
+            type="file"
+            className="hidden"
+            onChange={(e) => p.setAdminFile(e.target.files?.[0] || null)}
+          />
+        </label>
+        <button
+          type="submit"
+          className="min-h-[38px] shrink-0 rounded-lg bg-red-600 px-3 text-xs font-bold text-white hover:bg-red-700"
+        >
+          Asignar
+        </button>
+      </div>
+    </form>
+  ) : null;
+
+  const postItPanelCard = (maxListHeight = 'max-h-[240px]') => (
+    <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+      <h3 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-amber-600 dark:text-amber-400">
+        <Pin className="h-4 w-4" /> Notas y Post-its ({p.notas.length})
+      </h3>
+      <form onSubmit={p.handleAddNote} className="space-y-2 rounded-xl border border-amber-500/25 bg-amber-50/60 p-2.5 dark:bg-amber-950/20">
+        <input
+          type="text"
+          required
+          value={p.noteTitle}
+          onChange={(e) => p.setNoteTitle(e.target.value)}
+          placeholder="Título de la nota..."
+          className="min-h-[34px] w-full rounded-lg border border-amber-300/70 bg-white px-2.5 text-xs text-slate-900 dark:border-amber-800/60 dark:bg-slate-950 dark:text-slate-100"
+        />
+        <div className="flex gap-1.5">
+          <input
+            type="text"
+            required
+            value={p.noteBody}
+            onChange={(e) => p.setNoteBody(e.target.value)}
+            placeholder="Escribe el recordatorio..."
+            className="min-h-[34px] flex-1 rounded-lg border border-amber-300/70 bg-white px-2.5 text-xs text-slate-900 dark:border-amber-800/60 dark:bg-slate-950 dark:text-slate-100"
+          />
+          <button
+            type="submit"
+            className="min-h-[34px] shrink-0 rounded-lg bg-amber-500 px-3 text-xs font-bold text-slate-950 hover:bg-amber-400"
+          >
+            Fijar
+          </button>
+        </div>
+      </form>
+      <div className={`${maxListHeight} space-y-2 overflow-y-auto pr-1`}>
+        {p.notas.length === 0 ? (
+          <p className="py-4 text-center text-xs text-slate-500">No tienes notas adheridas.</p>
+        ) : (
+          [...p.notas].reverse().map(p.renderPostItCard)
+        )}
+      </div>
+    </div>
+  );
+
+  const agendaPanelCard = (
+    <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <h3 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-purple-600 dark:text-purple-400">
+          <CalendarClock className="h-4 w-4" /> Agenda Próxima ({p.tareasCal.length})
+        </h3>
+        {p.onSelectModule && (
+          <button
+            type="button"
+            onClick={() => p.onSelectModule?.('calendario')}
+            className="text-[11px] font-semibold text-purple-600 hover:underline dark:text-purple-400"
+          >
+            Abrir Calendario
+          </button>
+        )}
+      </div>
+      {upcomingEvents.length === 0 ? (
+        <p className="text-xs text-slate-500">Sin eventos próximos.</p>
+      ) : (
+        <div className="space-y-1.5">
+          {upcomingEvents.map((ev) => (
+            <div
+              key={ev.id}
+              className="rounded-lg border border-slate-200 bg-slate-50 p-2 text-xs dark:border-slate-800 dark:bg-slate-950"
+            >
+              <div className="font-mono text-[10px] font-semibold text-purple-600 dark:text-purple-400">
+                {ev.fecha_hora.replace('T', ' ')}
+              </div>
+              <div className="font-semibold text-slate-800 dark:text-slate-100">{ev.descripcion}</div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+
+  const fullModulesRow = p.isAdmin ? (
+    <div className="grid grid-cols-3 gap-4">
+      {ownTaskFormCard}
+      {adminTaskFormCard}
+      {postItPanelCard('max-h-[200px]')}
+    </div>
+  ) : (
+    <div className="grid grid-cols-2 gap-4">
+      {ownTaskFormCard}
+      {postItPanelCard('max-h-[200px]')}
+    </div>
+  );
+
   // 2. EJECUTIVO
   if (p.layout === 'ejecutivo') {
     return (
@@ -297,19 +498,15 @@ export const DashboardLayouts: React.FC<AltDashboardProps> = (p) => {
               <div className="mb-3">{recipientChips}</div>
               {quickButtonsGrid(false)}
             </div>
-            <div className="flex-1 rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
-              <h3 className="mb-3 flex items-center gap-2 text-sm font-bold text-amber-500">
-                <Pin className="h-4 w-4" /> Notas Rápidas
-              </h3>
-              <div className="max-h-[210px] space-y-2.5 overflow-y-auto pr-1">
-                {p.notas.length === 0 ? (
-                  <p className="text-xs text-slate-500">No tienes notas aún.</p>
-                ) : (
-                  [...p.notas].reverse().map(p.renderPostItCard)
-                )}
-              </div>
-            </div>
+            {postItPanelCard('max-h-[210px]')}
           </section>
+        </div>
+
+        {/* Tareas propias, Admin Tareas y Agenda */}
+        <div className={`grid gap-4 ${p.isAdmin ? 'grid-cols-3' : 'grid-cols-2'}`}>
+          {ownTaskFormCard}
+          {adminTaskFormCard}
+          {agendaPanelCard}
         </div>
       </div>
     );
@@ -446,20 +643,11 @@ export const DashboardLayouts: React.FC<AltDashboardProps> = (p) => {
                 </div>
               )}
             </div>
-            <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
-              <h3 className="mb-2 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-amber-500">
-                <Pin className="h-4 w-4" /> Muro Post-its
-              </h3>
-              <div className="max-h-[260px] space-y-2.5 overflow-y-auto pr-1">
-                {p.notas.length === 0 ? (
-                  <p className="text-xs text-slate-500">Sin notas.</p>
-                ) : (
-                  [...p.notas].reverse().map(p.renderPostItCard)
-                )}
-              </div>
-            </div>
+            {postItPanelCard('max-h-[240px]')}
           </section>
         </div>
+
+        {p.isAdmin && <div>{adminTaskFormCard}</div>}
       </div>
     );
   }
@@ -522,6 +710,9 @@ export const DashboardLayouts: React.FC<AltDashboardProps> = (p) => {
             )}
           </div>
         </section>
+
+        {fullModulesRow}
+        {agendaPanelCard}
       </div>
     );
   }
@@ -662,6 +853,8 @@ export const DashboardLayouts: React.FC<AltDashboardProps> = (p) => {
             </div>
           </section>
         </div>
+
+        {fullModulesRow}
       </div>
     );
   }
@@ -788,6 +981,11 @@ export const DashboardLayouts: React.FC<AltDashboardProps> = (p) => {
             </div>
           </section>
         </div>
+
+        <div className={`grid gap-3 ${p.isAdmin ? 'grid-cols-2' : 'grid-cols-1'}`}>
+          {adminTaskFormCard}
+          {agendaPanelCard}
+        </div>
       </div>
     );
   }
@@ -873,17 +1071,17 @@ export const DashboardLayouts: React.FC<AltDashboardProps> = (p) => {
         </div>
       </div>
 
-      {/* Post-its Bento */}
-      <div className="col-span-5 rounded-3xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
-        <h3 className="mb-3 flex items-center gap-2 text-sm font-bold text-amber-500">
-          <Pin className="h-4 w-4" /> Muro de Post-its
-        </h3>
-        <div className="max-h-[340px] space-y-2.5 overflow-y-auto pr-1">
-          {p.notas.length === 0 ? (
-            <p className="py-10 text-center text-xs text-slate-500">Sin notas adheridas.</p>
-          ) : (
-            [...p.notas].reverse().map(p.renderPostItCard)
-          )}
+      {/* Post-its Bento (con creador incluido) */}
+      <div className="col-span-5">
+        {postItPanelCard('max-h-[260px]')}
+      </div>
+
+      {/* Tareas, Admin Tareas y Agenda Bento */}
+      <div className="col-span-12">
+        <div className={`grid gap-4 ${p.isAdmin ? 'grid-cols-3' : 'grid-cols-2'}`}>
+          {ownTaskFormCard}
+          {adminTaskFormCard}
+          {agendaPanelCard}
         </div>
       </div>
     </div>

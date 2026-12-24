@@ -27,14 +27,18 @@ export interface CalendarAestheticPreset {
   name: string;
   subtitle: string;
   emoji: string;
+  isDarkSurface?: boolean;
   swatchClass: string;
   bannerClass: string;
   bannerTextClass: string;
   bannerSubTextClass: string;
+  bannerControlClass: string;
+  bannerChipClass: string;
   bannerButtonClass: string;
   gridWrapperClass: string;
   weekdayClass: string;
   dayCellClass: string;
+  dayNumberClass: string;
   todayCellClass: string;
   todayNumberClass: string;
   decorativeOverlay: string; // CSS background-image radial pattern
@@ -60,14 +64,30 @@ function getThirdSundayOfJune(year: number): number {
 
 const BADGE_CLASSES: Record<MexicanHoliday['category'], string> = {
   civica:
-    'bg-emerald-600/15 text-emerald-800 border-emerald-500/30 dark:bg-emerald-500/20 dark:text-emerald-200 dark:border-emerald-400/30',
+    'bg-emerald-600/15 text-emerald-900 border-emerald-600/35 dark:bg-emerald-500/25 dark:text-emerald-100 dark:border-emerald-400/40',
   festiva:
-    'bg-rose-600/15 text-rose-800 border-rose-500/30 dark:bg-rose-500/20 dark:text-rose-200 dark:border-rose-400/30',
+    'bg-rose-600/15 text-rose-900 border-rose-600/35 dark:bg-rose-500/25 dark:text-rose-100 dark:border-rose-400/40',
   familia:
-    'bg-amber-500/15 text-amber-800 border-amber-500/30 dark:bg-amber-500/20 dark:text-amber-200 dark:border-amber-400/30',
+    'bg-amber-500/20 text-amber-950 border-amber-600/40 dark:bg-amber-500/25 dark:text-amber-100 dark:border-amber-400/40',
   estacion:
-    'bg-sky-500/15 text-sky-800 border-sky-500/30 dark:bg-sky-500/20 dark:text-sky-200 dark:border-sky-400/30',
+    'bg-sky-600/15 text-sky-900 border-sky-600/35 dark:bg-sky-500/25 dark:text-sky-100 dark:border-sky-400/40',
 };
+
+const DARK_SURFACE_BADGE_CLASSES: Record<MexicanHoliday['category'], string> = {
+  civica: 'bg-emerald-500/25 text-emerald-100 border-emerald-400/40',
+  festiva: 'bg-rose-500/25 text-rose-100 border-rose-400/40',
+  familia: 'bg-amber-500/25 text-amber-100 border-amber-400/40',
+  estacion: 'bg-sky-500/25 text-sky-100 border-sky-400/40',
+};
+
+export function getHolidayBadgeClass(
+  holiday: MexicanHoliday,
+  isDarkSurface?: boolean
+): string {
+  return isDarkSurface
+    ? DARK_SURFACE_BADGE_CLASSES[holiday.category]
+    : holiday.badgeClass;
+}
 
 export function getMexicanHolidaysForYear(year: number): MexicanHoliday[] {
   const fathersDay = getThirdSundayOfJune(year);
@@ -376,18 +396,23 @@ export const CALENDAR_AESTHETIC_PRESETS: Record<
     emoji: '📅',
     swatchClass: 'bg-gradient-to-br from-slate-700 via-blue-700 to-indigo-800',
     bannerClass:
-      'border-slate-200 bg-gradient-to-r from-white via-slate-50 to-blue-50 dark:border-slate-800 dark:from-slate-900 dark:via-slate-900 dark:to-blue-950/60',
+      'border-slate-300 bg-gradient-to-r from-white via-slate-50 to-blue-50 dark:border-slate-700 dark:from-slate-900 dark:via-slate-900 dark:to-blue-950/70',
     bannerTextClass: 'text-slate-900 dark:text-white',
-    bannerSubTextClass: 'text-slate-500 dark:text-slate-400',
+    bannerSubTextClass: 'text-slate-600 dark:text-slate-300',
+    bannerControlClass:
+      'border-slate-300 bg-white text-slate-800 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700',
+    bannerChipClass:
+      'border-slate-300/90 bg-white/90 text-slate-800 hover:bg-white dark:border-slate-700 dark:bg-slate-800/90 dark:text-slate-100 dark:hover:bg-slate-700',
     bannerButtonClass: 'bg-blue-600 text-white hover:bg-blue-700',
     gridWrapperClass:
-      'border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900',
-    weekdayClass: 'text-slate-500 dark:text-slate-400',
+      'border-slate-200 bg-white text-slate-900 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100',
+    weekdayClass: 'text-slate-600 dark:text-slate-300',
     dayCellClass:
-      'border-slate-200/90 bg-slate-50/50 hover:border-blue-500 dark:border-slate-800 dark:bg-slate-950/40',
+      'border-slate-200 bg-slate-50/80 hover:border-blue-500 dark:border-slate-800 dark:bg-slate-950/60',
+    dayNumberClass: 'text-slate-800 dark:text-slate-100',
     todayCellClass:
-      'border-blue-500 bg-blue-50/70 ring-1 ring-blue-500/30 dark:bg-blue-950/30',
-    todayNumberClass: 'text-blue-600 dark:text-blue-400',
+      'border-blue-600 bg-blue-50 ring-1 ring-blue-500/35 dark:border-blue-400 dark:bg-blue-950/45',
+    todayNumberClass: 'text-blue-700 dark:text-blue-300',
     decorativeOverlay: 'none',
     cornerMotif: '',
   },
@@ -398,20 +423,25 @@ export const CALENDAR_AESTHETIC_PRESETS: Record<
     emoji: '🇲🇽',
     swatchClass: 'bg-gradient-to-r from-emerald-700 via-white to-red-700',
     bannerClass:
-      'border-emerald-600/40 bg-gradient-to-r from-emerald-800 via-emerald-700 to-red-700 shadow-sm',
+      'border-emerald-700/50 bg-gradient-to-r from-emerald-900 via-emerald-800 to-red-800 shadow-sm',
     bannerTextClass: 'text-white',
     bannerSubTextClass: 'text-emerald-100',
-    bannerButtonClass: 'bg-white/95 text-emerald-900 hover:bg-white',
+    bannerControlClass:
+      'border-white/30 bg-black/25 text-white hover:bg-black/40',
+    bannerChipClass:
+      'border-white/30 bg-black/25 text-white hover:bg-black/40',
+    bannerButtonClass: 'bg-white text-emerald-950 hover:bg-emerald-50',
     gridWrapperClass:
-      'border-emerald-500/30 bg-gradient-to-br from-emerald-50/60 via-white to-red-50/50 dark:border-emerald-700/40 dark:from-emerald-950/30 dark:via-slate-900 dark:to-red-950/25',
-    weekdayClass: 'text-emerald-800 dark:text-emerald-300',
+      'border-emerald-500/35 bg-gradient-to-br from-emerald-50/80 via-white to-red-50/70 text-slate-900 dark:border-emerald-700/50 dark:from-emerald-950/45 dark:via-slate-900 dark:to-red-950/35 dark:text-slate-100',
+    weekdayClass: 'text-emerald-900 dark:text-emerald-200',
     dayCellClass:
-      'border-emerald-200/70 bg-white/80 hover:border-red-500 dark:border-emerald-900/50 dark:bg-slate-950/60',
+      'border-emerald-200 bg-white/95 hover:border-red-500 dark:border-emerald-900/60 dark:bg-slate-950/75',
+    dayNumberClass: 'text-slate-900 dark:text-emerald-50',
     todayCellClass:
-      'border-red-500 bg-emerald-50/80 ring-2 ring-emerald-500/30 dark:border-red-400 dark:bg-emerald-950/40',
-    todayNumberClass: 'text-red-600 dark:text-red-400',
+      'border-red-600 bg-emerald-50 ring-2 ring-emerald-500/35 dark:border-red-400 dark:bg-emerald-950/55',
+    todayNumberClass: 'text-red-700 dark:text-red-300',
     decorativeOverlay:
-      'radial-gradient(circle at 85% 18%, rgba(255,255,255,0.22) 0, transparent 36%), radial-gradient(circle at 12% 85%, rgba(250,204,21,0.18) 0, transparent 35%)',
+      'radial-gradient(circle at 85% 18%, rgba(255,255,255,0.16) 0, transparent 36%), radial-gradient(circle at 12% 85%, rgba(250,204,21,0.14) 0, transparent 35%)',
     cornerMotif: '🇲🇽',
   },
   primavera: {
@@ -419,22 +449,27 @@ export const CALENDAR_AESTHETIC_PRESETS: Record<
     name: 'Primavera Floral',
     subtitle: 'Verde fresco, rosa cerezo y luz de jardín.',
     emoji: '🌸',
-    swatchClass: 'bg-gradient-to-br from-emerald-400 via-pink-300 to-amber-200',
+    swatchClass: 'bg-gradient-to-br from-emerald-500 via-teal-500 to-rose-400',
     bannerClass:
-      'border-pink-300/60 bg-gradient-to-r from-emerald-500 via-teal-400 to-pink-400 shadow-sm',
+      'border-emerald-700/40 bg-gradient-to-r from-emerald-800 via-teal-700 to-rose-700 shadow-sm',
     bannerTextClass: 'text-white',
-    bannerSubTextClass: 'text-white/90',
-    bannerButtonClass: 'bg-white text-emerald-800 hover:bg-emerald-50',
+    bannerSubTextClass: 'text-emerald-50',
+    bannerControlClass:
+      'border-white/30 bg-black/25 text-white hover:bg-black/40',
+    bannerChipClass:
+      'border-white/30 bg-black/25 text-white hover:bg-black/40',
+    bannerButtonClass: 'bg-white text-emerald-950 hover:bg-emerald-50',
     gridWrapperClass:
-      'border-pink-200/80 bg-gradient-to-br from-emerald-50/60 via-white to-pink-50/70 dark:border-pink-900/40 dark:from-emerald-950/25 dark:via-slate-900 dark:to-pink-950/25',
-    weekdayClass: 'text-emerald-700 dark:text-pink-300',
+      'border-pink-300/80 bg-gradient-to-br from-emerald-50/80 via-white to-pink-50/80 text-slate-900 dark:border-pink-800/50 dark:from-emerald-950/35 dark:via-slate-900 dark:to-pink-950/35 dark:text-slate-100',
+    weekdayClass: 'text-emerald-900 dark:text-pink-200',
     dayCellClass:
-      'border-pink-200/60 bg-white/85 hover:border-pink-400 dark:border-emerald-900/40 dark:bg-slate-950/55',
+      'border-pink-200 bg-white/95 hover:border-pink-500 dark:border-emerald-900/55 dark:bg-slate-950/75',
+    dayNumberClass: 'text-slate-900 dark:text-pink-50',
     todayCellClass:
-      'border-pink-500 bg-pink-50/80 ring-2 ring-emerald-400/30 dark:bg-pink-950/35',
-    todayNumberClass: 'text-pink-600 dark:text-pink-300',
+      'border-pink-600 bg-pink-50 ring-2 ring-emerald-500/35 dark:border-pink-400 dark:bg-pink-950/50',
+    todayNumberClass: 'text-pink-700 dark:text-pink-200',
     decorativeOverlay:
-      'radial-gradient(circle at 15% 20%, rgba(255,255,255,0.32) 0, transparent 28%), radial-gradient(circle at 82% 75%, rgba(253,186,116,0.28) 0, transparent 35%)',
+      'radial-gradient(circle at 15% 20%, rgba(255,255,255,0.18) 0, transparent 28%), radial-gradient(circle at 82% 75%, rgba(253,186,116,0.18) 0, transparent 35%)',
     cornerMotif: '🌸',
   },
   verano: {
@@ -442,22 +477,27 @@ export const CALENDAR_AESTHETIC_PRESETS: Record<
     name: 'Verano Tropical',
     subtitle: 'Turquesa costero, coral vibrante y sol cálido.',
     emoji: '☀️',
-    swatchClass: 'bg-gradient-to-br from-cyan-400 via-sky-500 to-orange-400',
+    swatchClass: 'bg-gradient-to-br from-cyan-500 via-sky-600 to-amber-500',
     bannerClass:
-      'border-cyan-300/60 bg-gradient-to-r from-cyan-600 via-sky-500 to-amber-500 shadow-sm',
+      'border-cyan-700/40 bg-gradient-to-r from-cyan-900 via-sky-800 to-amber-700 shadow-sm',
     bannerTextClass: 'text-white',
     bannerSubTextClass: 'text-cyan-50',
-    bannerButtonClass: 'bg-white text-sky-900 hover:bg-amber-50',
+    bannerControlClass:
+      'border-white/30 bg-black/25 text-white hover:bg-black/40',
+    bannerChipClass:
+      'border-white/30 bg-black/25 text-white hover:bg-black/40',
+    bannerButtonClass: 'bg-white text-cyan-950 hover:bg-amber-50',
     gridWrapperClass:
-      'border-cyan-200/80 bg-gradient-to-br from-cyan-50/70 via-white to-amber-50/60 dark:border-cyan-900/40 dark:from-cyan-950/25 dark:via-slate-900 dark:to-amber-950/20',
-    weekdayClass: 'text-cyan-800 dark:text-cyan-300',
+      'border-cyan-300/80 bg-gradient-to-br from-cyan-50/80 via-white to-amber-50/70 text-slate-900 dark:border-cyan-800/50 dark:from-cyan-950/35 dark:via-slate-900 dark:to-amber-950/30 dark:text-slate-100',
+    weekdayClass: 'text-cyan-900 dark:text-cyan-200',
     dayCellClass:
-      'border-cyan-200/60 bg-white/85 hover:border-amber-400 dark:border-cyan-900/40 dark:bg-slate-950/55',
+      'border-cyan-200 bg-white/95 hover:border-amber-500 dark:border-cyan-900/55 dark:bg-slate-950/75',
+    dayNumberClass: 'text-slate-900 dark:text-cyan-50',
     todayCellClass:
-      'border-amber-500 bg-amber-50/70 ring-2 ring-cyan-400/40 dark:bg-amber-950/30',
-    todayNumberClass: 'text-amber-600 dark:text-amber-300',
+      'border-amber-600 bg-amber-50 ring-2 ring-cyan-500/40 dark:border-amber-400 dark:bg-amber-950/45',
+    todayNumberClass: 'text-amber-800 dark:text-amber-200',
     decorativeOverlay:
-      'radial-gradient(circle at 90% 15%, rgba(254,240,138,0.4) 0, transparent 32%), radial-gradient(circle at 10% 80%, rgba(103,232,249,0.28) 0, transparent 36%)',
+      'radial-gradient(circle at 90% 15%, rgba(254,240,138,0.22) 0, transparent 32%), radial-gradient(circle at 10% 80%, rgba(103,232,249,0.18) 0, transparent 36%)',
     cornerMotif: '☀️',
   },
   otono: {
@@ -467,20 +507,25 @@ export const CALENDAR_AESTHETIC_PRESETS: Record<
     emoji: '🍂',
     swatchClass: 'bg-gradient-to-br from-amber-500 via-orange-600 to-rose-800',
     bannerClass:
-      'border-orange-400/50 bg-gradient-to-r from-amber-600 via-orange-600 to-rose-800 shadow-sm',
+      'border-orange-700/45 bg-gradient-to-r from-amber-800 via-orange-800 to-rose-900 shadow-sm',
     bannerTextClass: 'text-white',
     bannerSubTextClass: 'text-amber-100',
+    bannerControlClass:
+      'border-white/30 bg-black/25 text-white hover:bg-black/40',
+    bannerChipClass:
+      'border-white/30 bg-black/25 text-white hover:bg-black/40',
     bannerButtonClass: 'bg-amber-50 text-orange-950 hover:bg-white',
     gridWrapperClass:
-      'border-amber-300/60 bg-gradient-to-br from-amber-50/75 via-orange-50/40 to-rose-50/50 dark:border-orange-900/40 dark:from-amber-950/25 dark:via-slate-900 dark:to-rose-950/25',
-    weekdayClass: 'text-orange-800 dark:text-amber-300',
+      'border-amber-300/80 bg-gradient-to-br from-amber-50/85 via-orange-50/50 to-rose-50/60 text-slate-900 dark:border-orange-800/50 dark:from-amber-950/35 dark:via-slate-900 dark:to-rose-950/35 dark:text-slate-100',
+    weekdayClass: 'text-orange-900 dark:text-amber-200',
     dayCellClass:
-      'border-amber-200/70 bg-white/80 hover:border-orange-500 dark:border-orange-900/40 dark:bg-slate-950/55',
+      'border-amber-200 bg-white/95 hover:border-orange-500 dark:border-orange-900/55 dark:bg-slate-950/75',
+    dayNumberClass: 'text-slate-900 dark:text-amber-50',
     todayCellClass:
-      'border-orange-500 bg-amber-100/70 ring-2 ring-orange-400/35 dark:bg-orange-950/40',
-    todayNumberClass: 'text-orange-700 dark:text-amber-300',
+      'border-orange-600 bg-amber-100/90 ring-2 ring-orange-500/35 dark:border-amber-400 dark:bg-orange-950/55',
+    todayNumberClass: 'text-orange-900 dark:text-amber-200',
     decorativeOverlay:
-      'radial-gradient(circle at 80% 25%, rgba(253,224,71,0.28) 0, transparent 30%), radial-gradient(circle at 18% 82%, rgba(251,146,60,0.25) 0, transparent 34%)',
+      'radial-gradient(circle at 80% 25%, rgba(253,224,71,0.18) 0, transparent 30%), radial-gradient(circle at 18% 82%, rgba(251,146,60,0.16) 0, transparent 34%)',
     cornerMotif: '🍂',
   },
   invierno: {
@@ -490,20 +535,25 @@ export const CALENDAR_AESTHETIC_PRESETS: Record<
     emoji: '❄️',
     swatchClass: 'bg-gradient-to-br from-slate-800 via-sky-700 to-indigo-400',
     bannerClass:
-      'border-sky-300/50 bg-gradient-to-r from-slate-800 via-sky-800 to-indigo-700 shadow-sm',
+      'border-sky-600/40 bg-gradient-to-r from-slate-900 via-sky-900 to-indigo-900 shadow-sm',
     bannerTextClass: 'text-white',
     bannerSubTextClass: 'text-sky-100',
-    bannerButtonClass: 'bg-sky-50 text-slate-900 hover:bg-white',
+    bannerControlClass:
+      'border-white/30 bg-black/25 text-white hover:bg-black/40',
+    bannerChipClass:
+      'border-white/30 bg-black/25 text-white hover:bg-black/40',
+    bannerButtonClass: 'bg-white text-slate-900 hover:bg-sky-50',
     gridWrapperClass:
-      'border-sky-200/80 bg-gradient-to-br from-sky-50/80 via-slate-50 to-indigo-50/60 dark:border-sky-900/50 dark:from-slate-900 dark:via-sky-950/35 dark:to-indigo-950/35',
-    weekdayClass: 'text-sky-800 dark:text-sky-300',
+      'border-sky-300/80 bg-gradient-to-br from-sky-50/85 via-slate-50 to-indigo-50/70 text-slate-900 dark:border-sky-800/50 dark:from-slate-900 dark:via-sky-950/45 dark:to-indigo-950/45 dark:text-slate-100',
+    weekdayClass: 'text-sky-900 dark:text-sky-200',
     dayCellClass:
-      'border-sky-200/60 bg-white/80 hover:border-sky-400 dark:border-sky-900/45 dark:bg-slate-950/60',
+      'border-sky-200 bg-white/95 hover:border-sky-500 dark:border-sky-900/55 dark:bg-slate-950/75',
+    dayNumberClass: 'text-slate-900 dark:text-sky-50',
     todayCellClass:
-      'border-sky-500 bg-sky-100/70 ring-2 ring-indigo-400/35 dark:bg-sky-950/45',
-    todayNumberClass: 'text-sky-700 dark:text-sky-300',
+      'border-sky-600 bg-sky-100/90 ring-2 ring-indigo-500/35 dark:border-sky-400 dark:bg-sky-950/60',
+    todayNumberClass: 'text-sky-900 dark:text-sky-200',
     decorativeOverlay:
-      'radial-gradient(circle at 20% 20%, rgba(255,255,255,0.28) 0, transparent 22%), radial-gradient(circle at 86% 70%, rgba(186,230,253,0.28) 0, transparent 34%)',
+      'radial-gradient(circle at 20% 20%, rgba(255,255,255,0.2) 0, transparent 22%), radial-gradient(circle at 86% 70%, rgba(186,230,253,0.18) 0, transparent 34%)',
     cornerMotif: '❄️',
   },
   nocturno_aurora: {
@@ -511,22 +561,28 @@ export const CALENDAR_AESTHETIC_PRESETS: Record<
     name: 'Aurora Nocturna',
     subtitle: 'Índigo profundo con destellos esmeralda y cian.',
     emoji: '🌌',
+    isDarkSurface: true,
     swatchClass: 'bg-gradient-to-br from-slate-950 via-indigo-900 to-emerald-500',
     bannerClass:
-      'border-indigo-500/40 bg-gradient-to-r from-slate-950 via-indigo-950 to-teal-900 shadow-sm',
+      'border-indigo-500/50 bg-gradient-to-r from-slate-950 via-indigo-950 to-teal-950 shadow-sm',
     bannerTextClass: 'text-white',
     bannerSubTextClass: 'text-teal-200',
-    bannerButtonClass: 'bg-emerald-500 text-slate-950 hover:bg-emerald-400',
+    bannerControlClass:
+      'border-white/25 bg-white/10 text-white hover:bg-white/20',
+    bannerChipClass:
+      'border-teal-300/30 bg-black/35 text-teal-100 hover:bg-black/50',
+    bannerButtonClass: 'bg-emerald-400 text-slate-950 hover:bg-emerald-300',
     gridWrapperClass:
-      'border-indigo-500/30 bg-gradient-to-br from-slate-950 via-indigo-950/90 to-slate-900 text-slate-100',
-    weekdayClass: 'text-teal-300',
+      'border-indigo-500/40 bg-gradient-to-br from-slate-950 via-indigo-950/95 to-slate-900 text-slate-100',
+    weekdayClass: 'text-teal-200',
     dayCellClass:
-      'border-indigo-800/70 bg-slate-900/70 hover:border-emerald-400 text-slate-100',
+      'border-indigo-800/80 bg-slate-900/90 text-slate-100 hover:border-emerald-400',
+    dayNumberClass: 'text-slate-100',
     todayCellClass:
-      'border-emerald-400 bg-emerald-950/60 ring-2 ring-emerald-400/35 text-white',
+      'border-emerald-400 bg-emerald-950/75 text-white ring-2 ring-emerald-400/40',
     todayNumberClass: 'text-emerald-300',
     decorativeOverlay:
-      'radial-gradient(circle at 75% 15%, rgba(52,211,153,0.25) 0, transparent 35%), radial-gradient(circle at 20% 85%, rgba(99,102,241,0.3) 0, transparent 40%)',
+      'radial-gradient(circle at 75% 15%, rgba(52,211,153,0.2) 0, transparent 35%), radial-gradient(circle at 20% 85%, rgba(99,102,241,0.26) 0, transparent 40%)',
     cornerMotif: '🌌',
   },
   minimal_papel: {
@@ -536,18 +592,24 @@ export const CALENDAR_AESTHETIC_PRESETS: Record<
     emoji: '📖',
     swatchClass: 'bg-gradient-to-br from-stone-100 via-amber-50 to-stone-300',
     bannerClass:
-      'border-stone-300 bg-gradient-to-r from-stone-50 via-amber-50/60 to-stone-100 dark:border-stone-700 dark:from-stone-900 dark:via-stone-900 dark:to-stone-800',
-    bannerTextClass: 'text-stone-900 dark:text-stone-100',
-    bannerSubTextClass: 'text-stone-600 dark:text-stone-400',
-    bannerButtonClass: 'bg-stone-900 text-stone-50 hover:bg-stone-800 dark:bg-stone-100 dark:text-stone-900',
+      'border-stone-300 bg-gradient-to-r from-stone-100 via-amber-50 to-stone-200 dark:border-stone-700 dark:from-stone-900 dark:via-stone-900 dark:to-stone-800',
+    bannerTextClass: 'text-stone-950 dark:text-stone-100',
+    bannerSubTextClass: 'text-stone-700 dark:text-stone-300',
+    bannerControlClass:
+      'border-stone-400/70 bg-white text-stone-900 hover:bg-stone-100 dark:border-stone-600 dark:bg-stone-800 dark:text-stone-100 dark:hover:bg-stone-700',
+    bannerChipClass:
+      'border-stone-400/60 bg-white/95 text-stone-900 hover:bg-white dark:border-stone-700 dark:bg-stone-800 dark:text-stone-100',
+    bannerButtonClass:
+      'bg-stone-900 text-stone-50 hover:bg-stone-800 dark:bg-amber-300 dark:text-stone-950 dark:hover:bg-amber-200',
     gridWrapperClass:
-      'border-stone-300 bg-[#fdfaf3] dark:border-stone-700 dark:bg-stone-900',
-    weekdayClass: 'text-stone-600 dark:text-stone-400',
+      'border-stone-300 bg-[#fdfaf3] text-stone-900 dark:border-stone-700 dark:bg-stone-900 dark:text-stone-100',
+    weekdayClass: 'text-stone-700 dark:text-stone-300',
     dayCellClass:
-      'border-stone-200 bg-white/80 hover:border-stone-500 dark:border-stone-800 dark:bg-stone-950/60',
+      'border-stone-300/80 bg-white hover:border-stone-600 dark:border-stone-800 dark:bg-stone-950/75',
+    dayNumberClass: 'text-stone-900 dark:text-stone-100',
     todayCellClass:
-      'border-stone-800 bg-amber-100/60 ring-1 ring-stone-700/30 dark:border-amber-400 dark:bg-stone-800',
-    todayNumberClass: 'text-stone-900 dark:text-amber-300',
+      'border-stone-900 bg-amber-100 ring-1 ring-stone-800/35 dark:border-amber-400 dark:bg-stone-800',
+    todayNumberClass: 'text-stone-950 dark:text-amber-300',
     decorativeOverlay: 'none',
     cornerMotif: '',
   },
@@ -558,20 +620,25 @@ export const CALENDAR_AESTHETIC_PRESETS: Record<
     emoji: '✨',
     swatchClass: 'bg-gradient-to-br from-zinc-900 via-amber-600 to-yellow-300',
     bannerClass:
-      'border-amber-500/45 bg-gradient-to-r from-zinc-900 via-neutral-900 to-amber-900 shadow-sm',
+      'border-amber-500/50 bg-gradient-to-r from-zinc-950 via-neutral-900 to-amber-900 shadow-sm',
     bannerTextClass: 'text-amber-50',
-    bannerSubTextClass: 'text-amber-200/90',
+    bannerSubTextClass: 'text-amber-200',
+    bannerControlClass:
+      'border-amber-300/35 bg-black/30 text-amber-50 hover:bg-black/45',
+    bannerChipClass:
+      'border-amber-300/35 bg-black/30 text-amber-100 hover:bg-black/45',
     bannerButtonClass: 'bg-amber-400 text-zinc-950 hover:bg-amber-300',
     gridWrapperClass:
-      'border-amber-400/40 bg-gradient-to-br from-amber-50/40 via-white to-zinc-100/70 dark:border-amber-500/30 dark:from-zinc-950 dark:via-zinc-900 dark:to-amber-950/25',
-    weekdayClass: 'text-amber-700 dark:text-amber-300',
+      'border-amber-400/50 bg-gradient-to-br from-amber-50/60 via-white to-zinc-100/80 text-zinc-900 dark:border-amber-500/35 dark:from-zinc-950 dark:via-zinc-900 dark:to-amber-950/35 dark:text-amber-50',
+    weekdayClass: 'text-amber-900 dark:text-amber-300',
     dayCellClass:
-      'border-amber-200/60 bg-white/85 hover:border-amber-500 dark:border-zinc-800 dark:bg-zinc-950/65',
+      'border-amber-200 bg-white/95 hover:border-amber-600 dark:border-zinc-800 dark:bg-zinc-950/80',
+    dayNumberClass: 'text-zinc-900 dark:text-amber-50',
     todayCellClass:
-      'border-amber-500 bg-amber-50 ring-2 ring-amber-400/40 dark:bg-amber-950/40',
-    todayNumberClass: 'text-amber-600 dark:text-amber-300',
+      'border-amber-600 bg-amber-100/80 ring-2 ring-amber-500/40 dark:border-amber-400 dark:bg-amber-950/55',
+    todayNumberClass: 'text-amber-900 dark:text-amber-200',
     decorativeOverlay:
-      'radial-gradient(circle at 82% 20%, rgba(251,191,36,0.28) 0, transparent 32%), radial-gradient(circle at 12% 85%, rgba(245,158,11,0.18) 0, transparent 32%)',
+      'radial-gradient(circle at 82% 20%, rgba(251,191,36,0.22) 0, transparent 32%), radial-gradient(circle at 12% 85%, rgba(245,158,11,0.16) 0, transparent 32%)',
     cornerMotif: '✨',
   },
 };

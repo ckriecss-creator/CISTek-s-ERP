@@ -1,5 +1,6 @@
 import path from 'path';
 import type { GoogleGenAI } from '@google/genai';
+import * as XLSX from 'xlsx';
 
 export interface ExtractedProductCandidate {
   codigo: string;
@@ -26,6 +27,12 @@ export interface AiProductAnalysisResult {
 }
 
 const TEXT_EXTENSIONS = new Set(['.csv', '.tsv', '.txt', '.json', '.xml']);
+const EXCEL_EXTENSIONS = new Set(['.xlsx', '.xls', '.ods']);
+const EXCEL_MIME_TYPES = new Set([
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  'application/vnd.ms-excel',
+  'application/vnd.oasis.opendocument.spreadsheet',
+]);
 const IMAGE_MIME_BY_EXT: Record<string, string> = {
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
@@ -64,7 +71,7 @@ export async function analyzeProductsDocumentWithAi(params: {
 
   const systemInstruction = [
     'Eres un especialista en migración de catálogos de inventario y punto de venta para CISTek ERP (México).',
-    'Analiza el documento adjunto exportado de otro sistema (CSV, TXT, JSON, XML, PDF o captura de pantalla/imagen).',
+    'Analiza el documento adjunto exportado de otro sistema (Excel .xlsx/.xls/.ods, CSV, TSV, TXT, JSON, XML, PDF o captura de pantalla/imagen).',
     'Extrae TODOS los productos/artículos reales que encuentres y devuélvelos en JSON estricto.',
     'Reglas importantes:',
     '- codigo: SKU, código principal o código de barras. Si no existe, genera uno corto único tipo "ART-001".',
@@ -93,12 +100,46 @@ export async function analyzeProductsDocumentWithAi(params: {
     | { type: 'document'; data: string; mime_type: string };
 
   const inputParts: InteractionInputPart[] = [];
+  const extraWarnings: string[] = [];
 
-  if (TEXT_EXTENSIONS.has(ext) || mimeType.startsWith('text/') || mimeType === 'application/json') {
+  if (EXCEL_EXTENSIONS.has(ext) || EXCEL_MIME_TYPES.has(mimeType)) {
+    const workbook = XLSX.read(buffer, { type: 'buffer' });
+    const sheetSections: string[] = [];
+    for (const sheetName of workbook.SheetNames) {
+      if (sheetSections.length >= 5) {
+        extraWarnings.push(
+          `El libro tiene ${workbook.SheetNames.length} hojas; se analizaron las primeras 5 hojas con datos.`
+        );
+        break;
+      }
+      const sheet = workbook.Sheets[sheetName];
+      if (!sheet) continue;
+      const csv = XLSX.utils.sheet_to_csv(sheet, { blankrows: false }).trim();
+      if (!csv) continue;
+      sheetSections.push(`=== HOJA: ${sheetName} ===\n${csv}`);
+    }
+    if (sheetSections.length === 0) {
+      throw new Error('El archivo de Excel está vacío o no contiene hojas con datos de productos.');
+    }
+    let combinedCsv = sheetSections.join('\n\n');
+    if (combinedCsv.length > 180_000) {
+      combinedCsv = combinedCsv.slice(0, 180_000);
+      extraWarnings.push(
+        'El archivo Excel es muy extenso; se analizó solo el primer bloque de datos. Divide el catálogo en archivos más pequeños si faltan productos.'
+      );
+    }
+    inputParts.push({
+      type: 'text',
+      text: `${userPromptLines.join('\n')}\n\n--- CONTENIDO DEL LIBRO EXCEL (CONVERTIDO A CSV) ---\n${combinedCsv}\n--- FIN DEL DOCUMENTO ---`,
+    });
+  } else if (TEXT_EXTENSIONS.has(ext) || mimeType.startsWith('text/') || mimeType === 'application/json') {
     let textContent = buffer.toString('utf8');
     // Limit huge text dumps safely to prevent exceeding context budget
     if (textContent.length > 180_000) {
       textContent = textContent.slice(0, 180_000);
+      extraWarnings.push(
+        'El documento es muy extenso; se analizó solo el primer bloque de texto. Divide el archivo si faltan productos.'
+      );
     }
     inputParts.push({
       type: 'text',
@@ -121,7 +162,7 @@ export async function analyzeProductsDocumentWithAi(params: {
     });
   } else {
     throw new Error(
-      'Formato no compatible. Sube CSV, TSV, TXT, JSON, PDF o una imagen/captura (PNG, JPG, WEBP) exportada desde el otro sistema.'
+      'Formato no compatible. Sube Excel (.xlsx, .xls, .ods), CSV, TSV, TXT, JSON, XML, PDF o imagen/captura (PNG, JPG, WEBP) exportada desde el otro sistema.'
     );
   }
 
@@ -235,9 +276,10 @@ export async function analyzeProductsDocumentWithAi(params: {
     });
   });
 
-  const warnings = Array.isArray(parsed.warnings)
+  const aiWarnings = Array.isArray(parsed.warnings)
     ? parsed.warnings.map((w) => String(w).trim()).filter(Boolean).slice(0, 12)
     : [];
+  const warnings = [...extraWarnings, ...aiWarnings].slice(0, 15);
 
   return {
     products,

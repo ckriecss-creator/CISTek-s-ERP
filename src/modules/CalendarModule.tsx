@@ -15,6 +15,7 @@ import {
 import { apiRequest } from '../lib/api';
 import {
   CALENDAR_THEME_OPTIONS,
+  getHolidayBadgeClass,
   getMexicanHolidaysForMonth,
   readStoredCalendarTheme,
   readStoredShowHolidays,
@@ -310,7 +311,7 @@ export const CalendarModule: React.FC<CalendarModuleProps> = ({
             <button
               type="button"
               onClick={() => setCursor(new Date(year, month - 1, 1))}
-              className={`flex h-10 w-10 items-center justify-center rounded-xl border border-current/20 bg-white/10 backdrop-blur-xs transition-colors hover:bg-white/20 ${preset.bannerTextClass}`}
+              className={`flex h-10 w-10 items-center justify-center rounded-xl border transition-colors ${preset.bannerControlClass}`}
               title="Mes anterior"
             >
               <ChevronLeft className="h-4 w-4" />
@@ -319,7 +320,7 @@ export const CalendarModule: React.FC<CalendarModuleProps> = ({
               <h2 className={`text-lg font-extrabold tracking-tight ${preset.bannerTextClass}`}>
                 {MONTH_NAMES[month]} {year}
               </h2>
-              <p className={`flex items-center justify-center gap-1 text-[11px] font-medium sm:justify-start ${preset.bannerSubTextClass}`}>
+              <p className={`flex items-center justify-center gap-1 text-[11px] font-semibold sm:justify-start ${preset.bannerSubTextClass}`}>
                 <span>{resolvedAesthetic.contextEmoji}</span>
                 <span>{resolvedAesthetic.contextLabel}</span>
               </p>
@@ -327,7 +328,7 @@ export const CalendarModule: React.FC<CalendarModuleProps> = ({
             <button
               type="button"
               onClick={() => setCursor(new Date(year, month + 1, 1))}
-              className={`flex h-10 w-10 items-center justify-center rounded-xl border border-current/20 bg-white/10 backdrop-blur-xs transition-colors hover:bg-white/20 ${preset.bannerTextClass}`}
+              className={`flex h-10 w-10 items-center justify-center rounded-xl border transition-colors ${preset.bannerControlClass}`}
               title="Mes siguiente"
             >
               <ChevronRight className="h-4 w-4" />
@@ -338,7 +339,7 @@ export const CalendarModule: React.FC<CalendarModuleProps> = ({
             <button
               type="button"
               onClick={() => setStyleOpen(true)}
-              className={`inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-current/25 bg-white/15 px-3.5 text-xs font-semibold backdrop-blur-xs transition-colors hover:bg-white/25 ${preset.bannerTextClass}`}
+              className={`inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border px-3.5 text-xs font-semibold transition-colors ${preset.bannerControlClass}`}
             >
               <Palette className="h-4 w-4" />
               <span>Estética</span>
@@ -357,7 +358,7 @@ export const CalendarModule: React.FC<CalendarModuleProps> = ({
 
         {/* COMMEMORATIVE DATES OF THE MONTH */}
         {monthHolidays.length > 0 && (
-          <div className="relative mt-3 flex flex-wrap gap-1.5 pt-2 border-t border-current/15">
+          <div className="relative mt-3 flex flex-wrap gap-1.5 border-t border-current/20 pt-2.5">
             {monthHolidays.map((h) => {
               const iso = `${year}-${String(month + 1).padStart(2, '0')}-${String(h.day).padStart(2, '0')}`;
               return (
@@ -365,7 +366,7 @@ export const CalendarModule: React.FC<CalendarModuleProps> = ({
                   key={h.id}
                   type="button"
                   onClick={() => setSelectedHoliday({ holiday: h, iso })}
-                  className={`inline-flex items-center gap-1 rounded-lg border border-current/20 bg-white/15 px-2 py-0.5 text-[11px] font-medium backdrop-blur-xs transition-colors hover:bg-white/30 ${preset.bannerTextClass}`}
+                  className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[11px] font-semibold transition-colors ${preset.bannerChipClass}`}
                 >
                   <span>{h.emoji}</span>
                   <span className="font-mono font-bold tabular-nums">{h.day}</span>
@@ -407,7 +408,7 @@ export const CalendarModule: React.FC<CalendarModuleProps> = ({
                 <div className="mb-1 flex items-center justify-between gap-1">
                   <span
                     className={`font-mono text-xs font-bold tabular-nums ${
-                      isToday ? preset.todayNumberClass : 'opacity-80'
+                      isToday ? preset.todayNumberClass : preset.dayNumberClass
                     }`}
                   >
                     {cell.day}
@@ -427,7 +428,7 @@ export const CalendarModule: React.FC<CalendarModuleProps> = ({
                         e.stopPropagation();
                         setSelectedHoliday({ holiday: h, iso: cell.iso });
                       }}
-                      className={`block w-full truncate rounded-md border px-1.5 py-0.5 text-left text-[10px] font-semibold transition-opacity hover:opacity-90 ${h.badgeClass}`}
+                      className={`block w-full truncate rounded-md border px-1.5 py-0.5 text-left text-[10px] font-semibold transition-opacity hover:opacity-90 ${getHolidayBadgeClass(h, preset.isDarkSurface)}`}
                     >
                       {h.shortTitle}
                     </button>

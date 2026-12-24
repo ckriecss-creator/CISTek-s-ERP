@@ -1,7 +1,7 @@
 {
   "name": "cistek-erp-corporativo",
   "private": true,
-  "version": "3.4.0",
+  "version": "3.5.1",
   "description": "Sistema ERP multi-empresa para PC y Android con Punto de Venta, Restaurante, Gimnasio, Contabilidad, Almacén, Calendario y Chat en tiempo real.",
   "author": "CISTek",
   "main": "electron/main.cjs",
@@ -36,7 +36,8 @@
     "react-dom": "^19.0.1",
     "vite": "^8.3.0",
     "vite-plugin-pwa": "^2.0.0",
-    "ws": "^8.23.3"
+    "ws": "^8.23.3",
+    "xlsx": "^0.18.5"
   },
   "devDependencies": {
     "@firebase/eslint-plugin-security-rules": "^0.0.2",

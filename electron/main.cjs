@@ -880,6 +880,71 @@ ipcMain.handle('cistek-install-update', async (_event, opts) => {
       };
     }
 
+    // Safety snapshot of all ERP JSON data (users, companies, POS, inventory, chat, calendar, notes, etc.)
+    // cistek-data already lives outside the install folder, and this adds an extra rollback copy.
+    try {
+      const dataDir = getDataDir();
+      const backupRoot = path.join(app.getPath('userData'), 'cistek-data-backups');
+      fs.mkdirSync(backupRoot, { recursive: true });
+      const snapName = `pre_update_v${normalizeSemver(currentVersion)}_to_v${normalizeSemver(targetVersion || currentVersion)}_${Date.now()}`;
+      const snapDir = path.join(backupRoot, snapName);
+      let backedUpFiles = 0;
+
+      const copyJsonTree = (srcDir, dstDir, depth = 0) => {
+        if (depth > 5 || !fs.existsSync(srcDir)) return;
+        const entries = fs.readdirSync(srcDir, { withFileTypes: true });
+        for (const entry of entries) {
+          if (entry.isSymbolicLink()) continue;
+          const srcPath = path.join(srcDir, entry.name);
+          const dstPath = path.join(dstDir, entry.name);
+          if (entry.isDirectory()) {
+            // Skip giant binary uploads folder — uploads stay untouched inside cistek-data
+            if (depth === 0 && entry.name === 'uploads') continue;
+            copyJsonTree(srcPath, dstPath, depth + 1);
+          } else if (entry.isFile() && entry.name.toLowerCase().endsWith('.json')) {
+            fs.mkdirSync(dstDir, { recursive: true });
+            fs.copyFileSync(srcPath, dstPath);
+            backedUpFiles += 1;
+          }
+        }
+      };
+
+      copyJsonTree(dataDir, snapDir, 0);
+      fs.mkdirSync(snapDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(snapDir, 'manifest.json'),
+        JSON.stringify(
+          {
+            createdAt: new Date().toISOString(),
+            fromVersion: currentVersion,
+            toVersion: targetVersion || '',
+            releaseId,
+            backedUpFiles,
+          },
+          null,
+          2
+        ),
+        'utf8'
+      );
+      appendLog(`Respaldo automático pre-actualización creado (${backedUpFiles} JSON): ${snapDir}\n`);
+
+      // Keep only the latest 3 pre-update backups
+      const allSnaps = fs
+        .readdirSync(backupRoot, { withFileTypes: true })
+        .filter((e) => e.isDirectory() && e.name.startsWith('pre_update_'))
+        .map((e) => ({ name: e.name, full: path.join(backupRoot, e.name), mtime: fs.statSync(path.join(backupRoot, e.name)).mtimeMs }))
+        .sort((a, b) => b.mtime - a.mtime);
+      for (const old of allSnaps.slice(3)) {
+        try {
+          fs.rmSync(old.full, { recursive: true, force: true });
+        } catch {
+          // Ignore old backup cleanup error
+        }
+      }
+    } catch (backupErr) {
+      appendLog(`[PRE-UPDATE BACKUP WARN] ${backupErr.message}\n`);
+    }
+
     // Synchronously inject the unique modification key & attempt state BEFORE spawning the installer or exiting.
     // On the next launch, seeing this key immediately skips prompt, download, and installation.
     if (effectiveUpdateKey) {

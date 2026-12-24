@@ -117,7 +117,7 @@ export interface CustomThemePalette {
 }
 
 export interface UserPreferences {
-  tema?: 'dark' | 'light';
+  tema?: 'dark' | 'light' | 'auto';
   color_theme?: ColorThemeId;
   custom_theme?: CustomThemePalette;
   usar_colores_festivos?: boolean;

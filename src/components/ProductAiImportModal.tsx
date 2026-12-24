@@ -57,7 +57,7 @@ export const ProductAiImportModal: React.FC<ProductAiImportModalProps> = ({
 
   const handleAnalyze = async () => {
     if (!selectedFile) {
-      setErrorMsg('Selecciona o arrastra un documento (CSV, TXT, JSON, PDF o imagen).');
+      setErrorMsg('Selecciona o arrastra un documento (Excel .xlsx/.xls/.ods, CSV, TXT, JSON, XML, PDF o imagen).');
       return;
     }
     setAnalyzing(true);
@@ -196,7 +196,7 @@ export const ProductAiImportModal: React.FC<ProductAiImportModalProps> = ({
                 Importar Productos desde Otros Sistemas (IA)
               </h3>
               <p className="text-xs text-slate-500">
-                Analiza catálogos en CSV, TSV, TXT, JSON, PDF o capturas de pantalla para cargarlos al POS.
+                Analiza catálogos en Excel (.xlsx, .xls, .ods), CSV, TSV, TXT, JSON, XML, PDF o capturas de pantalla para cargarlos al POS.
               </p>
             </div>
           </div>
@@ -234,7 +234,7 @@ export const ProductAiImportModal: React.FC<ProductAiImportModalProps> = ({
               <input
                 ref={fileInputRef}
                 type="file"
-                accept=".csv,.tsv,.txt,.json,.xml,.pdf,.png,.jpg,.jpeg,.webp"
+                accept=".xlsx,.xls,.ods,.csv,.tsv,.txt,.json,.xml,.pdf,.png,.jpg,.jpeg,.webp"
                 className="hidden"
                 onChange={(e) => handleFilePick(e.target.files?.[0] || null)}
               />
@@ -255,7 +255,7 @@ export const ProductAiImportModal: React.FC<ProductAiImportModalProps> = ({
                     Arrastra tu archivo o haz clic para seleccionarlo
                   </div>
                   <div className="mt-1 text-[11px] text-slate-500">
-                    Exportaciones de Eleventa, Aspel, SICAR, Loyverse, Excel guardado como CSV, PDF o fotos de listas.
+                    Soporta Excel (.xlsx, .xls, .ods), exportaciones de Eleventa, Aspel, SICAR, Loyverse, CSV, PDF o fotos de listas.
                   </div>
                 </>
               )}

@@ -510,6 +510,25 @@ export interface CustomThemeInput {
   radius?: 'sharp' | 'rounded' | 'pill';
 }
 
+export function getSystemPrefersDark(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return true;
+  try {
+    return window.matchMedia('(prefers-color-scheme: dark)').matches;
+  } catch {
+    return true;
+  }
+}
+
+export function resolveEffectiveThemeMode(
+  pref?: 'dark' | 'light' | 'auto',
+  systemDark?: boolean
+): 'dark' | 'light' {
+  if (pref === 'light') return 'light';
+  if (pref === 'dark') return 'dark';
+  const prefersDark = typeof systemDark === 'boolean' ? systemDark : getSystemPrefersDark();
+  return prefersDark ? 'dark' : 'light';
+}
+
 export function applyThemeToDocument(
   mode: 'dark' | 'light',
   colorTheme: ColorThemeDef,
@@ -519,6 +538,7 @@ export function applyThemeToDocument(
     forceGlobalColor?: boolean;
     useSeasonalColors?: boolean;
     seasonalMode?: SeasonalThemeId;
+    modePref?: 'dark' | 'light' | 'auto';
   }
 ): void {
   const root = document.documentElement;
@@ -606,6 +626,7 @@ export function applyThemeToDocument(
       THEME_CACHE_KEY,
       JSON.stringify({
         isLight,
+        modePref: options?.modePref || mode,
         activeKey,
         seasonalId: seasonal?.id || 'none',
         seasonalColors: applySeasonalPalette ? 'on' : 'off',
@@ -632,7 +653,8 @@ export function applyCachedThemeEarly(): void {
     const c = JSON.parse(raw) as Record<string, unknown>;
     if (!c || typeof c !== 'object') return;
     const root = document.documentElement;
-    const isLight = Boolean(c.isLight);
+    const modePref = c.modePref === 'auto' || c.modePref === 'light' || c.modePref === 'dark' ? c.modePref : undefined;
+    const isLight = modePref === 'auto' ? !getSystemPrefersDark() : Boolean(c.isLight);
     root.classList.toggle('dark', !isLight);
     root.style.colorScheme = isLight ? 'light' : 'dark';
     if (typeof c.activeKey === 'string') root.dataset.colorTheme = c.activeKey;

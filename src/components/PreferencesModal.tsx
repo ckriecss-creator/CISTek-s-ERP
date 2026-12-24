@@ -107,7 +107,7 @@ export const PreferencesModal: React.FC<PreferencesModalProps> = ({
   notify,
   onClose,
 }) => {
-  const [tema, setTema] = useState<'dark' | 'light'>(prefs.tema || 'dark');
+  const [tema, setTema] = useState<'dark' | 'light' | 'auto'>(prefs.tema || 'auto');
   const [colorTheme, setColorTheme] = useState<ColorThemeId>(prefs.color_theme || 'corporativo');
   const [customTheme, setCustomTheme] = useState<CustomThemePalette>(
     prefs.custom_theme || DEFAULT_CUSTOM_THEME_DARK
@@ -192,7 +192,7 @@ export const PreferencesModal: React.FC<PreferencesModalProps> = ({
 
   useEffect(() => {
     if (!open) return;
-    setTema(prefs.tema || 'dark');
+    setTema(prefs.tema || 'auto');
     setColorTheme(prefs.color_theme || 'corporativo');
     setCustomTheme(prefs.custom_theme || DEFAULT_CUSTOM_THEME_DARK);
     setUseSeasonalColors(Boolean(prefs.usar_colores_festivos));
@@ -646,12 +646,13 @@ export const PreferencesModal: React.FC<PreferencesModalProps> = ({
               <select
                 value={tema}
                 onChange={(e) => {
-                  const next = e.target.value as 'dark' | 'light';
+                  const next = e.target.value as 'dark' | 'light' | 'auto';
                   setTema(next);
                   emitPreview({ tema: next });
                 }}
                 className="min-h-[42px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm dark:border-slate-700 dark:bg-slate-950"
               >
+                <option value="auto">Automático (según dispositivo)</option>
                 <option value="dark">Modo Oscuro</option>
                 <option value="light">Modo Claro</option>
               </select>

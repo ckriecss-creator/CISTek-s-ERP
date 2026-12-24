@@ -12,8 +12,10 @@ import {
   Headset,
   LayoutDashboard,
   LogOut,
+  Maximize2,
   Menu,
   MessageSquare,
+  Minimize2,
   Paintbrush,
   Settings,
   ShoppingCart,
@@ -52,10 +54,12 @@ interface SidebarNavProps {
   unreadTotal: number;
   notifPermission: NotificationPermission | 'unsupported';
   wakeLockActive: boolean;
+  isFullscreen?: boolean;
   dashboardLayout?: DashboardLayoutId;
   seasonalTheme?: SeasonalThemeDef | null;
   onRequestNotifications: () => void;
   onToggleWakeLock: () => void;
+  onToggleFullscreen: () => void;
   onOpenChat: () => void;
   onOpenPreferences: () => void;
   onOpenBreak: () => void;
@@ -79,10 +83,12 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
   unreadTotal,
   notifPermission,
   wakeLockActive,
+  isFullscreen = false,
   dashboardLayout = 'clasico',
   seasonalTheme = null,
   onRequestNotifications,
   onToggleWakeLock,
+  onToggleFullscreen,
   onOpenChat,
   onOpenPreferences,
   onOpenBreak,
@@ -368,6 +374,19 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
               <Bell className="h-5 w-5" />
             )}
           </button>
+          <button
+            type="button"
+            onClick={onToggleFullscreen}
+            aria-label={isFullscreen ? 'Salir de pantalla completa' : 'Activar pantalla completa'}
+            title={isFullscreen ? 'Salir de pantalla completa' : 'Pantalla completa (POS táctil)'}
+            className={`flex h-11 w-11 items-center justify-center rounded-xl border ${
+              isFullscreen
+                ? 'border-sky-500/50 bg-sky-500/15 text-sky-600 dark:text-sky-400'
+                : 'border-slate-200 bg-white/80 text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:bg-white/5 dark:text-slate-200 dark:hover:bg-slate-800'
+            }`}
+          >
+            {isFullscreen ? <Minimize2 className="h-5 w-5" /> : <Maximize2 className="h-5 w-5" />}
+          </button>
           <PWAInstallButton compact />
           <button
             type="button"
@@ -460,6 +479,25 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
                   <span>Mantener Pantalla Alerta</span>
                 </span>
                 <span className="text-[11px] font-bold">{wakeLockActive ? 'ON' : 'OFF'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileDrawerOpen(false);
+                  onToggleFullscreen();
+                }}
+                className="flex min-h-[44px] w-full items-center justify-between gap-2 rounded-xl px-3.5 text-sm font-medium text-sky-600 hover:bg-sky-50 dark:text-sky-400 dark:hover:bg-sky-950/30"
+              >
+                <span className="flex items-center gap-3">
+                  {isFullscreen ? (
+                    <Minimize2 className="h-5 w-5 shrink-0" />
+                  ) : (
+                    <Maximize2 className="h-5 w-5 shrink-0" />
+                  )}
+                  <span>Pantalla Completa</span>
+                </span>
+                <span className="text-[11px] font-bold">{isFullscreen ? 'ON' : 'OFF'}</span>
               </button>
 
               <button
@@ -608,6 +646,19 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
             <div className="flex shrink-0 items-center gap-1.5">
               <button
                 type="button"
+                onClick={onToggleFullscreen}
+                aria-label={isFullscreen ? 'Salir de pantalla completa' : 'Activar pantalla completa'}
+                title={isFullscreen ? 'Salir de pantalla completa' : 'Pantalla completa (POS táctil)'}
+                className={`flex h-9 w-9 items-center justify-center rounded-xl transition-colors ${
+                  isFullscreen
+                    ? 'bg-sky-500/15 text-sky-600 dark:text-sky-400'
+                    : 'text-sky-600 hover:bg-sky-500/10 dark:text-sky-400'
+                }`}
+              >
+                {isFullscreen ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
+              </button>
+              <button
+                type="button"
                 onClick={onOpenPreferences}
                 title="Temas y Preferencias"
                 className="flex h-9 w-9 items-center justify-center rounded-xl text-purple-500 hover:bg-purple-500/10 dark:text-purple-400"
@@ -671,6 +722,19 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
           </div>
           <div className="flex shrink-0 items-center gap-2">
             <PWAInstallButton compact />
+            <button
+              type="button"
+              onClick={onToggleFullscreen}
+              aria-label={isFullscreen ? 'Salir de pantalla completa' : 'Activar pantalla completa'}
+              title={isFullscreen ? 'Salir de pantalla completa' : 'Pantalla completa (POS táctil)'}
+              className={`flex h-10 w-10 items-center justify-center rounded-lg transition-colors ${
+                isFullscreen
+                  ? 'bg-sky-500/20 text-sky-400'
+                  : 'text-sky-400 hover:bg-slate-800'
+              }`}
+            >
+              {isFullscreen ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
+            </button>
             <button
               type="button"
               onClick={onOpenPreferences}
@@ -860,6 +924,28 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
           {/* .nav-footer */}
           <div className="shrink-0 space-y-2 border-t border-slate-200 p-3 dark:border-white/10">
             {!isCompactRail && <PWAInstallButton />}
+            <button
+              type="button"
+              aria-label={isFullscreen ? 'Salir de pantalla completa' : 'Activar pantalla completa'}
+              title={isFullscreen ? 'Salir de pantalla completa' : 'Pantalla completa (POS táctil)'}
+              onClick={onToggleFullscreen}
+              className={`flex min-h-[40px] w-full items-center gap-3 px-3 text-[13px] font-bold transition-colors ${
+                isFullscreen
+                  ? 'bg-sky-500/15 text-sky-600 dark:text-sky-400'
+                  : 'text-sky-600 hover:bg-sky-500/10 dark:text-sky-400'
+              } ${isFloatingBento ? 'rounded-2xl' : 'rounded-lg'} ${
+                isCompactRail ? 'justify-center' : ''
+              }`}
+            >
+              {isFullscreen ? (
+                <Minimize2 className="h-4 w-4 shrink-0" />
+              ) : (
+                <Maximize2 className="h-4 w-4 shrink-0" />
+              )}
+              {!isCompactRail && (
+                <span className="truncate">{isFullscreen ? 'Salir Pantalla' : 'Pantalla Completa'}</span>
+              )}
+            </button>
             <button
               type="button"
               title="Tomar Break"

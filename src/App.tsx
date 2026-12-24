@@ -60,8 +60,10 @@ import { UserPanelModule } from './modules/UserPanelModule';
 import {
   DEFAULT_GLOBAL_UI,
   applyThemeToDocument,
+  getSystemPrefersDark,
   resolveEffectiveColorTheme,
   resolveEffectiveSeasonalTheme,
+  resolveEffectiveThemeMode,
 } from './lib/themes';
 import type {
   AlertItem,
@@ -119,6 +121,11 @@ export default function App() {
     getNotificationPermissionState()
   );
   const [wakeLockActive, setWakeLockActive] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState<boolean>(() => {
+    if (typeof document === 'undefined') return false;
+    const doc = document as Document & { webkitFullscreenElement?: Element | null };
+    return Boolean(document.fullscreenElement || doc.webkitFullscreenElement);
+  });
   const [pendingOfflineCount, setPendingOfflineCount] = useState(0);
   const [syncingOffline, setSyncingOffline] = useState(false);
   const [serverReachable, setServerReachable] = useState(true);
@@ -163,9 +170,24 @@ export default function App() {
     []
   );
 
-  // Apply light/dark + 10 themes + per-user custom theme + Mexico holiday themes
+  // Apply automatic / light / dark + 10 themes + per-user custom theme + Mexico holiday themes
+  const [systemPrefersDark, setSystemPrefersDark] = useState<boolean>(() => getSystemPrefersDark());
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const onChange = (ev: MediaQueryListEvent) => setSystemPrefersDark(ev.matches);
+    setSystemPrefersDark(mq.matches);
+    if (typeof mq.addEventListener === 'function') {
+      mq.addEventListener('change', onChange);
+      return () => mq.removeEventListener('change', onChange);
+    }
+    mq.addListener(onChange);
+    return () => mq.removeListener(onChange);
+  }, []);
+
   const effectivePrefs = previewPrefs || state?.me?.prefs || {};
-  const currentTheme = effectivePrefs.tema || 'dark';
+  const themeModePref: 'dark' | 'light' | 'auto' = effectivePrefs.tema || 'auto';
+  const currentTheme = resolveEffectiveThemeMode(themeModePref, systemPrefersDark);
   useEffect(() => {
     stateRef.current = state;
     currentUserNameRef.current = state?.me?.nombre;
@@ -192,9 +214,11 @@ export default function App() {
       forceGlobalColor: Boolean(effectiveGlobalUi.forceGlobalColorTheme && effectiveGlobalUi.globalColorTheme),
       useSeasonalColors: Boolean(effectivePrefs.usar_colores_festivos),
       seasonalMode: effectiveGlobalUi.seasonalMode,
+      modePref: themeModePref,
     });
   }, [
     currentTheme,
+    themeModePref,
     effectiveColorTheme,
     effectiveSeasonalTheme,
     effectivePrefs.custom_theme,
@@ -923,6 +947,58 @@ export default function App() {
     );
   };
 
+  useEffect(() => {
+    const syncFullscreen = () => {
+      const doc = document as Document & { webkitFullscreenElement?: Element | null };
+      setIsFullscreen(Boolean(document.fullscreenElement || doc.webkitFullscreenElement));
+    };
+    document.addEventListener('fullscreenchange', syncFullscreen);
+    document.addEventListener('webkitfullscreenchange', syncFullscreen);
+    return () => {
+      document.removeEventListener('fullscreenchange', syncFullscreen);
+      document.removeEventListener('webkitfullscreenchange', syncFullscreen);
+    };
+  }, []);
+
+  const handleToggleFullscreen = async () => {
+    const doc = document as Document & {
+      webkitFullscreenElement?: Element | null;
+      webkitExitFullscreen?: () => Promise<void> | void;
+    };
+    const root = document.documentElement as HTMLElement & {
+      webkitRequestFullscreen?: () => Promise<void> | void;
+    };
+    try {
+      const activeEl = document.fullscreenElement || doc.webkitFullscreenElement;
+      if (activeEl) {
+        if (document.exitFullscreen) {
+          await document.exitFullscreen();
+        } else if (doc.webkitExitFullscreen) {
+          await doc.webkitExitFullscreen();
+        }
+        setIsFullscreen(false);
+      } else {
+        if (root.requestFullscreen) {
+          await root.requestFullscreen();
+        } else if (root.webkitRequestFullscreen) {
+          await root.webkitRequestFullscreen();
+        } else {
+          notify(
+            'Pantalla Completa No Disponible',
+            'Tu navegador o vista actual no permite activar pantalla completa.'
+          );
+          return;
+        }
+        setIsFullscreen(true);
+      }
+    } catch {
+      notify(
+        'No se pudo cambiar pantalla completa',
+        'El dispositivo o ventana actual restringe el modo de pantalla completa.'
+      );
+    }
+  };
+
   const getToastAccent = (kind?: ToastItem['kind']) => {
     switch (kind) {
       case 'alert':
@@ -980,10 +1056,12 @@ export default function App() {
         unreadTotal={unreadTotal}
         notifPermission={notifPermission}
         wakeLockActive={wakeLockActive}
+        isFullscreen={isFullscreen}
         dashboardLayout={activeDashLayout}
         seasonalTheme={effectiveSeasonalTheme}
         onRequestNotifications={handleRequestNotifications}
         onToggleWakeLock={handleToggleWakeLock}
+        onToggleFullscreen={() => void handleToggleFullscreen()}
         onOpenChat={() => setChatOpen(true)}
         onOpenPreferences={() => setPrefsOpen(true)}
         onOpenBreak={() => setBreakModalOpen(true)}
