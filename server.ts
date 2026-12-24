@@ -23,6 +23,7 @@ import {
   getCompanyFile,
   getCompanyDir,
   getCompanyUploadsDir,
+  getDirSizeBytes,
   loadJson,
   saveJson,
   appendAudit,
@@ -105,6 +106,8 @@ import type {
   GymRoutineVisualSpec,
   GymVisitRecord,
   HelpdeskTicket,
+  CfdiRequestRecord,
+  PosOrderRecord,
   ProductItem,
   PurchaseRecord,
   QuoteRecord,
@@ -112,13 +115,17 @@ import type {
   RestaurantOrder,
   RestaurantTable,
   SaleRecord,
+  ScaleConfig,
   SeasonalThemeId,
   StorageFolder,
+  StorageQuotaPricing,
+  StorageQuotaRequestRecord,
   SupplierItem,
   SystemConfig,
   UserRecord,
   UserRole,
 } from './server/types.ts';
+import { analyzeProductsDocumentWithAi } from './server/productAiImporter.ts';
 
 const GLOBAL_UI_FILE = path.resolve(DATA_DIR, 'global_ui_config.json');
 const VALID_DASHBOARD_LAYOUTS = new Set<DashboardLayoutId>([
@@ -867,9 +874,70 @@ setInterval(() => {
   }
 }, 30_000);
 
+const STORAGE_PRICING_FILE = path.resolve(DATA_DIR, 'storage_pricing.json');
+const STORAGE_REQUESTS_FILE = path.resolve(DATA_DIR, 'storage_quota_requests.json');
+
+const DEFAULT_STORAGE_PRICING: StorageQuotaPricing = {
+  pricePerGbMxn: 49,
+  advisorName: 'Asesor Comercial CISTek',
+  advisorPhone: '+52 000 000 0000',
+  advisorEmail: 'ckriecss@gmail.com',
+};
+
+function loadStoragePricing(): StorageQuotaPricing {
+  const saved = loadJson<Partial<StorageQuotaPricing>>(STORAGE_PRICING_FILE, {});
+  return {
+    pricePerGbMxn:
+      typeof saved.pricePerGbMxn === 'number' && Number.isFinite(saved.pricePerGbMxn) && saved.pricePerGbMxn >= 0
+        ? saved.pricePerGbMxn
+        : DEFAULT_STORAGE_PRICING.pricePerGbMxn,
+    advisorName: String(saved.advisorName || DEFAULT_STORAGE_PRICING.advisorName).trim(),
+    advisorPhone: String(saved.advisorPhone || DEFAULT_STORAGE_PRICING.advisorPhone).trim(),
+    advisorEmail: String(saved.advisorEmail || DEFAULT_STORAGE_PRICING.advisorEmail).trim(),
+  };
+}
+
+function getFolderPrivacyOwner(folder: StorageFolder, allFolders: StorageFolder[]): string | null {
+  const byId = new Map(allFolders.map((f) => [f.id, f]));
+  let current: StorageFolder | undefined = folder;
+  const visited = new Set<string>();
+  while (current && !visited.has(current.id)) {
+    visited.add(current.id);
+    if (current.privada) {
+      return (current.creado_por || '').trim() || '__private_unowned__';
+    }
+    current = current.parentId ? byId.get(current.parentId) : undefined;
+  }
+  return null;
+}
+
+function isFolderVisibleToUser(folder: StorageFolder, username: string, allFolders: StorageFolder[]): boolean {
+  const owner = getFolderPrivacyOwner(folder, allFolders);
+  if (!owner) return true;
+  return sameUser(owner, username);
+}
+
+function filterVisibleFolders(folders: StorageFolder[], username: string): StorageFolder[] {
+  return folders.filter((f) => isFolderVisibleToUser(f, username, folders));
+}
+
+function broadcastAlmacenPerUser(companyId: string, folders: StorageFolder[]): void {
+  for (const client of wss.clients) {
+    const cs = client as ClientSocket;
+    if (cs.readyState === WebSocket.OPEN && cs.companyId === companyId && cs.username) {
+      cs.send(
+        JSON.stringify({
+          event: 'actualizar_almacen_global',
+          payload: filterVisibleFolders(folders, cs.username),
+        })
+      );
+    }
+  }
+}
+
 runMaintenanceCleanup(
   (companyId, alerts) => broadcastAlertsFiltered(companyId, alerts),
-  (companyId, folders) => broadcastToCompany(companyId, 'actualizar_almacen_global', folders)
+  (companyId, folders) => broadcastAlmacenPerUser(companyId, folders)
 );
 
 // ==========================================
@@ -982,6 +1050,29 @@ app.get('/api/uploads/:companyId/:filename', (req, res) => {
   try {
     const companyId = sanitizeIdentifier(req.params.companyId);
     const filename = path.basename(req.params.filename);
+
+    // Strictly enforce private folder ownership before serving any file
+    const folders = loadJson<StorageFolder[]>(getCompanyFile(companyId, 'config/almacen.json'), []);
+    const ownerFolder = folders.find((f) => (f.archivos || []).some((a) => a.filename === filename));
+    if (ownerFolder) {
+      const privOwner = getFolderPrivacyOwner(ownerFolder, folders);
+      if (privOwner) {
+        const tokenFromHeader = extractBearerToken(req);
+        const tokenFromQuery = typeof req.query.t === 'string' ? req.query.t.trim() : '';
+        const tokenStr = tokenFromHeader || tokenFromQuery;
+        const claims = tokenStr ? verifyToken(tokenStr) : null;
+        if (
+          !claims ||
+          claims.companyId !== companyId ||
+          !claims.username ||
+          !sameUser(claims.username, privOwner)
+        ) {
+          res.status(403).send('Archivo privado: acceso denegado');
+          return;
+        }
+      }
+    }
+
     const targetPath = resolveInside(getCompanyUploadsDir(companyId), filename);
     if (!fs.existsSync(targetPath)) {
       res.status(404).send('No encontrado');
@@ -2346,7 +2437,10 @@ app.get('/api/bootstrap', requireUserAuth, (req: AuthedRequest, res) => {
     tareasCal: loadJson<CalendarEvent[]>(getCompanyFile(companyId, 'scheduled/prog.json'), []).filter((ev) =>
       canUserSeeCalendarEvent(ev, username)
     ),
-    almacen: loadJson<StorageFolder[]>(getCompanyFile(companyId, 'config/almacen.json'), []),
+    almacen: filterVisibleFolders(
+      loadJson<StorageFolder[]>(getCompanyFile(companyId, 'config/almacen.json'), []),
+      username
+    ),
     inventario: loadJson<ProductItem[]>(getCompanyFile(companyId, 'config/inventario.json'), []),
     ventas: loadJson<SaleRecord[]>(getCompanyFile(companyId, 'logs/ventas.json'), []),
     clientes,
@@ -3852,62 +3946,347 @@ app.delete('/api/calendar/:id', requireUserAuth, (req: AuthedRequest, res) => {
 // ==========================================
 // FILES STORAGE (ALMACÉN)
 // ==========================================
-app.post('/api/files/folders', requireAdmin, (req: AuthedRequest, res) => {
+app.get('/api/files/folders', requireUserAuth, (req: AuthedRequest, res) => {
   const companyId = req.auth!.companyId;
-  const { id, nombre, descripcion } = req.body as { id?: string; nombre?: string; descripcion?: string };
+  const username = req.auth!.username!;
+  const p = getCompanyFile(companyId, 'config/almacen.json');
+  const folders = loadJson<StorageFolder[]>(p, []);
+  res.json(filterVisibleFolders(folders, username));
+});
+
+app.get('/api/files/quota', requireUserAuth, (req: AuthedRequest, res) => {
+  const companyId = req.auth!.companyId;
+  const username = req.auth!.username!;
+  const actor = findUserByIdentifier(companyId, username);
+  const isAdm = actor?.role === 'admin' || actor?.role === 'creador';
+  const comp = loadCompanies().find((c) => c.id === companyId);
+  const limitMb = Number(comp?.almacenaje ?? 0);
+  const unlimited = limitMb <= 0;
+  const limitBytes = unlimited ? 0 : limitMb * 1024 * 1024;
+  const usedBytes =
+    getDirSizeBytes(getCompanyDir(companyId)) + getDirSizeBytes(getCompanyUploadsDir(companyId));
+  const remainingBytes = unlimited ? Number.MAX_SAFE_INTEGER : Math.max(0, limitBytes - usedBytes);
+  const pricing = loadStoragePricing();
+  const allReqs = loadJson<StorageQuotaRequestRecord[]>(STORAGE_REQUESTS_FILE, []);
+  const requests =
+    actor?.role === 'creador'
+      ? allReqs.slice().reverse()
+      : isAdm
+        ? allReqs.filter((r) => r.companyId === companyId).slice().reverse()
+        : allReqs.filter((r) => r.companyId === companyId && sameUser(r.usuario, username)).slice().reverse();
+
+  res.json({
+    usedBytes,
+    limitMb,
+    limitBytes,
+    remainingBytes,
+    unlimited,
+    pricing,
+    requests,
+  });
+});
+
+app.post('/api/files/quota-config', requireAdmin, (req: AuthedRequest, res) => {
+  const { pricePerGbMxn, advisorName, advisorPhone, advisorEmail } = (req.body || {}) as Partial<StorageQuotaPricing>;
+  const current = loadStoragePricing();
+  const next: StorageQuotaPricing = {
+    pricePerGbMxn:
+      pricePerGbMxn !== undefined && Number.isFinite(Number(pricePerGbMxn)) && Number(pricePerGbMxn) >= 0
+        ? Number(Number(pricePerGbMxn).toFixed(2))
+        : current.pricePerGbMxn,
+    advisorName: typeof advisorName === 'string' && advisorName.trim() ? advisorName.trim().slice(0, 120) : current.advisorName,
+    advisorPhone: typeof advisorPhone === 'string' && advisorPhone.trim() ? advisorPhone.trim().slice(0, 40) : current.advisorPhone,
+    advisorEmail: typeof advisorEmail === 'string' && advisorEmail.trim() ? advisorEmail.trim().slice(0, 120) : current.advisorEmail,
+  };
+  saveJson(STORAGE_PRICING_FILE, next);
+  res.json(next);
+});
+
+app.post('/api/files/quota-request', requireUserAuth, (req: AuthedRequest, res) => {
+  const companyId = req.auth!.companyId;
+  const username = req.auth!.username!;
+  const { gbSolicitados, nota } = (req.body || {}) as { gbSolicitados?: number; nota?: string };
+  const gb = Math.max(1, Math.min(1000, Math.round(Number(gbSolicitados || 1))));
+  const pricing = loadStoragePricing();
+  const costoEstimadoMxn = Number((gb * pricing.pricePerGbMxn).toFixed(2));
+  const reqs = loadJson<StorageQuotaRequestRecord[]>(STORAGE_REQUESTS_FILE, []);
+  const record: StorageQuotaRequestRecord = {
+    id: `qreq_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    companyId,
+    usuario: username,
+    gbSolicitados: gb,
+    costoEstimadoMxn,
+    nota: typeof nota === 'string' ? nota.trim().slice(0, 500) : '',
+    fecha_hora: formatDateTime12h(new Date()),
+    estado: 'Pendiente',
+  };
+  reqs.push(record);
+  saveJson(STORAGE_REQUESTS_FILE, reqs);
+  const audit = appendAudit(
+    companyId,
+    username,
+    'Solicitud Almacenamiento',
+    `Solicita +${gb} GB (Cotización estimada: $${costoEstimadoMxn.toFixed(2)} MXN)`
+  );
+  broadcastToCompany(companyId, 'actualizar_auditoria', audit);
+  res.json(record);
+});
+
+app.post('/api/files/quota-assign', requireAdmin, (req: AuthedRequest, res) => {
+  const companyId = req.auth!.companyId;
+  const username = req.auth!.username!;
+  const { addGb, requestId } = (req.body || {}) as { addGb?: number; requestId?: string };
+  const actor = findUserByIdentifier(companyId, username);
+  const companies = loadCompanies();
+  const comp = companies.find((c) => c.id === companyId);
+  if (!comp) {
+    res.status(404).json({ error: 'Empresa no encontrada' });
+    return;
+  }
+  const extraGb = Math.max(1, Math.min(5000, Number(addGb || 0)));
+  if (!Number.isFinite(extraGb) || extraGb <= 0) {
+    res.status(400).json({ error: 'Cantidad de GB inválida' });
+    return;
+  }
+  const currentMb = Number(comp.almacenaje || 0);
+  comp.almacenaje = currentMb <= 0 ? Math.round(extraGb * 1024) : currentMb + Math.round(extraGb * 1024);
+  saveCompanies(companies);
+  if (requestId) {
+    const reqs = loadJson<StorageQuotaRequestRecord[]>(STORAGE_REQUESTS_FILE, []);
+    const found = reqs.find((r) => r.id === requestId && (actor?.role === 'creador' || r.companyId === companyId));
+    if (found) {
+      found.estado = 'Aprobada';
+      saveJson(STORAGE_REQUESTS_FILE, reqs);
+    }
+  }
+  const audit = appendAudit(
+    companyId,
+    username,
+    'Asigna Almacenamiento',
+    `Se asignaron +${extraGb} GB. Nuevo límite: ${comp.almacenaje} MB`
+  );
+  broadcastToCompany(companyId, 'compania_actualizada', { almacenaje: comp.almacenaje });
+  broadcastToCompany(companyId, 'actualizar_auditoria', audit);
+  res.json({ almacenaje: comp.almacenaje });
+});
+
+app.post('/api/files/folders', requireUserAuth, (req: AuthedRequest, res) => {
+  const companyId = req.auth!.companyId;
+  const username = req.auth!.username!;
+  const actor = findUserByIdentifier(companyId, username);
+  const isAdm = actor?.role === 'admin' || actor?.role === 'creador';
+  const { id, nombre, descripcion, parentId, privada } = req.body as {
+    id?: string;
+    nombre?: string;
+    descripcion?: string;
+    parentId?: string | null;
+    privada?: boolean;
+  };
   if (!nombre?.trim()) {
     res.status(400).json({ error: 'Nombre de carpeta requerido' });
     return;
   }
   const p = getCompanyFile(companyId, 'config/almacen.json');
   const folders = loadJson<StorageFolder[]>(p, []);
+  const cleanParentId = parentId ? String(parentId).trim() : null;
+  const parentFolder = cleanParentId ? folders.find((f) => f.id === cleanParentId) : undefined;
+  if (cleanParentId && !parentFolder) {
+    res.status(404).json({ error: 'Carpeta contenedora no encontrada' });
+    return;
+  }
+  const parentPrivOwner = parentFolder ? getFolderPrivacyOwner(parentFolder, folders) : null;
+  if (parentPrivOwner && !sameUser(parentPrivOwner, username)) {
+    res.status(403).json({ error: 'No tienes acceso a esta carpeta privada' });
+    return;
+  }
+
   const existing = id ? folders.find((f) => f.id === id) : undefined;
   if (existing) {
-    existing.nombre = nombre.trim();
-    existing.descripcion = (descripcion || '').trim();
+    const existingOwner = getFolderPrivacyOwner(existing, folders);
+    if (existingOwner) {
+      if (!sameUser(existingOwner, username)) {
+        res.status(403).json({ error: 'No tienes permiso para modificar esta carpeta privada' });
+        return;
+      }
+    } else if (!isAdm) {
+      res.status(403).json({ error: 'Solo administradores pueden editar carpetas compartidas' });
+      return;
+    }
+    existing.nombre = nombre.trim().slice(0, 120);
+    existing.descripcion = (descripcion || '').trim().slice(0, 300);
+    if (typeof privada === 'boolean' && !parentPrivOwner) {
+      if (privada && !existing.privada) {
+        existing.privada = true;
+        existing.creado_por = username;
+      } else if (!privada && existing.privada && isAdm) {
+        existing.privada = false;
+      }
+    }
   } else {
+    const makePrivate = Boolean(privada) || Boolean(parentPrivOwner);
+    if (!makePrivate && !isAdm) {
+      res.status(403).json({ error: 'Solo puedes crear carpetas privadas. Las carpetas compartidas requieren administrador.' });
+      return;
+    }
     folders.push({
-      id: `fld_${Date.now()}`,
-      nombre: nombre.trim(),
-      descripcion: (descripcion || '').trim(),
+      id: `fld_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      nombre: nombre.trim().slice(0, 120),
+      descripcion: (descripcion || '').trim().slice(0, 300),
       archivos: [],
+      parentId: cleanParentId,
+      privada: makePrivate,
+      creado_por: username,
+      creado_en: formatDateTime12h(new Date()),
     });
   }
   saveJson(p, folders);
-  broadcastToCompany(companyId, 'actualizar_almacen_global', folders);
-  res.json(folders);
+  broadcastAlmacenPerUser(companyId, folders);
+  res.json(filterVisibleFolders(folders, username));
 });
 
-app.delete('/api/files/folders/:id', requireAdmin, (req: AuthedRequest, res) => {
+app.post('/api/files/folders/ensure-tree', requireUserAuth, (req: AuthedRequest, res) => {
   const companyId = req.auth!.companyId;
+  const username = req.auth!.username!;
+  const actor = findUserByIdentifier(companyId, username);
+  const isAdm = actor?.role === 'admin' || actor?.role === 'creador';
+  const { rootParentId, paths, privada } = (req.body || {}) as {
+    rootParentId?: string | null;
+    paths?: string[];
+    privada?: boolean;
+  };
+  if (!Array.isArray(paths) || paths.length === 0) {
+    res.status(400).json({ error: 'Rutas de carpetas requeridas' });
+    return;
+  }
+
+  const p = getCompanyFile(companyId, 'config/almacen.json');
+  const folders = loadJson<StorageFolder[]>(p, []);
+  const cleanRootId = rootParentId ? String(rootParentId).trim() : null;
+  const rootFolder = cleanRootId ? folders.find((f) => f.id === cleanRootId) : undefined;
+  if (cleanRootId && !rootFolder) {
+    res.status(404).json({ error: 'Carpeta destino no encontrada' });
+    return;
+  }
+  const rootPrivOwner = rootFolder ? getFolderPrivacyOwner(rootFolder, folders) : null;
+  if (rootPrivOwner && !sameUser(rootPrivOwner, username)) {
+    res.status(403).json({ error: 'No tienes acceso a esta carpeta privada' });
+    return;
+  }
+  const makePrivate = Boolean(privada) || Boolean(rootPrivOwner) || !isAdm;
+
+  const mapping: Record<string, string> = {};
+  let changed = false;
+
+  for (const rawPath of paths.slice(0, 300)) {
+    const normalized = String(rawPath || '')
+      .replace(/\\/g, '/')
+      .split('/')
+      .map((seg) => seg.trim())
+      .filter((seg) => seg && seg !== '.' && seg !== '..');
+    if (normalized.length === 0) continue;
+
+    let currentParentId: string | null = cleanRootId;
+    let builtKey = '';
+    for (const seg of normalized) {
+      builtKey = builtKey ? `${builtKey}/${seg}` : seg;
+      const existing = folders.find(
+        (f) =>
+          (f.parentId || null) === (currentParentId || null) &&
+          f.nombre.toLowerCase() === seg.toLowerCase() &&
+          isFolderVisibleToUser(f, username, folders)
+      );
+      if (existing) {
+        currentParentId = existing.id;
+      } else {
+        const newFolder: StorageFolder = {
+          id: `fld_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+          nombre: seg.slice(0, 120),
+          descripcion: '',
+          archivos: [],
+          parentId: currentParentId,
+          privada: makePrivate,
+          creado_por: username,
+          creado_en: formatDateTime12h(new Date()),
+        };
+        folders.push(newFolder);
+        currentParentId = newFolder.id;
+        changed = true;
+      }
+      mapping[builtKey] = currentParentId;
+    }
+  }
+
+  if (changed) {
+    saveJson(p, folders);
+    broadcastAlmacenPerUser(companyId, folders);
+  }
+  res.json({ mapping, folders: filterVisibleFolders(folders, username) });
+});
+
+app.delete('/api/files/folders/:id', requireUserAuth, (req: AuthedRequest, res) => {
+  const companyId = req.auth!.companyId;
+  const username = req.auth!.username!;
+  const actor = findUserByIdentifier(companyId, username);
+  const isAdm = actor?.role === 'admin' || actor?.role === 'creador';
   const p = getCompanyFile(companyId, 'config/almacen.json');
   const folders = loadJson<StorageFolder[]>(p, []);
   const target = folders.find((f) => f.id === req.params.id);
-  if (target) {
-    for (const f of target.archivos) {
+  if (!target) {
+    res.status(404).json({ error: 'Carpeta no encontrada' });
+    return;
+  }
+  const privOwner = getFolderPrivacyOwner(target, folders);
+  if (privOwner) {
+    if (!sameUser(privOwner, username)) {
+      res.status(403).json({ error: 'No tienes permiso para eliminar esta carpeta privada' });
+      return;
+    }
+  } else if (!isAdm) {
+    res.status(403).json({ error: 'Solo administradores pueden eliminar carpetas compartidas' });
+    return;
+  }
+
+  // Delete target folder and all descendant subfolders recursively
+  const toDelete = new Set<string>([target.id]);
+  let expanded = true;
+  while (expanded) {
+    expanded = false;
+    for (const f of folders) {
+      if (f.parentId && toDelete.has(f.parentId) && !toDelete.has(f.id)) {
+        toDelete.add(f.id);
+        expanded = true;
+      }
+    }
+  }
+
+  for (const f of folders) {
+    if (!toDelete.has(f.id)) continue;
+    for (const file of f.archivos || []) {
       try {
-        const disk = resolveInside(getCompanyUploadsDir(companyId), path.basename(f.filename));
+        const disk = resolveInside(getCompanyUploadsDir(companyId), path.basename(file.filename));
         if (fs.existsSync(disk)) fs.unlinkSync(disk);
       } catch {
         // Ignore missing files
       }
     }
   }
-  const updated = folders.filter((f) => f.id !== req.params.id);
+  const updated = folders.filter((f) => !toDelete.has(f.id));
   saveJson(p, updated);
-  broadcastToCompany(companyId, 'actualizar_almacen_global', updated);
-  res.json(updated);
+  broadcastAlmacenPerUser(companyId, updated);
+  res.json(filterVisibleFolders(updated, username));
 });
 
 app.post('/api/files/folders/:id/link', requireUserAuth, (req: AuthedRequest, res) => {
   const companyId = req.auth!.companyId;
   const username = req.auth!.username!;
-  const { filename, originalName, descripcion, expiracion, sizeBytes } = req.body as {
+  const { filename, originalName, descripcion, expiracion, sizeBytes, relativePath, mimeType } = req.body as {
     filename?: string;
     originalName?: string;
     descripcion?: string;
     expiracion?: string;
     sizeBytes?: number;
+    relativePath?: string;
+    mimeType?: string;
   };
   if (!filename) {
     res.status(400).json({ error: 'Archivo requerido' });
@@ -3933,6 +4312,11 @@ app.post('/api/files/folders/:id/link', requireUserAuth, (req: AuthedRequest, re
     res.status(404).json({ error: 'Carpeta no encontrada' });
     return;
   }
+  const privOwner = getFolderPrivacyOwner(folder, folders);
+  if (privOwner && !sameUser(privOwner, username)) {
+    res.status(403).json({ error: 'No tienes permiso para subir archivos a esta carpeta privada' });
+    return;
+  }
   folder.archivos = folder.archivos || [];
   folder.archivos.push({
     filename,
@@ -3942,30 +4326,48 @@ app.post('/api/files/folders/:id/link', requireUserAuth, (req: AuthedRequest, re
     fecha_expiracion: expDateStr,
     subido_por: username,
     sizeBytes,
+    relativePath: relativePath ? String(relativePath).slice(0, 400) : undefined,
+    mimeType: mimeType ? String(mimeType).slice(0, 120) : undefined,
   });
   saveJson(p, folders);
-  broadcastToCompany(companyId, 'actualizar_almacen_global', folders);
-  res.json(folders);
+  broadcastAlmacenPerUser(companyId, folders);
+  res.json(filterVisibleFolders(folders, username));
 });
 
-app.delete('/api/files/folders/:folderId/files/:filename', requireAdmin, (req: AuthedRequest, res) => {
+app.delete('/api/files/folders/:folderId/files/:filename', requireUserAuth, (req: AuthedRequest, res) => {
   const companyId = req.auth!.companyId;
+  const username = req.auth!.username!;
+  const actor = findUserByIdentifier(companyId, username);
+  const isAdm = actor?.role === 'admin' || actor?.role === 'creador';
   const targetName = path.basename(req.params.filename);
   const p = getCompanyFile(companyId, 'config/almacen.json');
   const folders = loadJson<StorageFolder[]>(p, []);
   const folder = folders.find((f) => f.id === req.params.folderId);
-  if (folder) {
-    folder.archivos = folder.archivos.filter((a) => a.filename !== targetName);
-    saveJson(p, folders);
-    try {
-      const disk = resolveInside(getCompanyUploadsDir(companyId), targetName);
-      if (fs.existsSync(disk)) fs.unlinkSync(disk);
-    } catch {
-      // Ignore
-    }
-    broadcastToCompany(companyId, 'actualizar_almacen_global', folders);
+  if (!folder) {
+    res.status(404).json({ error: 'Carpeta no encontrada' });
+    return;
   }
-  res.json(folders);
+  const privOwner = getFolderPrivacyOwner(folder, folders);
+  if (privOwner) {
+    if (!sameUser(privOwner, username)) {
+      res.status(403).json({ error: 'No tienes permiso para eliminar archivos de esta carpeta privada' });
+      return;
+    }
+  } else if (!isAdm) {
+    res.status(403).json({ error: 'Solo administradores pueden eliminar archivos compartidos' });
+    return;
+  }
+
+  folder.archivos = (folder.archivos || []).filter((a) => a.filename !== targetName);
+  saveJson(p, folders);
+  try {
+    const disk = resolveInside(getCompanyUploadsDir(companyId), targetName);
+    if (fs.existsSync(disk)) fs.unlinkSync(disk);
+  } catch {
+    // Ignore
+  }
+  broadcastAlmacenPerUser(companyId, folders);
+  res.json(filterVisibleFolders(folders, username));
 });
 
 // ==========================================
@@ -4025,6 +4427,148 @@ app.delete('/api/pos/products/:codigo', requireUserAuth, (req: AuthedRequest, re
   broadcastToCompany(companyId, 'actualizar_inventario', inv);
   broadcastToCompany(companyId, 'actualizar_auditoria', audit);
   res.json(inv);
+});
+
+const aiProductUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 15 * 1024 * 1024 },
+});
+
+app.post(
+  '/api/pos/products/ai-analyze',
+  requireUserAuth,
+  aiProductUpload.single('file'),
+  async (req: AuthedRequest, res) => {
+    const companyId = req.auth!.companyId;
+    const username = req.auth!.username!;
+    const actor = findUserByIdentifier(companyId, username);
+    const isAdm = actor?.role === 'admin' || actor?.role === 'creador';
+    const canInv =
+      isAdm || (actor?.modulos?.punto_venta !== false && actor?.modulos?.inventario_compras !== false);
+    if (!canInv) {
+      res.status(403).json({ error: 'No tienes permiso para importar productos al inventario' });
+      return;
+    }
+
+    const ai = getServerGemini();
+    if (!ai) {
+      res.status(503).json({
+        error: 'El servicio de análisis IA no está configurado en el servidor.',
+      });
+      return;
+    }
+
+    const file = req.file;
+    if (!file) {
+      res.status(400).json({ error: 'Adjunta un archivo de productos (CSV, TXT, JSON, PDF o imagen).' });
+      return;
+    }
+
+    try {
+      const defaultTaxPct = Number((req.body as { defaultTaxPct?: string })?.defaultTaxPct ?? 16);
+      const notes = String((req.body as { notes?: string })?.notes ?? '');
+      const result = await analyzeProductsDocumentWithAi({
+        ai,
+        fileName: file.originalname,
+        mimeType: file.mimetype || '',
+        buffer: file.buffer,
+        defaultTaxPct: Number.isFinite(defaultTaxPct) ? defaultTaxPct : 16,
+        notes,
+      });
+      res.json(result);
+    } catch (err) {
+      res.status(502).json({
+        error: err instanceof Error ? err.message : 'No se pudo analizar el documento con IA.',
+      });
+    }
+  }
+);
+
+app.post('/api/pos/products/bulk', requireUserAuth, (req: AuthedRequest, res) => {
+  const companyId = req.auth!.companyId;
+  const username = req.auth!.username!;
+  const actor = findUserByIdentifier(companyId, username);
+  const isAdm = actor?.role === 'admin' || actor?.role === 'creador';
+  const canInv =
+    isAdm || (actor?.modulos?.punto_venta !== false && actor?.modulos?.inventario_compras !== false);
+  if (!canInv) {
+    res.status(403).json({ error: 'No tienes permiso para importar productos al inventario' });
+    return;
+  }
+  const { items, mode } = (req.body || {}) as { items?: ProductItem[]; mode?: 'upsert' | 'skip_existing' };
+  if (!Array.isArray(items) || items.length === 0) {
+    res.status(400).json({ error: 'No hay productos válidos para importar' });
+    return;
+  }
+
+  const p = getCompanyFile(companyId, 'config/inventario.json');
+  const inv = loadJson<ProductItem[]>(p, []);
+  let created = 0;
+  let updated = 0;
+  let skipped = 0;
+
+  for (const raw of items.slice(0, 500)) {
+    const codigo = String(raw.codigo || '').trim();
+    const descripcion = String(raw.descripcion || '').trim();
+    if (!codigo || !descripcion) continue;
+    const tax = Number.isFinite(Number(raw.impuestos)) ? Number(raw.impuestos) : 16;
+    const cost = Number.isFinite(Number(raw.costo_neto)) ? Math.max(0, Number(raw.costo_neto)) : 0;
+    const pWithTax = [
+      Number(raw.precios_con_impuesto?.[0] ?? raw.precio_1 ?? 0) || 0,
+      Number(raw.precios_con_impuesto?.[1] ?? raw.precio_1 ?? 0) || 0,
+      Number(raw.precios_con_impuesto?.[2] ?? raw.precio_1 ?? 0) || 0,
+      Number(raw.precios_con_impuesto?.[3] ?? raw.precio_1 ?? 0) || 0,
+    ];
+    const pNoTax = pWithTax.map((v) => Number((v / (1 + tax / 100)).toFixed(2)));
+    const utils = pNoTax.map((v) => (cost > 0 ? Number((((v - cost) / cost) * 100).toFixed(2)) : 0));
+    const normalized: ProductItem = {
+      codigo,
+      codigos: Array.isArray(raw.codigos) ? raw.codigos.map((c) => String(c).trim()).filter(Boolean) : [],
+      fotos: Array.isArray(raw.fotos) ? raw.fotos : [],
+      descripcion,
+      caracteristicas: String(raw.caracteristicas || '').trim(),
+      departamento: String(raw.departamento || 'General').trim() || 'General',
+      categoria: String(raw.categoria || 'General').trim() || 'General',
+      unidad: String(raw.unidad || 'PZA').trim().toUpperCase() || 'PZA',
+      control_inventario: raw.control_inventario !== false,
+      impuestos: tax,
+      proveedores_costos: Array.isArray(raw.proveedores_costos) ? raw.proveedores_costos : [],
+      costo_neto: cost,
+      precios: Array.isArray(raw.precios) && raw.precios.length === 4 ? raw.precios : pNoTax,
+      precios_con_impuesto: pWithTax,
+      utilidades: Array.isArray(raw.utilidades) && raw.utilidades.length === 4 ? raw.utilidades : utils,
+      precio_1: pWithTax[0],
+      stock: Number.isFinite(Number(raw.stock)) ? Math.max(0, Number(raw.stock)) : 0,
+    };
+
+    const idx = inv.findIndex((x) => x.codigo.toLowerCase() === codigo.toLowerCase());
+    if (idx >= 0) {
+      if (mode === 'skip_existing') {
+        skipped++;
+      } else {
+        inv[idx] = {
+          ...inv[idx],
+          ...normalized,
+          fotos: normalized.fotos.length > 0 ? normalized.fotos : inv[idx].fotos || [],
+        };
+        updated++;
+      }
+    } else {
+      inv.push(normalized);
+      created++;
+    }
+  }
+
+  saveJson(p, inv);
+  const audit = appendAudit(
+    companyId,
+    username,
+    'Importación IA Productos',
+    `Nuevos: ${created}, Actualizados: ${updated}, Omitidos: ${skipped}`
+  );
+  broadcastToCompany(companyId, 'actualizar_inventario', inv);
+  broadcastToCompany(companyId, 'actualizar_auditoria', audit);
+  res.json({ created, updated, skipped, inventario: inv });
 });
 
 app.post('/api/pos/clients', requireUserAuth, (req: AuthedRequest, res) => {
@@ -4150,7 +4694,10 @@ app.post('/api/pos/sales', requireUserAuth, (req: AuthedRequest, res) => {
     res.status(403).json({ error: 'No tienes permiso para registrar ventas' });
     return;
   }
-  const body = req.body as Omit<SaleRecord, 'id' | 'fecha_registro' | 'registrado_por'>;
+  const body = req.body as Omit<SaleRecord, 'id' | 'registrado_por'> & {
+    fecha_registro?: string;
+    vendedor?: string;
+  };
   if (!body.productos || body.productos.length === 0) {
     res.status(400).json({ error: 'Carrito vacío' });
     return;
@@ -4166,14 +4713,18 @@ app.post('/api/pos/sales', requireUserAuth, (req: AuthedRequest, res) => {
     }
   }
 
-  const nowStr = formatDateTime12h(new Date());
+  const customDateRaw = typeof body.fecha_registro === 'string' ? body.fecha_registro.trim() : '';
+  const hasCustomDate = Boolean(customDateRaw && customDateRaw.length >= 10 && customDateRaw.length <= 32);
+  const nowStr = hasCustomDate ? customDateRaw : formatDateTime12h(new Date());
   const nextId = ventas.length > 0 ? Math.max(...ventas.map((v) => v.id)) + 1 : 1001;
 
   const sale: SaleRecord = {
     id: nextId,
     clientTxId: body.clientTxId,
     fecha_registro: nowStr,
+    fecha_editada: hasCustomDate ? true : undefined,
     cliente: body.cliente || 'Mostrador',
+    vendedor: typeof body.vendedor === 'string' && body.vendedor.trim() ? body.vendedor.trim().slice(0, 80) : username,
     metodo_pago: body.metodo_pago || 'Efectivo',
     referencia: body.referencia || '',
     origen: body.origen || 'Local',
@@ -4501,6 +5052,138 @@ app.post('/api/pos/cash', requireUserAuth, (req: AuthedRequest, res) => {
   saveJson(p, caja);
   broadcastToCompany(companyId, 'actualizar_caja', caja);
   res.json(caja);
+});
+
+// POS Orders (Pedidos), CFDI Invoice Requests, and Labeling Scale Config
+app.get('/api/pos/orders', requireUserAuth, (req: AuthedRequest, res) => {
+  const companyId = req.auth!.companyId;
+  const p = getCompanyFile(companyId, 'logs/pedidos_pos.json');
+  res.json(loadJson<PosOrderRecord[]>(p, []));
+});
+
+app.post('/api/pos/orders', requireUserAuth, (req: AuthedRequest, res) => {
+  const companyId = req.auth!.companyId;
+  const username = req.auth!.username!;
+  const body = req.body as Partial<PosOrderRecord>;
+  if (!body.productos || !Array.isArray(body.productos) || body.productos.length === 0) {
+    res.status(400).json({ error: 'Pedido sin productos' });
+    return;
+  }
+  const p = getCompanyFile(companyId, 'logs/pedidos_pos.json');
+  const orders = loadJson<PosOrderRecord[]>(p, []);
+  const nextId = orders.length > 0 ? Math.max(...orders.map((o) => o.id)) + 1 : 7001;
+  const order: PosOrderRecord = {
+    id: nextId,
+    fecha_registro: formatDateTime12h(new Date()),
+    cliente: (body.cliente || 'Público General').trim(),
+    telefono: (body.telefono || '').trim(),
+    nota: (body.nota || '').trim(),
+    productos: body.productos,
+    total: Number(body.total || 0),
+    estado: 'Pendiente',
+    registrado_por: username,
+  };
+  orders.push(order);
+  saveJson(p, orders);
+  res.json(orders);
+});
+
+app.patch('/api/pos/orders/:id', requireUserAuth, (req: AuthedRequest, res) => {
+  const companyId = req.auth!.companyId;
+  const id = Number(req.params.id);
+  const { estado } = (req.body || {}) as { estado?: PosOrderRecord['estado'] };
+  const p = getCompanyFile(companyId, 'logs/pedidos_pos.json');
+  const orders = loadJson<PosOrderRecord[]>(p, []);
+  const found = orders.find((o) => o.id === id);
+  if (found && estado) {
+    found.estado = estado;
+    saveJson(p, orders);
+  }
+  res.json(orders);
+});
+
+app.delete('/api/pos/orders/:id', requireUserAuth, (req: AuthedRequest, res) => {
+  const companyId = req.auth!.companyId;
+  const id = Number(req.params.id);
+  const p = getCompanyFile(companyId, 'logs/pedidos_pos.json');
+  const orders = loadJson<PosOrderRecord[]>(p, []).filter((o) => o.id !== id);
+  saveJson(p, orders);
+  res.json(orders);
+});
+
+app.get('/api/pos/cfdi-requests', requireUserAuth, (req: AuthedRequest, res) => {
+  const companyId = req.auth!.companyId;
+  const p = getCompanyFile(companyId, 'logs/cfdi_requests.json');
+  res.json(loadJson<CfdiRequestRecord[]>(p, []));
+});
+
+app.post('/api/pos/cfdi-requests', requireUserAuth, (req: AuthedRequest, res) => {
+  const companyId = req.auth!.companyId;
+  const username = req.auth!.username!;
+  const body = (req.body || {}) as Partial<CfdiRequestRecord>;
+  if (!body.saleId || !body.rfc?.trim() || !body.razonSocial?.trim()) {
+    res.status(400).json({ error: 'Ticket, RFC y Razón Social son obligatorios' });
+    return;
+  }
+  const p = getCompanyFile(companyId, 'logs/cfdi_requests.json');
+  const list = loadJson<CfdiRequestRecord[]>(p, []);
+  const rec: CfdiRequestRecord = {
+    id: `CFDI-${Date.now()}`,
+    saleId: Number(body.saleId),
+    total: Number(body.total || 0),
+    fecha_solicitud: formatDateTime12h(new Date()),
+    rfc: body.rfc.trim().toUpperCase().slice(0, 15),
+    razonSocial: body.razonSocial.trim().slice(0, 160),
+    usoCfdi: (body.usoCfdi || 'G03').trim(),
+    regimenFiscal: (body.regimenFiscal || '601').trim(),
+    codigoPostal: (body.codigoPostal || '').trim().slice(0, 10),
+    correo: (body.correo || '').trim().slice(0, 120),
+    notas: (body.notas || '').trim().slice(0, 300),
+    estado: 'Solicitada',
+    solicitado_por: username,
+  };
+  list.push(rec);
+  saveJson(p, list);
+  const audit = appendAudit(
+    companyId,
+    username,
+    'Solicitud CFDI',
+    `Ticket #${rec.saleId} · RFC ${rec.rfc} · $${rec.total.toFixed(2)}`
+  );
+  broadcastToCompany(companyId, 'actualizar_auditoria', audit);
+  res.json(rec);
+});
+
+const DEFAULT_SCALE_CONFIG: ScaleConfig = {
+  enabled: false,
+  prefix: '20',
+  pluDigits: 5,
+  valueMode: 'weight',
+  valueDigits: 5,
+  decimals: 3,
+  unit: 'kg',
+};
+
+app.get('/api/pos/scale-config', requireUserAuth, (req: AuthedRequest, res) => {
+  const companyId = req.auth!.companyId;
+  const p = getCompanyFile(companyId, 'config/bascula.json');
+  res.json({ ...DEFAULT_SCALE_CONFIG, ...loadJson<Partial<ScaleConfig>>(p, {}) });
+});
+
+app.post('/api/pos/scale-config', requireUserAuth, (req: AuthedRequest, res) => {
+  const companyId = req.auth!.companyId;
+  const body = (req.body || {}) as Partial<ScaleConfig>;
+  const cfg: ScaleConfig = {
+    enabled: Boolean(body.enabled),
+    prefix: String(body.prefix || '20').replace(/\D/g, '').slice(0, 3) || '20',
+    pluDigits: Math.max(3, Math.min(7, Number(body.pluDigits || 5))),
+    valueMode: body.valueMode === 'price' ? 'price' : 'weight',
+    valueDigits: Math.max(3, Math.min(6, Number(body.valueDigits || 5))),
+    decimals: Math.max(0, Math.min(4, Number(body.decimals ?? 3))),
+    unit: body.unit === 'g' ? 'g' : 'kg',
+  };
+  saveJson(getCompanyFile(companyId, 'config/bascula.json'), cfg);
+  res.json(cfg);
 });
 
 // ==========================================

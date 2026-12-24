@@ -1087,6 +1087,7 @@ export default function App() {
         {activeModule === 'archivos' && (
           <FilesModule
             companyId={company.id}
+            username={me.nombre}
             role={me.role}
             folders={state.almacen}
             notify={notify}
@@ -1113,6 +1114,7 @@ export default function App() {
             username={me.nombre}
             role={me.role}
             modulos={me.modulos}
+            usuarios={state.usuarios}
             inventario={state.inventario}
             clientes={state.clientes}
             proveedores={state.proveedores}

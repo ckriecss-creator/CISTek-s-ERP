@@ -268,6 +268,8 @@ export interface StorageFileItem {
   fecha_expiracion?: string | null;
   subido_por: string;
   sizeBytes?: number;
+  relativePath?: string;
+  mimeType?: string;
 }
 
 export interface StorageFolder {
@@ -275,6 +277,38 @@ export interface StorageFolder {
   nombre: string;
   descripcion: string;
   archivos: StorageFileItem[];
+  parentId?: string | null;
+  privada?: boolean;
+  creado_por?: string;
+  creado_en?: string;
+}
+
+export interface StorageQuotaPricing {
+  pricePerGbMxn: number;
+  advisorName: string;
+  advisorPhone: string;
+  advisorEmail: string;
+}
+
+export interface StorageQuotaRequestRecord {
+  id: string;
+  companyId: string;
+  usuario: string;
+  gbSolicitados: number;
+  costoEstimadoMxn: number;
+  nota?: string;
+  fecha_hora: string;
+  estado: 'Pendiente' | 'Aprobada' | 'Rechazada';
+}
+
+export interface StorageQuotaInfo {
+  usedBytes: number;
+  limitMb: number;
+  limitBytes: number;
+  remainingBytes: number;
+  unlimited: boolean;
+  pricing: StorageQuotaPricing;
+  requests?: StorageQuotaRequestRecord[];
 }
 
 export interface SupplierCost {
@@ -338,7 +372,9 @@ export interface SaleLineItem {
 export interface SaleRecord {
   id: number;
   fecha_registro: string;
+  fecha_editada?: boolean;
   cliente: string;
+  vendedor?: string;
   metodo_pago: string;
   referencia?: string;
   origen: 'Local' | 'Linea';
@@ -349,6 +385,62 @@ export interface SaleRecord {
   registrado_por: string;
   devuelta_totalmente?: boolean;
   procesado_por?: string;
+}
+
+export interface PosOrderRecord {
+  id: number;
+  fecha_registro: string;
+  cliente: string;
+  telefono?: string;
+  nota?: string;
+  productos: SaleLineItem[];
+  total: number;
+  estado: 'Pendiente' | 'Entregado' | 'Cancelado';
+  registrado_por: string;
+}
+
+export interface CfdiRequestRecord {
+  id: string;
+  saleId: number;
+  total: number;
+  fecha_solicitud: string;
+  rfc: string;
+  razonSocial: string;
+  usoCfdi: string;
+  regimenFiscal: string;
+  codigoPostal: string;
+  correo: string;
+  notas?: string;
+  estado: 'Solicitada' | 'Facturada' | 'Cancelada';
+  solicitado_por: string;
+}
+
+export interface ScaleConfig {
+  enabled: boolean;
+  prefix: string;
+  pluDigits: number;
+  valueMode: 'weight' | 'price';
+  valueDigits: number;
+  decimals: number;
+  unit: 'kg' | 'g';
+}
+
+export interface ExtractedProductCandidate {
+  codigo: string;
+  codigos: string[];
+  descripcion: string;
+  caracteristicas?: string;
+  departamento: string;
+  categoria: string;
+  unidad: string;
+  impuestos: number;
+  costo_neto: number;
+  precio_1: number;
+  precio_2: number;
+  precio_3: number;
+  precio_4: number;
+  stock: number;
+  control_inventario: boolean;
 }
 
 export interface QuoteRecord {

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   BarChart3,
   CheckCircle2,
@@ -8,6 +8,7 @@ import {
   Edit3,
   FileText,
   Image as ImageIcon,
+  MoreVertical,
   Package,
   Plus,
   Printer,
@@ -15,6 +16,7 @@ import {
   Search,
   ShoppingBag,
   ShoppingCart,
+  Sparkles,
   Trash2,
   Truck,
   Users,
@@ -24,12 +26,21 @@ import {
 import { apiRequest, buildUploadUrl, uploadFile } from '../lib/api';
 import { syncCatalogProductToCloud, syncTransactionToCloud } from '../lib/cloudMirror';
 import { enqueueOfflineOp, isOfflineNetworkError, makeClientTxId } from '../lib/offlineSync';
+import { ProductAiImportModal } from '../components/ProductAiImportModal';
+import {
+  POS_ACTION_META,
+  PosExtrasModals,
+  PosToolsDropdown,
+  renderPosActionIcon,
+} from '../components/PosToolsMenu';
+import type { HeldSaleTicket, PosActionKey } from '../components/PosToolsMenu';
 import type {
   AccountLedgerEntry,
   BootstrapData,
   CashMovement,
   ClientItem,
   ModulePermissions,
+  PosOrderRecord,
   ProductItem,
   PublicCompany,
   PurchaseLineItem,
@@ -37,6 +48,7 @@ import type {
   QuoteRecord,
   SaleLineItem,
   SaleRecord,
+  ScaleConfig,
   SupplierItem,
   UserRole,
 } from '../types/erp';
@@ -46,6 +58,7 @@ interface PosModuleProps {
   username: string;
   role: UserRole;
   modulos?: ModulePermissions;
+  usuarios?: Array<{ nombre: string; correo: string; role: UserRole }>;
   inventario: ProductItem[];
   clientes: ClientItem[];
   proveedores: SupplierItem[];
@@ -97,6 +110,7 @@ export const PosModule: React.FC<PosModuleProps> = ({
   username,
   role,
   modulos,
+  usuarios = [],
   inventario,
   clientes,
   proveedores,
@@ -134,6 +148,101 @@ export const PosModule: React.FC<PosModuleProps> = ({
   const [galleryPhotos, setGalleryPhotos] = useState<{ title: string; photos: string[] } | null>(null);
   const [printedSale, setPrintedSale] = useState<SaleRecord | null>(null);
   const [submittingSale, setSubmittingSale] = useState(false);
+
+  // Extra POS tools (screenshot menu) & AI product import
+  const [aiImportOpen, setAiImportOpen] = useState(false);
+  const [posMenuOpen, setPosMenuOpen] = useState(false);
+  const [activePosModal, setActivePosModal] = useState<
+    | null
+    | 'hold'
+    | 'quotes'
+    | 'multiservicios'
+    | 'cash_move'
+    | 'comment'
+    | 'seller'
+    | 'price_check'
+    | 'edit_date'
+    | 'cfdi_last'
+    | 'orders'
+    | 'scale'
+  >(null);
+  const [activeSeller, setActiveSeller] = useState(username);
+  const [customSaleDate, setCustomSaleDate] = useState('');
+  const [orders, setOrders] = useState<PosOrderRecord[]>([]);
+  const [scaleConfig, setScaleConfig] = useState<ScaleConfig>({
+    enabled: false,
+    prefix: '20',
+    pluDigits: 5,
+    valueMode: 'weight',
+    valueDigits: 5,
+    decimals: 3,
+    unit: 'kg',
+  });
+  const heldStorageKey = `cistek_pos_held_${company.id}`;
+  const pinStorageKey = `cistek_pos_pins_${company.id}`;
+  const [heldTickets, setHeldTickets] = useState<HeldSaleTicket[]>(() => {
+    try {
+      const raw = localStorage.getItem(heldStorageKey);
+      return raw ? (JSON.parse(raw) as HeldSaleTicket[]) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [pinnedKeys, setPinnedKeys] = useState<PosActionKey[]>(() => {
+    try {
+      const raw = localStorage.getItem(pinStorageKey);
+      return raw ? (JSON.parse(raw) as PosActionKey[]) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(heldStorageKey, JSON.stringify(heldTickets));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [heldStorageKey, heldTickets]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(pinStorageKey, JSON.stringify(pinnedKeys));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [pinStorageKey, pinnedKeys]);
+
+  useEffect(() => {
+    if (!navigator.onLine) return;
+    void apiRequest<PosOrderRecord[]>('/api/pos/orders')
+      .then((list) => setOrders(Array.isArray(list) ? list : []))
+      .catch(() => undefined);
+    void apiRequest<ScaleConfig>('/api/pos/scale-config')
+      .then((cfg) => {
+        if (cfg && typeof cfg === 'object') setScaleConfig(cfg);
+      })
+      .catch(() => undefined);
+  }, [company.id]);
+
+  const sellerOptions = useMemo(() => {
+    const names = new Set<string>([username]);
+    usuarios.forEach((u) => {
+      if (u.nombre) names.add(u.nombre);
+    });
+    return Array.from(names);
+  }, [username, usuarios]);
+
+  const lastSale = useMemo(
+    () => (ventas.length > 0 ? ventas[ventas.length - 1] : null),
+    [ventas]
+  );
+
+  const togglePinAction = (key: PosActionKey) => {
+    setPinnedKeys((prev) =>
+      prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]
+    );
+  };
 
   // ==========================================
   // 2. CATÁLOGO BASE STATE
@@ -305,7 +414,43 @@ export const PosModule: React.FC<PosModuleProps> = ({
   const handleSaleSearchKeyDown = (e: React.KeyboardEvent) => {
     if (e.key !== 'Enter' || !saleSearch.trim()) return;
     e.preventDefault();
-    const term = saleSearch.trim().toLowerCase();
+    const rawTerm = saleSearch.trim();
+
+    // Parse labeling scale barcode when enabled
+    if (scaleConfig.enabled && /^\d+$/.test(rawTerm) && rawTerm.startsWith(scaleConfig.prefix)) {
+      const pLen = scaleConfig.prefix.length;
+      const pluStart = pLen;
+      const pluEnd = pluStart + scaleConfig.pluDigits;
+      const valEnd = pluEnd + scaleConfig.valueDigits;
+      if (rawTerm.length >= valEnd) {
+        const pluRaw = rawTerm.slice(pluStart, pluEnd);
+        const pluTrim = pluRaw.replace(/^0+/, '') || pluRaw;
+        const valRaw = Number(rawTerm.slice(pluEnd, valEnd));
+        const decodedVal = valRaw / Math.pow(10, scaleConfig.decimals);
+        const scaleProd = inventario.find(
+          (p) =>
+            p.codigo === pluRaw ||
+            p.codigo === pluTrim ||
+            (p.codigos || []).some((c) => c === pluRaw || c === pluTrim)
+        );
+        if (scaleProd) {
+          let qty = decodedVal;
+          if (scaleConfig.valueMode === 'price') {
+            const unitPrice = getPriceForClient(scaleProd);
+            qty = unitPrice > 0 ? Number((decodedVal / unitPrice).toFixed(3)) : 1;
+          } else if (scaleConfig.unit === 'g') {
+            qty = Number((decodedVal / 1000).toFixed(3));
+          }
+          addProductToCart(scaleProd, Math.max(0.001, qty));
+          setSaleSearch('');
+          setSaleQtyInput(1);
+          notify('Báscula', `${scaleProd.descripcion} × ${qty.toFixed(3)}`);
+          return;
+        }
+      }
+    }
+
+    const term = rawTerm.toLowerCase();
     const exact = inventario.find(
       (p) =>
         p.codigo.toLowerCase() === term ||
@@ -337,9 +482,14 @@ export const PosModule: React.FC<PosModuleProps> = ({
     }
     setSubmittingSale(true);
     const clientTxId = makeClientTxId('sale');
+    const formattedCustomDate = customSaleDate
+      ? customSaleDate.replace('T', ' ')
+      : undefined;
     const salePayload = {
       clientTxId,
       cliente: saleClient,
+      vendedor: activeSeller || username,
+      fecha_registro: formattedCustomDate,
       metodo_pago: salePayment,
       referencia: saleRef,
       origen: saleOrigin,
@@ -469,6 +619,7 @@ export const PosModule: React.FC<PosModuleProps> = ({
       setSaleExtraCharges([]);
       setSaleRef('');
       setSaleComment('');
+      setCustomSaleDate('');
       setPrintedSale(created);
       notify('Venta Registrada', `Ticket #${created.id} por $${created.total.toFixed(2)}`);
     } catch (err) {
@@ -480,6 +631,209 @@ export const PosModule: React.FC<PosModuleProps> = ({
     } finally {
       setSubmittingSale(false);
     }
+  };
+
+  // Extra POS action handlers & shortcuts
+  const executePosAction = useCallback(
+    (key: PosActionKey) => {
+      switch (key) {
+        case 'hold':
+          setActivePosModal('hold');
+          break;
+        case 'quotes':
+          setActivePosModal('quotes');
+          break;
+        case 'multiservicios':
+          setActivePosModal('multiservicios');
+          break;
+        case 'cash_move':
+          setActivePosModal('cash_move');
+          break;
+        case 'quick_item':
+          setQuickItemOpen(true);
+          break;
+        case 'comment':
+          setActivePosModal('comment');
+          break;
+        case 'seller':
+          setActivePosModal('seller');
+          break;
+        case 'price_check':
+          setActivePosModal('price_check');
+          break;
+        case 'corte':
+          setCorteModalOpen(true);
+          break;
+        case 'edit_date':
+          setActivePosModal('edit_date');
+          break;
+        case 'print_last':
+          if (lastSale) setPrintedSale(lastSale);
+          else notify('Sin ventas', 'Aún no hay ventas para reimprimir.');
+          break;
+        case 'cfdi_last':
+          if (lastSale) setActivePosModal('cfdi_last');
+          else notify('Sin ventas', 'Aún no hay ventas para facturar.');
+          break;
+        case 'orders':
+          setActivePosModal('orders');
+          break;
+        case 'separator':
+          togglePinAction('separator');
+          break;
+        case 'scale':
+          setActivePosModal('scale');
+          break;
+      }
+    },
+    [lastSale, notify]
+  );
+
+  useEffect(() => {
+    if (activeTab !== 'ventas') return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (activePosModal) {
+          setActivePosModal(null);
+          return;
+        }
+        if (posMenuOpen) {
+          setPosMenuOpen(false);
+          return;
+        }
+        if (quickItemOpen) {
+          setQuickItemOpen(false);
+          return;
+        }
+        if (corteModalOpen) {
+          setCorteModalOpen(false);
+          return;
+        }
+        if (saleSearch) {
+          setSaleSearch('');
+        }
+        return;
+      }
+      if (e.key === 'F12') {
+        e.preventDefault();
+        executePosAction('price_check');
+        return;
+      }
+      if (!e.altKey) return;
+      const k = e.key.toLowerCase();
+      const map: Record<string, PosActionKey> = {
+        w: 'hold',
+        b: 'quotes',
+        e: 'multiservicios',
+        m: 'cash_move',
+        f: 'quick_item',
+        s: 'comment',
+        o: 'price_check',
+        k: 'corte',
+        l: 'edit_date',
+        p: 'orders',
+      };
+      if (map[k]) {
+        e.preventDefault();
+        executePosAction(map[k]);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [activeTab, activePosModal, posMenuOpen, quickItemOpen, corteModalOpen, saleSearch, executePosAction]);
+
+  const handleParkCurrentSale = (label: string) => {
+    if (cart.length === 0) return;
+    const ticket: HeldSaleTicket = {
+      id: `hold_${Date.now()}`,
+      label: label || `Ticket en espera #${heldTickets.length + 1}`,
+      savedAt: new Date().toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' }),
+      cliente: saleClient,
+      vendedor: activeSeller,
+      comentario: saleComment,
+      customDate: customSaleDate,
+      items: cart,
+      total: saleGrandTotal,
+    };
+    setHeldTickets((prev) => [ticket, ...prev]);
+    setCart([]);
+    setSaleExtraCharges([]);
+    setSaleComment('');
+    setCustomSaleDate('');
+    notify('Venta en espera', `"${ticket.label}" guardada correctamente.`);
+  };
+
+  const handleResumeHeldSale = (id: string) => {
+    const found = heldTickets.find((t) => t.id === id);
+    if (!found) return;
+    setCart(found.items);
+    setSaleClient(found.cliente || 'Mostrador');
+    setActiveSeller(found.vendedor || username);
+    setSaleComment(found.comentario || '');
+    setCustomSaleDate(found.customDate || '');
+    setHeldTickets((prev) => prev.filter((t) => t.id !== id));
+    notify('Venta retomada', `"${found.label}" cargada al carrito.`);
+  };
+
+  const handleLoadQuoteToCart = (q: QuoteRecord) => {
+    const lines: SaleLineItem[] = q.productos.map((p, i) => ({
+      codigo: `COT-${q.id}-${i + 1}`,
+      descripcion: p.descripcion,
+      cantidad: Number(p.cantidad || 1),
+      precio_venta: Number(p.precio_venta || 0),
+      precio_compra: 0,
+    }));
+    setCart(lines);
+    setSaleClient(q.cliente || 'Mostrador');
+    notify('Cotización cargada', `Cotización #${q.id} cargada al ticket.`);
+  };
+
+  const handleQuickCashMove = async (
+    tipo: 'Entrada' | 'Salida',
+    monto: number,
+    concepto: string,
+    metodo: string
+  ) => {
+    await apiRequest('/api/pos/cash', {
+      method: 'POST',
+      body: JSON.stringify({ tipo, monto, concepto, metodo_pago: metodo }),
+    });
+    notify('Movimiento de caja', `${tipo} de $${monto.toFixed(2)} registrada.`);
+  };
+
+  const handleCreateOrderFromCart = async (cliente: string, telefono: string, nota: string) => {
+    if (cart.length === 0) return;
+    const nextOrders = await apiRequest<PosOrderRecord[]>('/api/pos/orders', {
+      method: 'POST',
+      body: JSON.stringify({
+        cliente: cliente || saleClient || 'Público General',
+        telefono,
+        nota,
+        productos: cart,
+        total: saleGrandTotal,
+      }),
+    });
+    setOrders(nextOrders);
+    setCart([]);
+    notify('Pedido guardado', 'El pedido quedó registrado y disponible para cargar.');
+  };
+
+  const handleLoadOrderToCart = (o: PosOrderRecord) => {
+    setCart(o.productos);
+    setSaleClient(o.cliente || 'Mostrador');
+    notify('Pedido cargado', `Pedido #${o.id} cargado al carrito.`);
+  };
+
+  const handleSaveScaleConfig = async (cfg: ScaleConfig) => {
+    const saved = await apiRequest<ScaleConfig>('/api/pos/scale-config', {
+      method: 'POST',
+      body: JSON.stringify(cfg),
+    });
+    setScaleConfig(saved);
+    notify(
+      'Báscula etiquetadora',
+      saved.enabled ? `Activada (Prefijo ${saved.prefix}).` : 'Desactivada.'
+    );
   };
 
   // ==========================================
@@ -1090,7 +1444,76 @@ export const PosModule: React.FC<PosModuleProps> = ({
                   <Plus className="h-4 w-4" />
                   <span>Artículo Rápido</span>
                 </button>
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() => setPosMenuOpen((v) => !v)}
+                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200 dark:hover:bg-slate-800"
+                    title="Más funciones de Punto de Venta"
+                  >
+                    <MoreVertical className="h-4 w-4" />
+                    <span>Funciones</span>
+                    {heldTickets.length > 0 && (
+                      <span className="rounded bg-blue-600 px-1.5 py-0.5 font-mono text-[10px] font-bold text-white">
+                        {heldTickets.length}
+                      </span>
+                    )}
+                  </button>
+                  <PosToolsDropdown
+                    open={posMenuOpen}
+                    onClose={() => setPosMenuOpen(false)}
+                    pinnedKeys={pinnedKeys}
+                    onTogglePin={togglePinAction}
+                    heldCount={heldTickets.length}
+                    hasCartItems={cart.length > 0}
+                    activeSeller={activeSeller}
+                    lastSale={lastSale}
+                    onAction={executePosAction}
+                  />
+                </div>
               </div>
+
+              {/* Pinnable Quick-Action Strip & Active Ticket Flags */}
+              {(pinnedKeys.length > 0 || customSaleDate || activeSeller !== username) && (
+                <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-slate-100 pt-2.5 dark:border-slate-800">
+                  {pinnedKeys.map((key) => {
+                    if (key === 'separator') {
+                      return <div key={key} className="mx-1 h-5 w-px bg-slate-300 dark:bg-slate-700" />;
+                    }
+                    const meta = POS_ACTION_META.find((m) => m.key === key);
+                    if (!meta) return null;
+                    return (
+                      <button
+                        key={key}
+                        type="button"
+                        onClick={() => executePosAction(key)}
+                        className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-[11px] font-medium text-slate-700 hover:border-blue-400 hover:text-blue-600 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200"
+                      >
+                        {renderPosActionIcon(key, 'h-3.5 w-3.5')}
+                        <span>{meta.label}</span>
+                      </button>
+                    );
+                  })}
+                  {activeSeller !== username && (
+                    <button
+                      type="button"
+                      onClick={() => setActivePosModal('seller')}
+                      className="rounded-lg bg-blue-500/10 px-2 py-1 text-[11px] font-semibold text-blue-600 dark:text-blue-400"
+                    >
+                      Vendedor: {activeSeller}
+                    </button>
+                  )}
+                  {customSaleDate && (
+                    <button
+                      type="button"
+                      onClick={() => setActivePosModal('edit_date')}
+                      className="rounded-lg bg-amber-500/10 px-2 py-1 font-mono text-[11px] font-semibold text-amber-700 dark:text-amber-300"
+                    >
+                      Fecha: {customSaleDate.replace('T', ' ')}
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -1331,6 +1754,11 @@ export const PosModule: React.FC<PosModuleProps> = ({
                   <CreditCard className="h-4 w-4" />
                   <span>{submittingSale ? 'Procesando...' : 'Cobrar y Emitir Ticket'}</span>
                 </button>
+
+                <div className="flex items-center justify-between rounded-xl bg-slate-100 px-3 py-2 font-mono text-xs font-semibold text-slate-500 dark:bg-slate-950 dark:text-slate-400">
+                  <span>ESC [{cart.reduce((s, l) => s + l.cantidad, 0)}]</span>
+                  <span className="tabular-nums">${saleGrandTotal.toFixed(2)} MXN</span>
+                </div>
               </div>
             </div>
           </div>
@@ -1353,14 +1781,26 @@ export const PosModule: React.FC<PosModuleProps> = ({
                 className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 pl-9 pr-3 text-sm dark:border-slate-700 dark:bg-slate-950"
               />
             </div>
-            <button
-              type="button"
-              onClick={openNewProduct}
-              className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-blue-600 px-4 text-sm font-semibold text-white hover:bg-blue-700"
-            >
-              <Plus className="h-4 w-4" />
-              <span>Nuevo Artículo</span>
-            </button>
+            <div className="flex flex-wrap gap-2">
+              {canInvPur && (
+                <button
+                  type="button"
+                  onClick={() => setAiImportOpen(true)}
+                  className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-violet-600 px-4 text-sm font-semibold text-white hover:bg-violet-700"
+                >
+                  <Sparkles className="h-4 w-4" />
+                  <span>Importar con IA</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={openNewProduct}
+                className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-blue-600 px-4 text-sm font-semibold text-white hover:bg-blue-700"
+              >
+                <Plus className="h-4 w-4" />
+                <span>Nuevo Artículo</span>
+              </button>
+            </div>
           </div>
 
           <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
@@ -3729,6 +4169,48 @@ export const PosModule: React.FC<PosModuleProps> = ({
           </div>
         </div>
       )}
+      {aiImportOpen && (
+        <ProductAiImportModal
+          existingInventory={inventario}
+          onClose={() => setAiImportOpen(false)}
+          onImported={(nextInv) => {
+            onLocalBootstrapUpdate?.((prev) => ({ ...prev, inventario: nextInv }));
+          }}
+          notify={notify}
+        />
+      )}
+
+      <PosExtrasModals
+        companyId={company.id}
+        companyName={company.nombre}
+        activeModal={activePosModal}
+        onClose={() => setActivePosModal(null)}
+        notify={notify}
+        inventario={inventario}
+        cotizaciones={cotizaciones}
+        orders={orders}
+        onOrdersChange={setOrders}
+        heldTickets={heldTickets}
+        onParkCurrent={handleParkCurrentSale}
+        onResumeHeld={handleResumeHeldSale}
+        onDeleteHeld={(id) => setHeldTickets((prev) => prev.filter((t) => t.id !== id))}
+        hasCartItems={cart.length > 0}
+        onLoadQuote={handleLoadQuoteToCart}
+        onAddServiceLine={(line) => setCart((prev) => [...prev, line])}
+        onQuickCashMove={handleQuickCashMove}
+        saleComment={saleComment}
+        onSaleCommentChange={setSaleComment}
+        activeSeller={activeSeller}
+        onSellerChange={setActiveSeller}
+        sellerOptions={sellerOptions}
+        customDate={customSaleDate}
+        onCustomDateChange={setCustomSaleDate}
+        lastSale={lastSale}
+        onCreateOrderFromCart={handleCreateOrderFromCart}
+        onLoadOrder={handleLoadOrderToCart}
+        scaleConfig={scaleConfig}
+        onSaveScaleConfig={handleSaveScaleConfig}
+      />
     </div>
   );
 };
