@@ -15,6 +15,8 @@ contextBridge.exposeInMainWorld('cistekDesktop', {
     ipcRenderer.send('cistek-retry-boot');
   },
   downloadAndInstallUpdate: (opts) => ipcRenderer.invoke('cistek-install-update', opts),
+  getInjectedUpdateKeys: () => ipcRenderer.invoke('cistek-get-injected-keys'),
+  markUpdateKeyInjected: (opts) => ipcRenderer.invoke('cistek-mark-key-injected', opts),
   onUpdateProgress: (callback) => {
     if (typeof callback !== 'function') return () => {};
     const handler = (_event, payload) => callback(payload);

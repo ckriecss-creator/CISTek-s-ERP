@@ -78291,9 +78291,17 @@ function cleanupTempUploads() {
   } catch {
   }
 }
+function getReleaseUpdateKey(rec) {
+  if (typeof rec.updateKey === "string" && rec.updateKey.trim()) {
+    return rec.updateKey.trim();
+  }
+  const sha = typeof rec.sha256 === "string" && rec.sha256.length >= 12 ? rec.sha256.slice(0, 12) : rec.id;
+  return `uk_${sha}`;
+}
 function toPublicRelease(rec) {
   return {
     id: rec.id,
+    updateKey: getReleaseUpdateKey(rec),
     platform: rec.platform,
     variant: rec.variant,
     version: rec.version,
@@ -83661,6 +83669,7 @@ app.post(
         import_fs5.default.copyFileSync(tmpPath, finalPath);
         cleanupTmp();
       }
+      const updateKey = `uk_${import_crypto3.default.randomBytes(8).toString("hex")}`;
       const record = {
         id: releaseId,
         platform: scan.detectedPlatform,
@@ -83678,6 +83687,7 @@ app.post(
         uploadedAt: (/* @__PURE__ */ new Date()).toISOString(),
         publishedAt: null,
         downloadCount: 0,
+        updateKey,
         scan
       };
       manifest.releases.unshift(record);

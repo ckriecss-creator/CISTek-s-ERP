@@ -46,11 +46,13 @@ export interface SystemReleaseRecord {
   uploadedAt: string;
   publishedAt: string | null;
   downloadCount: number;
+  updateKey?: string;
   scan: ReleaseScanReport;
 }
 
 export interface PublicReleaseInfo {
   id: string;
+  updateKey?: string;
   platform: ReleasePlatform;
   variant: ReleaseVariant;
   version: string;
@@ -146,16 +148,25 @@ interface CistekDesktopBridge {
     fileName: string;
     silent?: boolean;
     releaseId?: string;
+    updateKey?: string;
     force?: boolean;
   }) => Promise<{
     ok: boolean;
     installing?: boolean;
     devMode?: boolean;
+    alreadyInjected?: boolean;
     loopPrevented?: boolean;
     filePath?: string;
     message?: string;
     error?: string;
   }>;
+  getInjectedUpdateKeys?: () => Promise<string[]>;
+  markUpdateKeyInjected?: (opts: {
+    key: string;
+    version?: string;
+    releaseId?: string;
+    sha256?: string;
+  }) => Promise<{ ok: boolean }>;
   onUpdateProgress?: (cb: (payload: UpdateProgressEvent) => void) => () => void;
   relaunchApp?: () => Promise<boolean>;
 }
@@ -165,15 +176,20 @@ interface CistekUpdaterPlugin {
   canInstallPackages(): Promise<{ granted: boolean }>;
   openInstallSettings(): Promise<{ ok: boolean }>;
   openExternalUrl(opts: { url: string }): Promise<{ ok: boolean }>;
+  getInjectedUpdateKeys(): Promise<{ keys: string[] }>;
+  markUpdateKeyInjected(opts: { key: string }): Promise<{ ok: boolean }>;
   downloadAndInstall(opts: {
     url: string;
     sha256: string;
     fileName: string;
+    updateKey?: string;
+    force?: boolean;
     allowDowngrade?: boolean;
   }): Promise<{
     ok: boolean;
     installing?: boolean;
     needsPermission?: boolean;
+    alreadyInjected?: boolean;
     loopPrevented?: boolean;
     filePath?: string;
     error?: string;
@@ -254,13 +270,116 @@ export function guessVersionFromFileName(name: string): string {
 }
 
 // ==========================================
-// PERSISTED ANTI-LOOP GUARD (WEB / PC / ANDROID)
+// PERSISTED INJECTED KEYS & ANTI-LOOP GUARD
 // ==========================================
 const UPDATE_GUARD_KEY = 'cistek_update_guard_v1';
 const UPDATE_SKIPPED_KEY = 'cistek_update_skipped_v1';
+const INJECTED_KEYS_STORAGE_KEY = 'cistek_injected_update_keys_v1';
 const WEB_RELOAD_SESSION_KEY = 'cistek_web_reloaded_release';
 const WEB_AUTO_RELOAD_COOLDOWN_MS = 30 * 60 * 1000;
 const GUARD_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+
+export function getEffectiveUpdateKey(release: Pick<PublicReleaseInfo, 'id' | 'sha256' | 'updateKey'>): string {
+  if (typeof release.updateKey === 'string' && release.updateKey.trim()) {
+    return release.updateKey.trim();
+  }
+  const sha = typeof release.sha256 === 'string' ? release.sha256.trim().toLowerCase() : '';
+  if (sha.length >= 12) {
+    return `uk_${sha.slice(0, 12)}`;
+  }
+  return `uk_${release.id}`;
+}
+
+function readLocalInjectedKeys(): Set<string> {
+  if (typeof window === 'undefined') return new Set();
+  try {
+    const raw = window.localStorage.getItem(INJECTED_KEYS_STORAGE_KEY);
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      return new Set(parsed.filter((k): k is string => typeof k === 'string' && k.trim().length > 0));
+    }
+    return new Set();
+  } catch {
+    return new Set();
+  }
+}
+
+function writeLocalInjectedKeys(keys: Set<string>): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(INJECTED_KEYS_STORAGE_KEY, JSON.stringify(Array.from(keys)));
+  } catch {
+    // Ignore storage quota/privacy failures
+  }
+}
+
+export async function loadInjectedUpdateKeys(): Promise<Set<string>> {
+  const merged = readLocalInjectedKeys();
+
+  const desktop = getDesktopBridge();
+  if (desktop?.getInjectedUpdateKeys) {
+    try {
+      const nativeKeys = await desktop.getInjectedUpdateKeys();
+      if (Array.isArray(nativeKeys)) {
+        for (const k of nativeKeys) {
+          if (typeof k === 'string' && k.trim()) merged.add(k.trim());
+        }
+      }
+    } catch {
+      // Ignore native read failure (older shell)
+    }
+  }
+
+  if (isNativeCapacitorApp() && Capacitor.isPluginAvailable('CistekUpdater')) {
+    try {
+      const res = await CistekUpdater.getInjectedUpdateKeys();
+      if (Array.isArray(res?.keys)) {
+        for (const k of res.keys) {
+          if (typeof k === 'string' && k.trim()) merged.add(k.trim());
+        }
+      }
+    } catch {
+      // Ignore native read failure (older APK)
+    }
+  }
+
+  writeLocalInjectedKeys(merged);
+  return merged;
+}
+
+export async function markUpdateKeyInjected(
+  release: Pick<PublicReleaseInfo, 'id' | 'version' | 'sha256' | 'updateKey'>
+): Promise<string> {
+  const key = getEffectiveUpdateKey(release);
+  const current = readLocalInjectedKeys();
+  current.add(key);
+  writeLocalInjectedKeys(current);
+
+  const desktop = getDesktopBridge();
+  if (desktop?.markUpdateKeyInjected) {
+    try {
+      await desktop.markUpdateKeyInjected({
+        key,
+        version: release.version,
+        releaseId: release.id,
+        sha256: release.sha256,
+      });
+    } catch {
+      // Ignore native write failure (older shell)
+    }
+  }
+
+  if (isNativeCapacitorApp() && Capacitor.isPluginAvailable('CistekUpdater')) {
+    try {
+      await CistekUpdater.markUpdateKeyInjected({ key });
+    } catch {
+      // Ignore native write failure (older APK)
+    }
+  }
+
+  return key;
+}
 
 export interface UpdateAttemptRecord {
   releaseId: string;
@@ -738,14 +857,17 @@ export async function applyClientUpdate(
   installing?: boolean;
   needsPermission?: boolean;
   devMode?: boolean;
+  alreadyInjected?: boolean;
   loopPrevented?: boolean;
   message?: string;
   error?: string;
 }> {
   const absoluteUrl = resolveAbsoluteDownloadUrl(release.downloadUrl);
+  const updateKey = getEffectiveUpdateKey(release);
 
   if (release.platform === 'web' || runtime.platform === 'web') {
     onProgress({ stage: 'installing', percent: 90, message: 'Aplicando nueva interfaz web...' });
+    await markUpdateKeyInjected(release);
     try {
       window.sessionStorage.setItem(WEB_RELOAD_SESSION_KEY, release.id);
     } catch {
@@ -781,6 +903,7 @@ export async function applyClientUpdate(
           fileName: release.originalName,
           silent: silentDesktop,
           releaseId: release.id,
+          updateKey,
           force: Boolean(options?.isManual),
         });
         return res;
@@ -788,6 +911,7 @@ export async function applyClientUpdate(
         unsubscribe();
       }
     }
+    await markUpdateKeyInjected(release);
     triggerDirectDownload(release.downloadUrl, release.originalName);
     return { ok: true, message: 'Descarga iniciada. Ejecuta el instalador cuando termine.' };
   }
@@ -800,6 +924,8 @@ export async function applyClientUpdate(
           url: absoluteUrl,
           sha256: release.sha256,
           fileName: release.originalName,
+          updateKey,
+          force: Boolean(options?.isManual),
           allowDowngrade: Boolean(options?.allowDowngrade),
         });
         return res;

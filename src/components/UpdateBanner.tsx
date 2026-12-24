@@ -16,8 +16,11 @@ import {
   compareVersions,
   formatBytes,
   getClientRuntimeInfo,
+  getEffectiveUpdateKey,
   getUpdateLoopStatus,
   isReleaseSkipped,
+  loadInjectedUpdateKeys,
+  markUpdateKeyInjected,
   pruneCompletedUpdateGuards,
   recordUpdateAttempt,
   skipReleaseVersion,
@@ -38,6 +41,8 @@ const AUTO_COUNTDOWN_SEC = 10;
 
 export const UpdateBanner: React.FC<UpdateBannerProps> = ({ latestData }) => {
   const [runtime, setRuntime] = useState<ClientRuntimeInfo | null>(null);
+  const [injectedKeys, setInjectedKeys] = useState<Set<string>>(() => new Set());
+  const [keysLoaded, setKeysLoaded] = useState(false);
   const [dismissedId, setDismissedId] = useState<string | null>(null);
   const [skippedTick, setSkippedTick] = useState(0);
   const [applying, setApplying] = useState(false);
@@ -52,12 +57,15 @@ export const UpdateBanner: React.FC<UpdateBannerProps> = ({ latestData }) => {
   const autoTriggeredRef = useRef<string | null>(null);
   const applyingTimeoutRef = useRef<number | null>(null);
 
+  // Check runtime info AND persisted injected update keys ONCE on program startup
   useEffect(() => {
     let active = true;
-    void getClientRuntimeInfo().then((info) => {
+    void Promise.all([getClientRuntimeInfo(), loadInjectedUpdateKeys()]).then(([info, keys]) => {
       if (!active) return;
       pruneCompletedUpdateGuards(info);
+      setInjectedKeys(keys);
       setRuntime(info);
+      setKeysLoaded(true);
     });
     return () => {
       active = false;
@@ -124,6 +132,16 @@ export const UpdateBanner: React.FC<UpdateBannerProps> = ({ latestData }) => {
     return null;
   }, [latestData, runtime]);
 
+  const candidateKey = React.useMemo(() => {
+    if (!candidate) return '';
+    return getEffectiveUpdateKey(candidate);
+  }, [candidate]);
+
+  const isKeyAlreadyInjected = React.useMemo(() => {
+    if (!candidateKey || !keysLoaded) return false;
+    return injectedKeys.has(candidateKey);
+  }, [candidateKey, injectedKeys, keysLoaded]);
+
   const loopStatus = React.useMemo(() => {
     if (!candidate || !runtime) return { blocked: false, record: null, reason: '' };
     return getUpdateLoopStatus(candidate, runtime);
@@ -140,8 +158,8 @@ export const UpdateBanner: React.FC<UpdateBannerProps> = ({ latestData }) => {
   const effectiveLoopNotice = loopNotice || (loopStatus.blocked ? loopStatus.reason : null);
 
   const shouldAutoApply = React.useMemo(() => {
-    if (!candidate || !latestData || !runtime) return false;
-    if (loopStatus.blocked || isSkipped) return false;
+    if (!keysLoaded || !candidate || !latestData || !runtime) return false;
+    if (isKeyAlreadyInjected || loopStatus.blocked || isSkipped) return false;
     if (autoCancelledId === candidate.id) return false;
     if (dismissedId === candidate.id && !candidate.mandatory) return false;
     if (runtime.platform === 'windows') {
@@ -154,13 +172,19 @@ export const UpdateBanner: React.FC<UpdateBannerProps> = ({ latestData }) => {
       return Boolean(latestData.settings?.autoReloadWeb);
     }
     return false;
-  }, [candidate, latestData, runtime, loopStatus.blocked, isSkipped, autoCancelledId, dismissedId]);
+  }, [keysLoaded, candidate, latestData, runtime, isKeyAlreadyInjected, loopStatus.blocked, isSkipped, autoCancelledId, dismissedId]);
 
   const handleApply = useCallback(
     async (isManual = false) => {
       if (!candidate || !runtime || applying) return;
 
+      const key = getEffectiveUpdateKey(candidate);
       if (!isManual) {
+        if (injectedKeys.has(key)) {
+          setCountdown(null);
+          setAutoCancelledId(candidate.id);
+          return;
+        }
         const check = getUpdateLoopStatus(candidate, runtime);
         if (check.blocked) {
           setCountdown(null);
@@ -175,9 +199,17 @@ export const UpdateBanner: React.FC<UpdateBannerProps> = ({ latestData }) => {
         applyingTimeoutRef.current = null;
       }
 
-      // Persist the attempt BEFORE invoking native installer or reload so a restart
-      // into the same version is always caught and never auto-loops.
+      // Persist the unique modification key & attempt BEFORE invoking native installer or reload,
+      // so on the next startup this key is detected immediately and nothing downloads or installs again.
       recordUpdateAttempt(candidate, runtime);
+      if (!isManual || runtime.platform === 'web') {
+        await markUpdateKeyInjected(candidate);
+        setInjectedKeys((prev) => {
+          const next = new Set(prev);
+          next.add(key);
+          return next;
+        });
+      }
       setApplying(true);
       setCountdown(null);
       setErrorMsg(null);
@@ -197,6 +229,18 @@ export const UpdateBanner: React.FC<UpdateBannerProps> = ({ latestData }) => {
             allowDowngrade: Boolean(latestData?.settings?.allowDowngrade),
           }
         );
+
+        if (res.alreadyInjected) {
+          await markUpdateKeyInjected(candidate);
+          setInjectedKeys((prev) => {
+            const next = new Set(prev);
+            next.add(key);
+            return next;
+          });
+          setCountdown(null);
+          setApplying(false);
+          return;
+        }
 
         if (res.loopPrevented) {
           setLoopNotice(
@@ -226,6 +270,12 @@ export const UpdateBanner: React.FC<UpdateBannerProps> = ({ latestData }) => {
         }
 
         if (runtime.platform === 'android' && res.installing) {
+          await markUpdateKeyInjected(candidate);
+          setInjectedKeys((prev) => {
+            const next = new Set(prev);
+            next.add(key);
+            return next;
+          });
           setStatusMsg(
             'Se abrió el instalador de Android. Si cancelas la instalación, no volverá a abrirse solo al reiniciar.'
           );
@@ -244,6 +294,12 @@ export const UpdateBanner: React.FC<UpdateBannerProps> = ({ latestData }) => {
         // Safety fallback: if Windows installer was launched but process didn't exit,
         // unfreeze the UI instead of spinning forever.
         if (runtime.platform === 'windows' && res.installing) {
+          await markUpdateKeyInjected(candidate);
+          setInjectedKeys((prev) => {
+            const next = new Set(prev);
+            next.add(key);
+            return next;
+          });
           applyingTimeoutRef.current = window.setTimeout(() => {
             setApplying(false);
             setSkippedTick((n) => n + 1);
@@ -258,7 +314,7 @@ export const UpdateBanner: React.FC<UpdateBannerProps> = ({ latestData }) => {
         setApplying(false);
       }
     },
-    [candidate, runtime, applying, latestData?.settings?.allowDowngrade]
+    [candidate, runtime, applying, injectedKeys, latestData?.settings?.allowDowngrade]
   );
 
   // Reset transient messages when a different release arrives
@@ -270,7 +326,7 @@ export const UpdateBanner: React.FC<UpdateBannerProps> = ({ latestData }) => {
 
   // Countdown timer when auto-update is enabled
   useEffect(() => {
-    if (!candidate || !shouldAutoApply || applying || errorMsg) {
+    if (!keysLoaded || !candidate || !shouldAutoApply || applying || errorMsg) {
       setCountdown(null);
       return;
     }
@@ -289,11 +345,18 @@ export const UpdateBanner: React.FC<UpdateBannerProps> = ({ latestData }) => {
       });
     }, 1000);
     return () => window.clearInterval(interval);
-  }, [candidate, shouldAutoApply, applying, errorMsg, handleApply]);
+  }, [keysLoaded, candidate, shouldAutoApply, applying, errorMsg, handleApply]);
 
   const handleSkipRelease = () => {
     if (!candidate) return;
+    const key = getEffectiveUpdateKey(candidate);
     skipReleaseVersion(candidate.id, candidate.version);
+    void markUpdateKeyInjected(candidate);
+    setInjectedKeys((prev) => {
+      const next = new Set(prev);
+      next.add(key);
+      return next;
+    });
     setAutoCancelledId(candidate.id);
     setDismissedId(candidate.id);
     setCountdown(null);
@@ -309,7 +372,8 @@ export const UpdateBanner: React.FC<UpdateBannerProps> = ({ latestData }) => {
     void handleApply(true);
   };
 
-  if (!candidate || !runtime) return null;
+  if (!keysLoaded || !candidate || !runtime) return null;
+  if (isKeyAlreadyInjected && !applying) return null;
   if (isSkipped && !applying) return null;
   if (!candidate.mandatory && dismissedId === candidate.id && !applying) return null;
 

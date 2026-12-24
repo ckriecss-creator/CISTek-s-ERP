@@ -471,6 +471,64 @@ function clearUpdateState() {
   }
 }
 
+function getInjectedKeysPath() {
+  return path.join(getUpdatesDir(), 'injected-keys.json');
+}
+
+function readInjectedKeys() {
+  try {
+    const p = getInjectedKeysPath();
+    if (!fs.existsSync(p)) return {};
+    const raw = JSON.parse(fs.readFileSync(p, 'utf8'));
+    return raw && typeof raw === 'object' ? raw : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeInjectedKeys(map) {
+  try {
+    fs.writeFileSync(getInjectedKeysPath(), JSON.stringify(map, null, 2), 'utf8');
+    return true;
+  } catch (err) {
+    appendLog(`[INJECTED KEYS WRITE ERROR] ${err.message}\n`);
+    return false;
+  }
+}
+
+function isUpdateKeyInjected(key) {
+  if (!key || typeof key !== 'string') return false;
+  const map = readInjectedKeys();
+  return Boolean(map[key.trim()]);
+}
+
+function markUpdateKeyInjectedOnDisk(key, meta = {}) {
+  const cleanKey = String(key || '').trim();
+  if (!cleanKey) return false;
+  const map = readInjectedKeys();
+  map[cleanKey] = {
+    injectedAt: Date.now(),
+    version: String(meta.version || ''),
+    releaseId: String(meta.releaseId || ''),
+    sha256: String(meta.sha256 || '').toLowerCase(),
+  };
+  return writeInjectedKeys(map);
+}
+
+ipcMain.handle('cistek-get-injected-keys', () => {
+  const map = readInjectedKeys();
+  return Object.keys(map);
+});
+
+ipcMain.handle('cistek-mark-key-injected', (_event, opts) => {
+  const ok = markUpdateKeyInjectedOnDisk(opts?.key, {
+    version: opts?.version,
+    releaseId: opts?.releaseId,
+    sha256: opts?.sha256,
+  });
+  return { ok };
+});
+
 function cleanupUpdateArtifactsOnBoot() {
   try {
     const updatesDir = getUpdatesDir();
@@ -684,6 +742,8 @@ ipcMain.handle('cistek-install-update', async (_event, opts) => {
   const expectedSha256 = String(opts?.sha256 || '').trim().toLowerCase();
   const targetVersion = String(opts?.version || '').trim();
   const releaseId = String(opts?.releaseId || '').trim();
+  const rawUpdateKey = String(opts?.updateKey || '').trim();
+  const effectiveUpdateKey = rawUpdateKey || (expectedSha256.length >= 12 ? `uk_${expectedSha256.slice(0, 12)}` : releaseId);
   const variant = opts?.variant === 'portable' ? 'portable' : 'setup';
   const silent = opts?.silent !== false;
   const force = Boolean(opts?.force);
@@ -696,6 +756,17 @@ ipcMain.handle('cistek-install-update', async (_event, opts) => {
   }
   if (!/^[a-f0-9]{64}$/.test(expectedSha256)) {
     return { ok: false, error: 'Falta la huella criptográfica SHA-256 de la actualización.' };
+  }
+
+  // Single-shot per-modification key check: if this key was already injected on an earlier run,
+  // never download, install, or restart again.
+  if (!force && effectiveUpdateKey && isUpdateKeyInjected(effectiveUpdateKey)) {
+    return {
+      ok: false,
+      alreadyInjected: true,
+      loopPrevented: true,
+      error: `Esta actualización (${effectiveUpdateKey}) ya fue inyectada en este equipo. No se volverá a descargar ni instalar.`,
+    };
   }
 
   const currentVersion = app.getVersion();
@@ -809,10 +880,19 @@ ipcMain.handle('cistek-install-update', async (_event, opts) => {
       };
     }
 
-    // Persist attempt state BEFORE spawning the installer or exiting
+    // Synchronously inject the unique modification key & attempt state BEFORE spawning the installer or exiting.
+    // On the next launch, seeing this key immediately skips prompt, download, and installation.
+    if (effectiveUpdateKey) {
+      markUpdateKeyInjectedOnDisk(effectiveUpdateKey, {
+        version: targetVersion || (prevState && prevState.version) || '',
+        releaseId,
+        sha256: expectedSha256,
+      });
+    }
     const samePrev = prevState && prevState.sha256 === expectedSha256;
     writeUpdateState({
       releaseId,
+      updateKey: effectiveUpdateKey,
       version: targetVersion || (prevState && prevState.version) || '',
       sha256: expectedSha256,
       appVersionBefore: currentVersion,

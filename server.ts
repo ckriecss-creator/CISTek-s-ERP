@@ -6175,6 +6175,7 @@ app.post(
         cleanupTmp();
       }
 
+      const updateKey = `uk_${crypto.randomBytes(8).toString('hex')}`;
       const record: SystemReleaseRecord = {
         id: releaseId,
         platform: scan.detectedPlatform,
@@ -6192,6 +6193,7 @@ app.post(
         uploadedAt: new Date().toISOString(),
         publishedAt: null,
         downloadCount: 0,
+        updateKey,
         scan,
       };
 

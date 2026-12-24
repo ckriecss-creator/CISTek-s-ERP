@@ -1052,6 +1052,12 @@ export const UpdatesModule: React.FC<UpdatesModuleProps> = ({ notify, onRefreshL
                               OBLIGATORIA
                             </span>
                           )}
+                          <span
+                            className="rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[10px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300"
+                            title="Llave única interna que impide reinstalar esta misma actualización tras aplicarla"
+                          >
+                            Llave: {rec.updateKey || `uk_${rec.sha256.slice(0, 12)}`}
+                          </span>
                         </div>
                         <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-slate-500 dark:text-slate-400">
                           <span className="max-w-[260px] truncate" title={rec.originalName}>

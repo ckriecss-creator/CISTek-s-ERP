@@ -203,12 +203,14 @@ const updaterPluginSource = `package ${pkgName};
 
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
 import android.provider.Settings;
 import androidx.core.content.FileProvider;
+import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
@@ -220,15 +222,62 @@ import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.security.MessageDigest;
+import java.util.HashSet;
 import java.util.Locale;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 @CapacitorPlugin(name = "CistekUpdater")
 public class CistekUpdaterPlugin extends Plugin {
     private static final long MAX_APK_BYTES = 500L * 1024L * 1024L;
+    private static final String PREFS_NAME = "cistek_update_keys";
+    private static final String PREFS_KEYS_FIELD = "injected_keys";
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private volatile boolean busy = false;
+
+    private Set<String> getInjectedKeySet(Context ctx) {
+        SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        Set<String> stored = prefs.getStringSet(PREFS_KEYS_FIELD, null);
+        return stored != null ? new HashSet<>(stored) : new HashSet<>();
+    }
+
+    private boolean isKeyInjected(Context ctx, String key) {
+        if (key == null || key.trim().isEmpty()) return false;
+        return getInjectedKeySet(ctx).contains(key.trim());
+    }
+
+    private void saveInjectedKey(Context ctx, String key) {
+        if (key == null || key.trim().isEmpty()) return;
+        Set<String> set = getInjectedKeySet(ctx);
+        set.add(key.trim());
+        ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putStringSet(PREFS_KEYS_FIELD, set)
+            .commit();
+    }
+
+    @PluginMethod
+    public void getInjectedUpdateKeys(PluginCall call) {
+        JSArray arr = new JSArray();
+        for (String k : getInjectedKeySet(getContext())) {
+            arr.put(k);
+        }
+        JSObject ret = new JSObject();
+        ret.put("keys", arr);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void markUpdateKeyInjected(PluginCall call) {
+        String key = call.getString("key", "");
+        if (key != null && !key.trim().isEmpty()) {
+            saveInjectedKey(getContext(), key);
+        }
+        JSObject ret = new JSObject();
+        ret.put("ok", true);
+        call.resolve(ret);
+    }
 
     @PluginMethod
     public void getAppInfo(PluginCall call) {
@@ -345,9 +394,24 @@ public class CistekUpdaterPlugin extends Plugin {
         final String expectedHex = call.getString("sha256", "").trim().toLowerCase(Locale.ROOT);
         final String rawFileName = call.getString("fileName", "CISTek-ERP-update.apk");
         final boolean allowDowngrade = Boolean.TRUE.equals(call.getBoolean("allowDowngrade", false));
+        final String rawUpdateKey = call.getString("updateKey", "").trim();
+        final boolean force = Boolean.TRUE.equals(call.getBoolean("force", false));
 
         if (expectedHex.length() != 64 || hexToBytes(expectedHex) == null) {
             call.reject("Falta la huella SHA-256 válida del APK.");
+            return;
+        }
+        final String effectiveUpdateKey = !rawUpdateKey.isEmpty()
+            ? rawUpdateKey
+            : "uk_" + expectedHex.substring(0, 12);
+
+        if (!force && isKeyInjected(getContext(), effectiveUpdateKey)) {
+            JSObject ret = new JSObject();
+            ret.put("ok", false);
+            ret.put("alreadyInjected", true);
+            ret.put("loopPrevented", true);
+            ret.put("error", "Esta actualización (" + effectiveUpdateKey + ") ya fue inyectada en este dispositivo.");
+            call.resolve(ret);
             return;
         }
 
@@ -530,6 +594,8 @@ public class CistekUpdaterPlugin extends Plugin {
                     call.resolve(ret);
                     return;
                 }
+
+                saveInjectedKey(ctx, effectiveUpdateKey);
 
                 emitProgress("installing", 100, received, received, "Abriendo instalador de Android...");
                 Uri contentUri = FileProvider.getUriForFile(

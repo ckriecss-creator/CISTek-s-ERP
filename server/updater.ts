@@ -56,6 +56,7 @@ export interface SystemReleaseRecord {
   uploadedAt: string;
   publishedAt: string | null;
   downloadCount: number;
+  updateKey?: string;
   scan: ReleaseScanReport;
 }
 
@@ -1065,9 +1066,22 @@ export function cleanupTempUploads(): void {
   }
 }
 
+export function generateUpdateKey(): string {
+  return `uk_${crypto.randomBytes(8).toString('hex')}`;
+}
+
+export function getReleaseUpdateKey(rec: SystemReleaseRecord): string {
+  if (typeof rec.updateKey === 'string' && rec.updateKey.trim()) {
+    return rec.updateKey.trim();
+  }
+  const sha = typeof rec.sha256 === 'string' && rec.sha256.length >= 12 ? rec.sha256.slice(0, 12) : rec.id;
+  return `uk_${sha}`;
+}
+
 export function toPublicRelease(rec: SystemReleaseRecord) {
   return {
     id: rec.id,
+    updateKey: getReleaseUpdateKey(rec),
     platform: rec.platform,
     variant: rec.variant,
     version: rec.version,
