@@ -1,7 +1,7 @@
 {
   "name": "cistek-erp-corporativo",
   "private": true,
-  "version": "3.0.0",
+  "version": "3.2.0",
   "description": "Sistema ERP multi-empresa para PC y Android con Punto de Venta, Restaurante, Gimnasio, Contabilidad, Almacén, Calendario y Chat en tiempo real.",
   "author": "CISTek",
   "main": "electron/main.cjs",

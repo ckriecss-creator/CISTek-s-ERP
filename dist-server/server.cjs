@@ -83626,6 +83626,14 @@ app.post(
         });
         return;
       }
+      if ((scan.detectedPlatform === "windows" || scan.detectedPlatform === "android") && manualVersion && scan.detectedVersion && compareVersions(manualVersion, scan.detectedVersion) > 0) {
+        cleanupTmp();
+        res.status(400).json({
+          error: `La versi\xF3n que escribiste (v${manualVersion}) es mayor que la versi\xF3n interna real del archivo (v${scan.detectedVersion}). Publicarlo as\xED causar\xE1 un bucle de actualizaci\xF3n infinito porque el equipo seguir\xE1 reportando v${scan.detectedVersion} tras instalarlo. Actualiza la versi\xF3n en package.json antes de compilar o usa v${scan.detectedVersion}.`,
+          scan
+        });
+        return;
+      }
       const parsedCode = body.versionCode ? parseInt(String(body.versionCode), 10) : NaN;
       const finalVersionCode = Number.isFinite(parsedCode) && parsedCode > 0 ? parsedCode : scan.detectedVersionCode && !manualVersion ? scan.detectedVersionCode : versionToCode(finalVersion);
       const allowedVariants = scan.detectedPlatform === "windows" ? ["setup", "portable"] : scan.detectedPlatform === "android" ? ["apk"] : ["web-bundle"];

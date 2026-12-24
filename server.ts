@@ -6110,6 +6110,20 @@ app.post(
         return;
       }
 
+      if (
+        (scan.detectedPlatform === 'windows' || scan.detectedPlatform === 'android') &&
+        manualVersion &&
+        scan.detectedVersion &&
+        compareVersions(manualVersion, scan.detectedVersion) > 0
+      ) {
+        cleanupTmp();
+        res.status(400).json({
+          error: `La versión que escribiste (v${manualVersion}) es mayor que la versión interna real del archivo (v${scan.detectedVersion}). Publicarlo así causará un bucle de actualización infinito porque el equipo seguirá reportando v${scan.detectedVersion} tras instalarlo. Actualiza la versión en package.json antes de compilar o usa v${scan.detectedVersion}.`,
+          scan,
+        });
+        return;
+      }
+
       const parsedCode = body.versionCode ? parseInt(String(body.versionCode), 10) : NaN;
       const finalVersionCode =
         Number.isFinite(parsedCode) && parsedCode > 0
