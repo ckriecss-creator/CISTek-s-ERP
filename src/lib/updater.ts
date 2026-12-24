@@ -161,6 +161,7 @@ interface CistekUpdaterPlugin {
   getAppInfo(): Promise<{ packageName: string; versionName: string; versionCode: number }>;
   canInstallPackages(): Promise<{ granted: boolean }>;
   openInstallSettings(): Promise<{ ok: boolean }>;
+  openExternalUrl(opts: { url: string }): Promise<{ ok: boolean }>;
   downloadAndInstall(opts: {
     url: string;
     sha256: string;
@@ -173,6 +174,26 @@ interface CistekUpdaterPlugin {
 }
 
 const CistekUpdater = registerPlugin<CistekUpdaterPlugin>('CistekUpdater');
+
+export async function openUrlInExternalBrowser(url: string): Promise<boolean> {
+  if (!url || (!url.startsWith('https://') && !url.startsWith('http://'))) return false;
+  const desktop = getDesktopBridge();
+  if (desktop?.openExternal) {
+    try {
+      await desktop.openExternal(url);
+      return true;
+    } catch {
+      // fall through
+    }
+  }
+  try {
+    const res = await CistekUpdater.openExternalUrl({ url });
+    if (res?.ok) return true;
+  } catch {
+    // older APK or web runtime without native method
+  }
+  return false;
+}
 
 function getDesktopBridge(): CistekDesktopBridge | null {
   if (typeof window === 'undefined') return null;

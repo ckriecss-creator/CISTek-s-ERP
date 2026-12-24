@@ -511,9 +511,14 @@ export const PreferencesModal: React.FC<PreferencesModalProps> = ({
 
   const handleChangeOwnPassword = async () => {
     setPassMsg('');
-    if (!curPass.trim() || newPass.trim().length < 6) {
+    if (newPass.trim().length < 6) {
       setPassMsgOk(false);
-      setPassMsg('Ingresa tu contraseña actual y una nueva de al menos 6 caracteres.');
+      setPassMsg('La nueva contraseña debe tener al menos 6 caracteres.');
+      return;
+    }
+    if (role !== 'creador' && !curPass.trim()) {
+      setPassMsgOk(false);
+      setPassMsg('Ingresa tu contraseña actual.');
       return;
     }
     if (newPass.trim() !== confirmPass.trim()) {

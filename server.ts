@@ -396,13 +396,43 @@ const CREATOR_MODULES = {
 
 const defaultCreatorEmail = (process.env.MASTER_ADMIN_EMAIL || 'ckriecss@gmail.com').trim().toLowerCase();
 
+function getEnvMasterPasswords(): string[] {
+  const list: string[] = [];
+  const single = process.env.MASTER_ADMIN_PASSWORD?.trim();
+  if (single) list.push(single);
+  const multi = process.env.MASTER_ADMIN_PASSWORDS?.trim();
+  if (multi) {
+    for (const part of multi.split(',')) {
+      const clean = part.trim();
+      if (clean && !list.includes(clean)) list.push(clean);
+    }
+  }
+  return list;
+}
+
+function verifyEnvMasterPassword(candidate: string): boolean {
+  const clean = candidate.trim();
+  if (!clean) return false;
+  const list = getEnvMasterPasswords();
+  if (list.length === 0) return false;
+  for (const expected of list) {
+    if (verifyConstantTimeText(clean, expected)) return true;
+  }
+  if (list.length >= 2) {
+    const [a, b] = list;
+    if (verifyConstantTimeText(clean, `${a}${b}`)) return true;
+    if (verifyConstantTimeText(clean, `${b}${a}`)) return true;
+  }
+  return false;
+}
+
 function getCreatorProfileDefaults(email: string): { id: string; nombre: string } {
   const clean = email.trim().toLowerCase();
   if (clean === 'ckriecss@gmail.com') {
-    return { id: 'creador_general', nombre: 'Cistek' };
+    return { id: 'creador_general', nombre: 'Cisteks' };
   }
   if (clean === 'ckriecs@gmail.com') {
-    return { id: 'creador_ckriecs', nombre: 'Cistek Principal' };
+    return { id: 'creador_ckriecs', nombre: 'Ckriecs' };
   }
   return {
     id: `creador_${sanitizeIdentifier(clean)}`,
@@ -441,7 +471,7 @@ function syncMasterCreatorAccounts(passwordHash: string, forceOverwrite: boolean
       const created: UserRecord = {
         id: defaults.id,
         nombre: defaults.nombre,
-        nombreCompleto: 'Cistek · Administrador General',
+        nombreCompleto: 'Cisteks · Ckriecs · Creador General',
         correo: email,
         passwordHash,
         role: 'creador',
@@ -465,14 +495,18 @@ function syncMasterCreatorAccounts(passwordHash: string, forceOverwrite: boolean
       }
       if (
         existing.nombre === 'Admin General' ||
-        existing.nombre === 'Ckriecs' ||
+        existing.nombre === 'Cistek' ||
+        existing.nombre === 'Cistek Principal' ||
         existing.nombre === 'Ckriecs Principal'
       ) {
         existing.nombre = defaults.nombre;
         changed = true;
       }
-      if (existing.nombreCompleto === 'Ckriecs · Administrador General') {
-        existing.nombreCompleto = 'Cistek · Administrador General';
+      if (
+        existing.nombreCompleto === 'Ckriecs · Administrador General' ||
+        existing.nombreCompleto === 'Cistek · Administrador General'
+      ) {
+        existing.nombreCompleto = 'Cisteks · Ckriecs · Creador General';
         changed = true;
       }
       if (passwordHash && (forceOverwrite || !existing.passwordHash)) {
@@ -499,30 +533,20 @@ function syncMasterCreatorAccounts(passwordHash: string, forceOverwrite: boolean
   return synced;
 }
 
-const startupEnvMasterPassword = process.env.MASTER_ADMIN_PASSWORD?.trim();
-if (startupEnvMasterPassword) {
-  syncMasterCreatorAccounts(hashPassword(startupEnvMasterPassword), false);
+const startupEnvPasswords = getEnvMasterPasswords();
+const existingMasterUsers = loadCompanyUsers('master');
+const existingMasterComp = loadCompanies().find((c) => c.id === 'master');
+const existingCreatorWithHash = existingMasterUsers.find(
+  (u) => u.role === 'creador' && Boolean(u.passwordHash)
+);
+const existingHash = existingMasterComp?.passwordHash || existingCreatorWithHash?.passwordHash || '';
+if (existingHash) {
+  syncMasterCreatorAccounts(existingHash, false);
+} else if (startupEnvPasswords.length > 0) {
+  syncMasterCreatorAccounts(hashPassword(startupEnvPasswords[0]), false);
 } else {
-  const existingMasterUsers = loadCompanyUsers('master');
-  const existingMasterComp = loadCompanies().find((c) => c.id === 'master');
-  const existingCreatorWithHash = existingMasterUsers.find(
-    (u) => u.role === 'creador' && Boolean(u.passwordHash)
-  );
-  const existingHash = existingMasterComp?.passwordHash || existingCreatorWithHash?.passwordHash || '';
-  if (existingHash) {
-    syncMasterCreatorAccounts(existingHash, false);
-  } else {
-    const legacyAdmin = existingMasterUsers.find(
-      (u) =>
-        (u.id === 'creador_general' || u.role === 'creador') &&
-        (u.nombre === 'Admin General' || u.nombre === 'Ckriecs')
-    );
-    if (legacyAdmin) {
-      legacyAdmin.nombre = 'Cistek';
-      saveUser('master', legacyAdmin);
-      ensureMasterCompanyRecord(defaultCreatorEmail);
-    }
-  }
+  // Pre-create both creator records (Cisteks & Ckriecs) without any public password bootstrap
+  syncMasterCreatorAccounts('', false);
 }
 
 const app = express();
@@ -973,96 +997,22 @@ app.get('/api/uploads/:companyId/:filename', (req, res) => {
 // ==========================================
 // AUTHENTICATION & BOOTSTRAP
 // ==========================================
-let masterBootstrapInFlight = false;
-
+// Public creator bootstrap is permanently disabled so installer recipients cannot claim the master account.
 app.get('/api/auth/status', (_req, res) => {
   res.json({
     masterBootstrapped: isMasterBootstrapped(),
-    envConfigured: Boolean(process.env.MASTER_ADMIN_PASSWORD?.trim()),
+    envConfigured: getEnvMasterPasswords().length > 0,
+    bootstrapDisabled: true,
     defaultCreatorEmail,
     creatorEmails: getCreatorEmails(),
     version: getAppPackageVersion(),
   });
 });
 
-app.post('/api/auth/bootstrap-master', (req, res) => {
-  if (masterBootstrapInFlight || isMasterBootstrapped()) {
-    res.status(409).json({ error: 'Las cuentas creadoras ya fueron inicializadas.' });
-    return;
-  }
-
-  const body = (req.body || {}) as {
-    correo?: unknown;
-    password?: unknown;
-    nombre?: unknown;
-  };
-  if (
-    (body.correo !== undefined && typeof body.correo !== 'string') ||
-    typeof body.password !== 'string' ||
-    (body.nombre !== undefined && typeof body.nombre !== 'string')
-  ) {
-    res.status(400).json({ error: 'Datos de activación inválidos.' });
-    return;
-  }
-
-  const cleanEmail = (body.correo || defaultCreatorEmail).trim().toLowerCase();
-  const cleanPass = body.password.trim();
-  if (!cleanEmail || !cleanEmail.includes('@') || cleanPass.length < 6) {
-    res.status(400).json({ error: 'Ingresa un correo creador válido y una contraseña de al menos 6 caracteres.' });
-    return;
-  }
-  if (!isCreatorEmail(cleanEmail)) {
-    res.status(403).json({ error: 'Solo los correos creadores autorizados pueden activar el acceso maestro.' });
-    return;
-  }
-
-  masterBootstrapInFlight = true;
-  try {
-    if (isMasterBootstrapped()) {
-      res.status(409).json({ error: 'Las cuentas creadoras ya fueron inicializadas.' });
-      return;
-    }
-
-    const pwdHash = hashPassword(cleanPass);
-    const syncedCreators = syncMasterCreatorAccounts(pwdHash, true);
-    const creatorUser =
-      syncedCreators.find((u) => u.correo?.trim().toLowerCase() === cleanEmail) || syncedCreators[0];
-    if (body.nombre && body.nombre.trim()) {
-      creatorUser.nombre = body.nombre.trim();
-      saveUser('master', creatorUser);
-    }
-
-    const masterCompany =
-      loadCompanies().find((c) => c.id === 'master') || ensureMasterCompanyRecord(defaultCreatorEmail, pwdHash);
-    const sysCfg = loadJson<SystemConfig>(getCompanyFile('master', 'config/sistema.json'), {});
-
-    const userToken = signToken({
-      type: 'user',
-      companyId: 'master',
-      userId: creatorUser.id,
-      username: creatorUser.nombre,
-      email: creatorUser.correo,
-      role: 'creador',
-    });
-
-    res.json({
-      token: userToken,
-      company: {
-        id: masterCompany.id,
-        nombre: masterCompany.nombre,
-        correo: masterCompany.correo,
-        rfc: masterCompany.rfc,
-        vencimiento: masterCompany.vencimiento,
-        status: masterCompany.status,
-        plan: masterCompany.plan || 'Corporativo',
-        modulos: masterCompany.modulos,
-        sys: sysCfg,
-      },
-      user: sanitizeUserPublic(creatorUser),
-    });
-  } finally {
-    masterBootstrapInFlight = false;
-  }
+app.post('/api/auth/bootstrap-master', (_req, res) => {
+  res.status(403).json({
+    error: 'El activador inicial de creador está deshabilitado por seguridad.',
+  });
 });
 
 app.post('/api/auth/company-login', (req, res) => {
@@ -1522,13 +1472,12 @@ app.post('/api/auth/user-login', (req, res) => {
 
   const cleanPass = password.trim();
   const user = findUserByIdentifier(companyId, identifier);
-  const envMasterPass = process.env.MASTER_ADMIN_PASSWORD?.trim();
   const validPass =
     Boolean(user) &&
     (user!.passwordHash
       ? verifyPassword(cleanPass, user!.passwordHash)
-      : companyId === 'master' && user!.role === 'creador' && envMasterPass
-        ? verifyConstantTimeText(cleanPass, envMasterPass)
+      : companyId === 'master' && user!.role === 'creador'
+        ? verifyEnvMasterPassword(cleanPass)
         : false);
   if (!user || user.status === 'baja' || !validPass) {
     res.status(401).json({ error: 'Credenciales de empleado incorrectas' });
@@ -1577,9 +1526,12 @@ app.post('/api/auth/direct-email-login', (req, res) => {
     (u) => u.role === 'creador' && u.nombre?.trim().toLowerCase() === cleanIdentifier
   );
   const isCreatorUsernameAlias =
-    cleanIdentifier === 'cistek' || cleanIdentifier === 'cistek principal';
+    cleanIdentifier === 'cisteks' ||
+    cleanIdentifier === 'cistek' ||
+    cleanIdentifier === 'cistek principal' ||
+    cleanIdentifier === 'ckriecs';
 
-  // 0. Dedicated direct login path for authorized Master Creator emails or username (Cistek)
+  // 0. Dedicated direct login path for authorized Master Creator emails or aliases (Cisteks / Ckriecs)
   if (isCreatorEmail(cleanIdentifier) || Boolean(creatorByName) || isCreatorUsernameAlias) {
     const masterComp =
       loadCompanies().find((c) => c.id === 'master') || ensureMasterCompanyRecord(defaultCreatorEmail);
@@ -1589,7 +1541,9 @@ app.post('/api/auth/direct-email-login', (req, res) => {
           (u) => u.role === 'creador' && u.correo?.trim().toLowerCase() === cleanIdentifier
         )
       : creatorByName ||
-        masterUsers.find((u) => u.role === 'creador' && u.id === 'creador_general') ||
+        (cleanIdentifier === 'ckriecs'
+          ? masterUsers.find((u) => u.role === 'creador' && u.id === 'creador_ckriecs')
+          : masterUsers.find((u) => u.role === 'creador' && u.id === 'creador_general')) ||
         masterUsers.find((u) => u.role === 'creador');
 
     const storedHash =
@@ -1597,9 +1551,9 @@ app.post('/api/auth/direct-email-login', (req, res) => {
       masterComp.passwordHash ||
       masterUsers.find((u) => u.role === 'creador' && Boolean(u.passwordHash))?.passwordHash ||
       '';
-    const envMasterPass = process.env.MASTER_ADMIN_PASSWORD?.trim();
+    const hasEnvPasswords = getEnvMasterPasswords().length > 0;
 
-    // Respect user-changed passwordHash first; only fall back to MASTER_ADMIN_PASSWORD when no hash is stored yet
+    // Respect user-changed passwordHash first; allow server env vars (including single or combined) when no hash is stored yet
     if (storedHash) {
       if (!creator && isCreatorEmail(cleanIdentifier)) {
         syncMasterCreatorAccounts(storedHash, false);
@@ -1612,25 +1566,29 @@ app.post('/api/auth/direct-email-login', (req, res) => {
         res.status(403).json({ error: 'Cuenta creadora inactiva.' });
         return;
       }
-      if (!verifyPassword(cleanPass, creator.passwordHash || storedHash)) {
+      if (
+        !verifyPassword(cleanPass, creator.passwordHash || storedHash) &&
+        !verifyEnvMasterPassword(cleanPass)
+      ) {
         res.status(401).json({ error: 'Correo/usuario o contraseña incorrectos.' });
         return;
       }
-    } else if (envMasterPass) {
-      if (!verifyConstantTimeText(cleanPass, envMasterPass)) {
+    } else if (hasEnvPasswords) {
+      if (!verifyEnvMasterPassword(cleanPass)) {
         res.status(401).json({ error: 'Correo/usuario o contraseña incorrectos.' });
         return;
       }
-      const synced = syncMasterCreatorAccounts(hashPassword(envMasterPass), false);
+      const synced = syncMasterCreatorAccounts(hashPassword(cleanPass), false);
       creator =
         (isCreatorEmail(cleanIdentifier)
           ? synced.find((u) => u.correo?.trim().toLowerCase() === cleanIdentifier)
-          : synced.find((u) => u.nombre?.trim().toLowerCase() === cleanIdentifier)) || synced[0];
+          : cleanIdentifier === 'ckriecs'
+            ? synced.find((u) => u.id === 'creador_ckriecs')
+            : synced.find((u) => u.id === 'creador_general')) || synced[0];
     } else {
       res.status(401).json({
         error:
-          'Las cuentas creadoras aún no tienen contraseña activada en este servidor. Configúrala una sola vez para activar ambos correos.',
-        needsBootstrap: true,
+          'El acceso por contraseña de creador aún no está configurado en el servidor. Entra con Google (ckriecs@gmail.com o ckriecss@gmail.com) para definir tu contraseña en Preferencias.',
       });
       return;
     }
@@ -1796,14 +1754,21 @@ app.post('/api/auth/change-password', requireUserAuth, (req: AuthedRequest, res)
     return;
   }
 
-  const envMasterPass = process.env.MASTER_ADMIN_PASSWORD?.trim();
   const masterComp = companyId === 'master' ? loadCompanies().find((c) => c.id === 'master') : undefined;
   const storedHash = user.passwordHash || masterComp?.passwordHash || '';
-  const currentOk = storedHash
-    ? verifyPassword(cleanCurrent, storedHash)
-    : companyId === 'master' && user.role === 'creador' && envMasterPass
-      ? verifyConstantTimeText(cleanCurrent, envMasterPass)
-      : false;
+  const hasEnvPasswords = getEnvMasterPasswords().length > 0;
+  // Allow an already-authenticated creator (e.g. via verified Google Sign-In) to set their first password
+  // if neither a stored hash nor an env password exists yet.
+  const canSetFirstCreatorPass =
+    companyId === 'master' && user.role === 'creador' && !storedHash && !hasEnvPasswords;
+  const currentOk = canSetFirstCreatorPass
+    ? true
+    : storedHash
+      ? verifyPassword(cleanCurrent, storedHash) ||
+        (companyId === 'master' && user.role === 'creador' && verifyEnvMasterPassword(cleanCurrent))
+      : companyId === 'master' && user.role === 'creador' && hasEnvPasswords
+        ? verifyEnvMasterPassword(cleanCurrent)
+        : false;
   if (!currentOk) {
     res.status(401).json({ error: 'La contraseña actual no es correcta.' });
     return;

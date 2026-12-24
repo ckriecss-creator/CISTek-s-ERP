@@ -10,7 +10,6 @@ import {
   Mail,
   RefreshCw,
   Server,
-  ShieldCheck,
   Sparkles,
   UserCheck,
   UserPlus,
@@ -19,13 +18,16 @@ import {
 import { apiRequest, buildUploadUrl, setAuthToken, setCompanyToken } from '../lib/api';
 import { syncCompanyToCloud } from '../lib/cloudMirror';
 import {
+  buildAndroidChromeIntentUrl,
   buildExternalGoogleRelayUrl,
   canUseLocalhostGoogleCallback,
   generateBridgeCode,
   googleSignIn,
+  isAndroidDevice,
   isGooglePopupUnsupportedError,
   needsExternalGoogleBrowser,
 } from '../lib/googleAuth';
+import { openUrlInExternalBrowser } from '../lib/updater';
 import { isOfflineNetworkError } from '../lib/offlineSync';
 import {
   buildApiUrl,
@@ -58,7 +60,6 @@ interface LoginScreenProps {
 
 type AuthStep =
   | 'google_entry'
-  | 'bootstrap_master'
   | 'google_company_setup'
   | 'manual_register'
   | 'company_login'
@@ -159,16 +160,6 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onAuthenticated }) => 
   // Renew license state
   const [renewEmail, setRenewEmail] = useState('');
   const [renewKey, setRenewKey] = useState('');
-
-  // First-run Master Creator bootstrap state (when no env password or claimed hash exists yet)
-  const [masterNeedsBootstrap, setMasterNeedsBootstrap] = useState(false);
-  const [creatorEmails, setCreatorEmails] = useState<string[]>([
-    'ckriecss@gmail.com',
-    'ckriecs@gmail.com',
-  ]);
-  const [bootstrapEmail, setBootstrapEmail] = useState('ckriecss@gmail.com');
-  const [bootstrapPass, setBootstrapPass] = useState('');
-  const [bootstrapPassConfirm, setBootstrapPassConfirm] = useState('');
 
   // Real-Time Server connection (optional for Android standalone, syncs PC EXE & Android)
   const [serverOpen, setServerOpen] = useState(false);
@@ -327,33 +318,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onAuthenticated }) => 
   useEffect(() => {
     let active = true;
     (async () => {
-      let needsSetup = false;
       try {
-        if (!isNativeCapacitorLocalOrigin()) {
-          try {
-            const status = await apiRequest<{
-              masterBootstrapped?: boolean;
-              envConfigured?: boolean;
-              defaultCreatorEmail?: string;
-              creatorEmails?: string[];
-            }>('/api/auth/status');
-            if (!active) return;
-            if (Array.isArray(status.creatorEmails) && status.creatorEmails.length > 0) {
-              setCreatorEmails(status.creatorEmails);
-              const defEmail = status.defaultCreatorEmail?.trim().toLowerCase();
-              setBootstrapEmail(
-                defEmail && status.creatorEmails.includes(defEmail)
-                  ? defEmail
-                  : status.creatorEmails[0]
-              );
-            }
-            needsSetup = !status.masterBootstrapped && !status.envConfigured;
-            setMasterNeedsBootstrap(needsSetup);
-          } catch {
-            // Keep default login if server status is temporarily unreachable
-          }
-        }
-
         const remembered = loadRememberedCompany();
         if (remembered?.id) {
           try {
@@ -378,11 +343,11 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onAuthenticated }) => 
               if (!isOfflineNetworkError(ctxErr)) {
                 clearRememberedCompany();
               }
-              setStep(needsSetup ? 'bootstrap_master' : 'google_entry');
+              setStep('google_entry');
             }
           }
         } else {
-          setStep(needsSetup ? 'bootstrap_master' : 'google_entry');
+          setStep('google_entry');
         }
       } catch {
         if (active) setStep('google_entry');
@@ -509,7 +474,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onAuthenticated }) => 
     ]
   );
 
-  const startExternalGoogleBridge = useCallback(async () => {
+  const startExternalGoogleBridge = useCallback(async (autoOpen = false) => {
     stopBridgePolling();
     const code = generateBridgeCode();
     const url = buildExternalGoogleRelayUrl(code);
@@ -517,6 +482,10 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onAuthenticated }) => 
     setBridgeUrl(url);
     setBridgeCopied(false);
     setBridgeOpen(true);
+
+    if (autoOpen) {
+      await openUrlInExternalBrowser(url);
+    }
 
     if (canUseLocalhostGoogleCallback()) {
       try {
@@ -597,6 +566,11 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onAuthenticated }) => 
   const handleGoogleLogin = async () => {
     setError('');
     setSuccess('');
+    // On Android APK, WebView, PC localhost, .exe or Tailscale HTTP, never call Firebase signInWithPopup
+    if (needsExternalGoogleBrowser()) {
+      await startExternalGoogleBridge(true);
+      return;
+    }
     setSubmitting(true);
     try {
       const { user: gUser, accessToken } = await googleSignIn();
@@ -605,7 +579,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onAuthenticated }) => 
       const msg = (err as Error).message || 'Error al iniciar sesión con Google';
       setError(msg);
       if (isGooglePopupUnsupportedError(msg) && !bridgeOpen) {
-        void startExternalGoogleBridge();
+        void startExternalGoogleBridge(false);
       }
     } finally {
       setSubmitting(false);
@@ -646,60 +620,10 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onAuthenticated }) => 
         setStep(res.needsFirstAdmin ? 'first_admin' : 'user_login');
       }
     } catch (err) {
-      const apiErr = err as Error & { expired?: boolean; correo?: string; needsBootstrap?: boolean };
-      if (apiErr.needsBootstrap) {
-        setMasterNeedsBootstrap(true);
-        const entered = directEmail.trim().toLowerCase();
-        if (creatorEmails.includes(entered)) {
-          setBootstrapEmail(entered);
-        }
-        setStep('bootstrap_master');
-      } else if (apiErr.expired) {
+      const apiErr = err as Error & { expired?: boolean; correo?: string };
+      if (apiErr.expired) {
         setRenewEmail(apiErr.correo || directEmail);
         setStep('renew');
-      }
-      setError(apiErr.message);
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  const handleBootstrapMaster = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError('');
-    setSuccess('');
-    const pass = bootstrapPass.trim();
-    if (pass.length < 6) {
-      setError('La contraseña de creador debe tener al menos 6 caracteres.');
-      return;
-    }
-    if (pass !== bootstrapPassConfirm.trim()) {
-      setError('Las contraseñas no coinciden.');
-      return;
-    }
-    setSubmitting(true);
-    try {
-      const res = await apiRequest<{
-        token: string;
-        company: PublicCompany;
-        user: PublicUser;
-      }>('/api/auth/bootstrap-master', {
-        method: 'POST',
-        body: JSON.stringify({
-          correo: bootstrapEmail,
-          password: pass,
-        }),
-      });
-      setMasterNeedsBootstrap(false);
-      setBootstrapPass('');
-      setBootstrapPassConfirm('');
-      setAuthToken(res.token);
-      onAuthenticated(res.token, res.company, res.user);
-    } catch (err) {
-      const apiErr = err as Error & { status?: number };
-      if (apiErr.status === 409) {
-        setMasterNeedsBootstrap(false);
-        setStep('google_entry');
       }
       setError(apiErr.message);
     } finally {
@@ -1096,90 +1020,6 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onAuthenticated }) => 
           </div>
         )}
 
-        {step === 'bootstrap_master' && (
-          <form onSubmit={handleBootstrapMaster} className="space-y-4">
-            <div className="flex items-start gap-2.5 rounded-xl border border-blue-500/40 bg-blue-500/10 p-3 text-xs text-blue-700 dark:text-blue-300">
-              <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0" />
-              <div>
-                <div className="font-bold">Activación Inicial de Creador</div>
-                <div className="mt-0.5 opacity-90">
-                  Define la contraseña inicial para activar ambos correos creadores (
-                  {creatorEmails.join(' y ')}). Este paso se bloquea automáticamente al completarse.
-                </div>
-              </div>
-            </div>
-
-            <div>
-              <label className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">
-                Correo Creador con el que entrarás
-              </label>
-              <select
-                value={bootstrapEmail}
-                onChange={(e) => setBootstrapEmail(e.target.value)}
-                className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm outline-none focus:border-blue-500 dark:border-slate-700 dark:bg-slate-950"
-              >
-                {creatorEmails.map((email) => (
-                  <option key={email} value={email}>
-                    {email}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">
-                Contraseña de Creador (mínimo 6 caracteres)
-              </label>
-              <input
-                type="password"
-                required
-                minLength={6}
-                autoComplete="new-password"
-                value={bootstrapPass}
-                onChange={(e) => setBootstrapPass(e.target.value)}
-                placeholder="Ingresa la contraseña"
-                className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 text-sm outline-none focus:border-blue-500 dark:border-slate-700 dark:bg-slate-950"
-              />
-            </div>
-
-            <div>
-              <label className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">
-                Confirmar Contraseña
-              </label>
-              <input
-                type="password"
-                required
-                minLength={6}
-                autoComplete="new-password"
-                value={bootstrapPassConfirm}
-                onChange={(e) => setBootstrapPassConfirm(e.target.value)}
-                placeholder="Repite la contraseña"
-                className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 text-sm outline-none focus:border-blue-500 dark:border-slate-700 dark:bg-slate-950"
-              />
-            </div>
-
-            <button
-              type="submit"
-              disabled={submitting}
-              className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-blue-700 disabled:opacity-60"
-            >
-              <ShieldCheck className="h-4 w-4" />
-              <span>{submitting ? 'Activando cuentas...' : 'Activar Cuentas Creadoras y Entrar'}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setError('');
-                setStep('google_entry');
-              }}
-              className="min-h-[40px] w-full rounded-xl border border-slate-200 text-xs font-medium text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
-            >
-              Ir al inicio de sesión normal
-            </button>
-          </form>
-        )}
-
         {step === 'google_entry' && (
           <div className="space-y-4">
             <div className="text-center">
@@ -1190,20 +1030,6 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onAuthenticated }) => 
                 Inicia sesión con tu cuenta de Google o entra directamente con tu correo y contraseña.
               </p>
             </div>
-
-            {masterNeedsBootstrap && (
-              <button
-                type="button"
-                onClick={() => {
-                  setError('');
-                  setStep('bootstrap_master');
-                }}
-                className="flex w-full items-center justify-center gap-2 rounded-xl border border-blue-500/40 bg-blue-500/10 px-3 py-2.5 text-xs font-semibold text-blue-700 transition hover:bg-blue-500/15 dark:text-blue-300"
-              >
-                <ShieldCheck className="h-4 w-4 shrink-0" />
-                <span>Primera vez: Activar contraseña de creador</span>
-              </button>
-            )}
 
             {renderGoogleButton('Iniciar Sesión con Google')}
 
@@ -1243,15 +1069,39 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onAuthenticated }) => 
                         : ' y pega el código de sesión abajo.'}
                     </p>
                     <div className="flex flex-wrap gap-2">
-                      <a
-                        href={bridgeUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex min-h-[38px] flex-1 items-center justify-center gap-1.5 rounded-lg bg-blue-600 px-3 text-xs font-bold text-white hover:bg-blue-700"
-                      >
-                        <ExternalLink className="h-3.5 w-3.5" />
-                        <span>Abrir en Navegador</span>
-                      </a>
+                      {isAndroidDevice() ? (
+                        <a
+                          href={buildAndroidChromeIntentUrl(bridgeUrl)}
+                          onClick={(e) => {
+                            e.preventDefault();
+                            void openUrlInExternalBrowser(bridgeUrl).then((opened) => {
+                              if (!opened) {
+                                window.location.href = buildAndroidChromeIntentUrl(bridgeUrl);
+                              }
+                            });
+                          }}
+                          className="inline-flex min-h-[38px] flex-1 items-center justify-center gap-1.5 rounded-lg bg-blue-600 px-3 text-xs font-bold text-white hover:bg-blue-700"
+                        >
+                          <ExternalLink className="h-3.5 w-3.5" />
+                          <span>Abrir en Chrome</span>
+                        </a>
+                      ) : (
+                        <a
+                          href={bridgeUrl}
+                          onClick={(e) => {
+                            if (isElectronApp()) {
+                              e.preventDefault();
+                              void openUrlInExternalBrowser(bridgeUrl);
+                            }
+                          }}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex min-h-[38px] flex-1 items-center justify-center gap-1.5 rounded-lg bg-blue-600 px-3 text-xs font-bold text-white hover:bg-blue-700"
+                        >
+                          <ExternalLink className="h-3.5 w-3.5" />
+                          <span>Abrir en Navegador</span>
+                        </a>
+                      )}
                       <button
                         type="button"
                         onClick={() => void handleCopyBridgeUrl()}
@@ -1362,7 +1212,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onAuthenticated }) => 
                   autoComplete="username"
                   value={directEmail}
                   onChange={(e) => setDirectEmail(e.target.value)}
-                  placeholder="Correo electrónico o Usuario (ej. Cistek)"
+                  placeholder="Correo electrónico o Usuario (ej. Cisteks / Ckriecs)"
                   className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 pl-10 pr-3.5 text-sm outline-none focus:border-blue-500 dark:border-slate-700 dark:bg-slate-950"
                 />
               </div>

@@ -1,7 +1,10 @@
 import {
   GoogleAuthProvider,
+  browserPopupRedirectResolver,
+  getRedirectResult,
   onAuthStateChanged,
   signInWithPopup,
+  signInWithRedirect,
   type User,
 } from 'firebase/auth';
 import { auth } from './firebase';
@@ -23,9 +26,21 @@ provider.setCustomParameters({ prompt: 'select_account' });
 let isSigningIn = false;
 let cachedAccessToken: string | null = null;
 
+export function isAndroidDevice(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  return /android/i.test(navigator.userAgent || '');
+}
+
+export function isInAppWebView(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  // Android WebView includes "; wv)" or "Version/4.0" without real standalone Chrome
+  return /;\s*wv\)|\bWebView\b|Instagram|FBAN|FBAV|Line\//i.test(ua);
+}
+
 export function needsExternalGoogleBrowser(): boolean {
   if (typeof window === 'undefined') return false;
-  if (isNativeCapacitorApp() || isElectronApp()) return true;
+  if (isNativeCapacitorApp() || isElectronApp() || isInAppWebView()) return true;
   const host = window.location.hostname.toLowerCase();
   const proto = window.location.protocol;
   if (proto === 'http:' || proto === 'file:' || proto === 'capacitor:') return true;
@@ -40,6 +55,16 @@ export function canUseLocalhostGoogleCallback(): boolean {
   if (isNativeCapacitorApp()) return false;
   const host = window.location.hostname.toLowerCase();
   return window.location.protocol === 'http:' && (host === 'localhost' || host === '127.0.0.1');
+}
+
+export function buildAndroidChromeIntentUrl(url: string): string {
+  try {
+    const parsed = new URL(url);
+    const scheme = parsed.protocol.replace(':', '');
+    return `intent://${parsed.host}${parsed.pathname}${parsed.search}#Intent;scheme=${scheme};package=com.android.chrome;end`;
+  } catch {
+    return url;
+  }
 }
 
 export function generateBridgeCode(): string {
@@ -87,12 +112,51 @@ export function isGooglePopupUnsupportedError(message: string): boolean {
     lower.includes('no está autorizado') ||
     lower.includes('unauthorized-domain') ||
     lower.includes('requested action is invalid') ||
+    lower.includes('request action is invalid') ||
     lower.includes('invalid-action') ||
+    lower.includes('missing-initial-state') ||
     lower.includes('no está disponible en este entorno') ||
+    lower.includes('no permite abrir la ventana') ||
     lower.includes('operation-not-supported') ||
     lower.includes('ventana emergente') ||
-    lower.includes('popup-blocked')
+    lower.includes('popup-blocked') ||
+    lower.includes('webview')
   );
+}
+
+function translateFirebaseAuthError(err: unknown): Error {
+  const code = (err as { code?: string })?.code || '';
+  const rawMsg = ((err as Error)?.message || '').toLowerCase();
+  if (code === 'auth/popup-closed-by-user') {
+    return new Error('Se cerró la ventana de Google antes de completar el inicio de sesión.');
+  }
+  if (code === 'auth/popup-blocked') {
+    return new Error(
+      'El navegador bloqueó la ventana emergente de Google. Usa "Abrir Google en Chrome / Brave" abajo o entra con tu correo/usuario y contraseña.'
+    );
+  }
+  if (code === 'auth/unauthorized-domain') {
+    const host = typeof window !== 'undefined' ? window.location.hostname : '';
+    return new Error(
+      `El dominio (${host}) no está autorizado en Firebase Auth para Google. Usa "Abrir Google en Chrome / Brave" abajo o entra con tu correo/usuario y contraseña.`
+    );
+  }
+  if (
+    code === 'auth/invalid-action' ||
+    code === 'auth/missing-initial-state' ||
+    code === 'auth/operation-not-supported-in-this-environment' ||
+    code === 'auth/web-storage-unsupported' ||
+    code === 'auth/internal-error' ||
+    rawMsg.includes('requested action is invalid') ||
+    rawMsg.includes('request action is invalid') ||
+    rawMsg.includes('invalid-action') ||
+    rawMsg.includes('missing initial state')
+  ) {
+    return new Error(
+      'Este navegador interno / WebView no permite la ventana emergente de Google. Abre el enlace en Chrome o Brave (botón de abajo) o entra con tu correo/usuario y contraseña.'
+    );
+  }
+  return err instanceof Error ? err : new Error(String(err));
 }
 
 export const initGoogleAuth = (
@@ -112,9 +176,15 @@ export const initGoogleAuth = (
 };
 
 export async function googleSignIn(): Promise<{ user: User; accessToken: string }> {
+  // Never invoke signInWithPopup inside Capacitor Android APK or an in-app WebView
+  if (isNativeCapacitorApp() || isInAppWebView()) {
+    throw new Error(
+      'En la app de Android / WebView debes abrir Google en Chrome o Brave para evitar el error de Firebase, o entrar con tu correo/usuario y contraseña.'
+    );
+  }
   try {
     isSigningIn = true;
-    const result = await signInWithPopup(auth, provider);
+    const result = await signInWithPopup(auth, provider, browserPopupRedirectResolver);
     const credential = GoogleAuthProvider.credentialFromResult(result);
     const token = credential?.accessToken || (await result.user.getIdToken());
     if (!token) {
@@ -123,37 +193,38 @@ export async function googleSignIn(): Promise<{ user: User; accessToken: string 
     cachedAccessToken = token;
     return { user: result.user, accessToken: cachedAccessToken };
   } catch (err) {
-    const code = (err as { code?: string })?.code || '';
-    const rawMsg = ((err as Error)?.message || '').toLowerCase();
-    if (code === 'auth/popup-closed-by-user') {
-      throw new Error('Se cerró la ventana de Google antes de completar el inicio de sesión.');
-    }
-    if (code === 'auth/popup-blocked') {
-      throw new Error(
-        'El navegador bloqueó la ventana emergente de Google. Usa "Abrir Google en Chrome / Brave" abajo o entra con tu correo/usuario y contraseña.'
-      );
-    }
-    if (code === 'auth/unauthorized-domain') {
-      const host = typeof window !== 'undefined' ? window.location.hostname : '';
-      throw new Error(
-        `El dominio (${host}) no está autorizado en Firebase Auth para Google. Usa "Abrir Google en Chrome / Brave" abajo o entra con tu correo/usuario y contraseña.`
-      );
-    }
-    if (
-      code === 'auth/invalid-action' ||
-      code === 'auth/operation-not-supported-in-this-environment' ||
-      code === 'auth/web-storage-unsupported' ||
-      code === 'auth/internal-error' ||
-      rawMsg.includes('requested action is invalid') ||
-      rawMsg.includes('invalid-action')
-    ) {
-      throw new Error(
-        'Este dispositivo o navegador interno no permite abrir la ventana emergente de Google. Usa "Abrir Google en Chrome / Brave" abajo o entra con tu correo/usuario y contraseña.'
-      );
-    }
-    throw err;
+    throw translateFirebaseAuthError(err);
   } finally {
     isSigningIn = false;
+  }
+}
+
+export async function googleSignInRedirect(): Promise<void> {
+  if (isNativeCapacitorApp() || isInAppWebView()) {
+    throw new Error('Abre este enlace en Google Chrome o Brave primero.');
+  }
+  try {
+    await signInWithRedirect(auth, provider, browserPopupRedirectResolver);
+  } catch (err) {
+    throw translateFirebaseAuthError(err);
+  }
+}
+
+export async function readGoogleRedirectResult(): Promise<{
+  user: User;
+  accessToken: string;
+} | null> {
+  if (isNativeCapacitorApp() || isInAppWebView()) return null;
+  try {
+    const result = await getRedirectResult(auth, browserPopupRedirectResolver);
+    if (!result) return null;
+    const credential = GoogleAuthProvider.credentialFromResult(result);
+    const token = credential?.accessToken || (await result.user.getIdToken());
+    if (!token) return null;
+    cachedAccessToken = token;
+    return { user: result.user, accessToken: token };
+  } catch (err) {
+    throw translateFirebaseAuthError(err);
   }
 }
 

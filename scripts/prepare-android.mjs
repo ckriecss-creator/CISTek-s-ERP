@@ -276,6 +276,25 @@ public class CistekUpdaterPlugin extends Plugin {
         }
     }
 
+    @PluginMethod
+    public void openExternalUrl(PluginCall call) {
+        String rawUrl = call.getString("url", "");
+        if (rawUrl == null || (!rawUrl.startsWith("https://") && !rawUrl.startsWith("http://"))) {
+            call.reject("URL no válida");
+            return;
+        }
+        try {
+            Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(rawUrl));
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(intent);
+            JSObject ret = new JSObject();
+            ret.put("ok", true);
+            call.resolve(ret);
+        } catch (Exception e) {
+            call.reject("No se pudo abrir el navegador externo: " + e.getMessage());
+        }
+    }
+
     private void emitProgress(String stage, int percent, long received, long total, String message) {
         JSObject data = new JSObject();
         data.put("stage", stage);
