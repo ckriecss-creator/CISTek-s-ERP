@@ -8,8 +8,11 @@ import {
   Copy,
   Dumbbell,
   Edit3,
+  Gamepad2,
   KeyRound,
+  Layers,
   Mail,
+  Monitor,
   Palette,
   PauseCircle,
   Plus,
@@ -23,9 +26,15 @@ import {
   UserX,
   Utensils,
   Volume2,
+  Wrench,
 } from 'lucide-react';
 import { apiRequest, buildUploadUrl, uploadFile } from '../lib/api';
 import { syncSubscriptionToCloud } from '../lib/cloudMirror';
+import {
+  PRESET_EXTRA_AREAS,
+  getActiveAreasSummary,
+  slugifyAreaId,
+} from '../lib/businessAreas';
 import { TailscaleConfigSection } from '../components/TailscaleConfigSection';
 import { ServerPromoteSection } from '../components/ServerPromoteSection';
 import {
@@ -48,6 +57,7 @@ import type {
   AuditEntry,
   ColorThemeId,
   CompanyRentConfig,
+  CustomAreaDef,
   CustomSoundEntry,
   DashboardLayoutId,
   GlobalUiConfig,
@@ -108,6 +118,9 @@ export const AdminModule: React.FC<AdminModuleProps> = ({
   const allowPos = Boolean(company.modulos?.punto_venta);
   const allowRest = Boolean(company.modulos?.restaurante);
   const allowGym = Boolean(company.modulos?.gimnasio || company.renta?.gimnasio?.activa);
+  const activeCompanyExtraAreas = (company.areas_personalizadas || []).filter(
+    (a) => a.activa && a.id && a.nombre
+  );
   const companyRentMode: RentActivityMode =
     company.renta?.modo ||
     (allowPos && allowRest && allowGym
@@ -249,6 +262,10 @@ export const AdminModule: React.FC<AdminModuleProps> = ({
     contabilidad: true,
     configuracion: true,
   });
+  const [compExtraAreas, setCompExtraAreas] = useState<CustomAreaDef[]>([]);
+  const [newExtraName, setNewExtraName] = useState('');
+  const [newExtraMonto, setNewExtraMonto] = useState('299');
+  const [newExtraIcon, setNewExtraIcon] = useState<CustomAreaDef['icon']>('monitor');
 
   // Audit filter
   const [auditSearch, setAuditSearch] = useState('');
@@ -434,17 +451,45 @@ export const AdminModule: React.FC<AdminModuleProps> = ({
   const saveMasterCompany = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
+      const tiendaOn = Boolean(compMods.punto_venta);
+      const restOn = Boolean(compMods.restaurante);
+      const gymOn = Boolean(compGymActiva || compMods.gimnasio);
+      const activeCount = [tiendaOn, restOn, gymOn].filter(Boolean).length;
+      const derivedModo: RentActivityMode =
+        compExtraAreas.some((a) => a.activa) || (gymOn && activeCount >= 2) || activeCount === 3
+          ? 'personalizada'
+          : tiendaOn && restOn
+          ? 'ambas'
+          : gymOn
+          ? 'gimnasio'
+          : restOn
+          ? 'restaurante'
+          : 'tienda';
       const renta = buildRentPayload(
-        compRentMode,
+        derivedModo,
         Number(compTiendaMonto || 0),
         compTiendaPagado,
         Number(compRestMonto || 0),
         compRestPagado,
         compExpiry,
-        compGymActiva || compRentMode === 'gimnasio',
+        gymOn,
         Number(compGymMonto || 0),
         compGymPagado
       );
+      const areasExtraBilling: Record<string, { activa: boolean; monto: number; pagado: boolean; vencimiento?: string }> = {};
+      for (const a of compExtraAreas) {
+        areasExtraBilling[a.id] = {
+          activa: a.activa,
+          monto: a.activa ? Number(a.monto || 0) : 0,
+          pagado: a.activa ? Boolean(a.pagado) : false,
+          vencimiento: compExpiry,
+        };
+      }
+      renta.tienda.activa = tiendaOn;
+      renta.restaurante.activa = restOn;
+      if (renta.gimnasio) renta.gimnasio.activa = gymOn;
+      renta.areas_extra = areasExtraBilling;
+
       const updated = await apiRequest<PublicCompany[]>('/api/master/companies', {
         method: 'POST',
         body: JSON.stringify({
@@ -458,11 +503,12 @@ export const AdminModule: React.FC<AdminModuleProps> = ({
           renta,
           modulos: {
             ...compMods,
-            punto_venta: renta.tienda.activa,
-            restaurante: renta.restaurante.activa,
-            gimnasio: Boolean(renta.gimnasio?.activa),
-            gimnasio_coach: Boolean(renta.gimnasio?.activa),
+            punto_venta: tiendaOn,
+            restaurante: restOn,
+            gimnasio: gymOn,
+            gimnasio_coach: gymOn,
           },
+          areas_personalizadas: compExtraAreas,
         }),
       });
       setMasterCompanies(updated);
@@ -471,7 +517,9 @@ export const AdminModule: React.FC<AdminModuleProps> = ({
       setCompRfc('');
       setCompEmail('');
       setCompPass('');
-      notify('Empresa Guardada', 'Catálogo y modalidad de renta actualizados.');
+      setCompExtraAreas([]);
+      setNewExtraName('');
+      notify('Empresa Guardada', 'Catálogo, combinaciones y áreas adicionales actualizados.');
     } catch (err) {
       notify('Error', (err as Error).message);
     }
@@ -877,6 +925,10 @@ export const AdminModule: React.FC<AdminModuleProps> = ({
                 <button
                   type="button"
                   onClick={() => {
+                    const allExtras: Record<string, boolean> = {};
+                    activeCompanyExtraAreas.forEach((a) => {
+                      allExtras[a.id] = true;
+                    });
                     setURole('admin');
                     setUMods({
                       archivos: true,
@@ -892,6 +944,7 @@ export const AdminModule: React.FC<AdminModuleProps> = ({
                       restaurante_caja: allowRest,
                       gimnasio_coach: allowGym,
                       gimnasio_cliente: false,
+                      extra_modulos: allExtras,
                     });
                   }}
                   className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2 py-1 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300"
@@ -1049,6 +1102,34 @@ export const AdminModule: React.FC<AdminModuleProps> = ({
                   />
                   <span>Admin / Configuración</span>
                 </label>
+
+                {activeCompanyExtraAreas.length > 0 && (
+                  <div className="col-span-2 mt-1 border-t border-slate-200 pt-2 dark:border-slate-800">
+                    <div className="mb-1.5 text-[11px] font-semibold text-indigo-600 dark:text-indigo-400">
+                      Áreas Adicionales Asignadas a la Empresa
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      {activeCompanyExtraAreas.map((area) => (
+                        <label key={area.id} className="flex min-h-[32px] items-center gap-2">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(uMods.extra_modulos?.[area.id])}
+                            onChange={(e) =>
+                              setUMods((p) => ({
+                                ...p,
+                                extra_modulos: {
+                                  ...(p.extra_modulos || {}),
+                                  [area.id]: e.target.checked,
+                                },
+                              }))
+                            }
+                          />
+                          <span className="truncate">{area.nombre}</span>
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
 
@@ -1660,6 +1741,7 @@ export const AdminModule: React.FC<AdminModuleProps> = ({
                       setCompName('');
                       setCompEmail('');
                       setCompPass('');
+                      setCompExtraAreas([]);
                     }}
                     className="text-xs font-semibold text-blue-600"
                   >
@@ -1713,56 +1795,112 @@ export const AdminModule: React.FC<AdminModuleProps> = ({
                   onChange={(e) => setCompExpiry(e.target.value)}
                   className="min-h-[40px] rounded-xl border border-slate-200 bg-slate-50 px-3 font-mono text-xs dark:border-slate-700 dark:bg-slate-950"
                 />
-                <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs sm:col-span-3 dark:border-slate-800 dark:bg-slate-950">
-                  <div className="mb-2 font-semibold text-slate-700 dark:text-slate-200">
-                    Actividad Rentada y Pagos Distintos por Área
+                <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs sm:col-span-3 dark:border-slate-800 dark:bg-slate-950">
+                  <div>
+                    <div className="font-semibold text-slate-700 dark:text-slate-200">
+                      Combinación Libre de Módulos (elige 1, 2, las 3 o agrega áreas nuevas)
+                    </div>
+                    <p className="text-[11px] text-slate-500">
+                      Combina exactamente lo que solicita cada empresa (ej. Tienda + Gimnasio, Tienda + Restaurante + Gimnasio, Cyber o Videojuegos).
+                    </p>
                   </div>
-                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+
+                  {/* Quick combination chips */}
+                  <div className="flex flex-wrap gap-1.5">
                     {(
                       [
-                        ['tienda', 'Solo Tienda'],
-                        ['restaurante', 'Solo Restaurante'],
-                        ['gimnasio', 'Solo Gimnasio'],
-                        ['ambas', 'Tienda + Rest.'],
+                        ['Solo Tienda', true, false, false],
+                        ['Solo Rest.', false, true, false],
+                        ['Solo Gym', false, false, true],
+                        ['Tienda + Rest.', true, true, false],
+                        ['Tienda + Gym', true, false, true],
+                        ['Rest. + Gym', false, true, true],
+                        ['Las 3 Áreas', true, true, true],
                       ] as const
-                    ).map(([m, lbl]) => (
+                    ).map(([label, t, r, g]) => (
                       <button
-                        key={m}
+                        key={label}
                         type="button"
                         onClick={() => {
-                          setCompRentMode(m);
-                          setCompGymActiva(m === 'gimnasio');
+                          setCompGymActiva(g);
+                          setCompRentMode(
+                            t && r && !g ? 'ambas' : g && !t && !r ? 'gimnasio' : r && !t && !g ? 'restaurante' : t && !r && !g ? 'tienda' : 'personalizada'
+                          );
                           setCompMods((p) => ({
                             ...p,
-                            punto_venta: m === 'tienda' || m === 'ambas',
-                            restaurante: m === 'restaurante' || m === 'ambas',
-                            gimnasio: m === 'gimnasio',
+                            punto_venta: t,
+                            restaurante: r,
+                            gimnasio: g,
                           }));
                         }}
-                        className={`min-h-[36px] rounded-lg border px-2.5 text-xs font-semibold transition-colors ${
-                          compRentMode === m && !(m !== 'gimnasio' && compGymActiva)
-                            ? 'border-blue-600 bg-blue-600 text-white'
-                            : 'border-slate-200 bg-white text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
-                        }`}
+                        className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-600 hover:border-blue-500 hover:text-blue-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300"
                       >
-                        {lbl}
+                        {label}
                       </button>
                     ))}
                   </div>
-                  <label className="mt-2 inline-flex items-center gap-2 text-xs font-semibold text-cyan-600 dark:text-cyan-400">
-                    <input
-                      type="checkbox"
-                      checked={compGymActiva || compRentMode === 'gimnasio'}
-                      onChange={(e) => {
-                        const checked = e.target.checked;
-                        setCompGymActiva(checked);
-                        setCompMods((p) => ({ ...p, gimnasio: checked }));
-                      }}
-                    />
-                    <span>Habilitar también módulo Gimnasio (con APK Android para socios)</span>
-                  </label>
-                  <div className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-2">
-                    {(compRentMode === 'tienda' || compRentMode === 'ambas' || compMods.punto_venta) && (
+
+                  {/* Independent core toggles */}
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                    <label className={`flex cursor-pointer items-center gap-2 rounded-lg border p-2.5 font-semibold transition-colors ${
+                      compMods.punto_venta
+                        ? 'border-blue-500/60 bg-blue-500/10 text-blue-700 dark:text-blue-300'
+                        : 'border-slate-200 bg-white text-slate-500 dark:border-slate-700 dark:bg-slate-900'
+                    }`}>
+                      <input
+                        type="checkbox"
+                        checked={Boolean(compMods.punto_venta)}
+                        onChange={(e) => {
+                          const checked = e.target.checked;
+                          setCompRentMode('personalizada');
+                          setCompMods((p) => ({ ...p, punto_venta: checked }));
+                        }}
+                      />
+                      <Store className="h-4 w-4 shrink-0" />
+                      <span>Tienda POS</span>
+                    </label>
+
+                    <label className={`flex cursor-pointer items-center gap-2 rounded-lg border p-2.5 font-semibold transition-colors ${
+                      compMods.restaurante
+                        ? 'border-red-500/60 bg-red-500/10 text-red-700 dark:text-red-300'
+                        : 'border-slate-200 bg-white text-slate-500 dark:border-slate-700 dark:bg-slate-900'
+                    }`}>
+                      <input
+                        type="checkbox"
+                        checked={Boolean(compMods.restaurante)}
+                        onChange={(e) => {
+                          const checked = e.target.checked;
+                          setCompRentMode('personalizada');
+                          setCompMods((p) => ({ ...p, restaurante: checked }));
+                        }}
+                      />
+                      <Utensils className="h-4 w-4 shrink-0" />
+                      <span>Restaurante</span>
+                    </label>
+
+                    <label className={`flex cursor-pointer items-center gap-2 rounded-lg border p-2.5 font-semibold transition-colors ${
+                      compGymActiva || compMods.gimnasio
+                        ? 'border-cyan-500/60 bg-cyan-500/10 text-cyan-700 dark:text-cyan-300'
+                        : 'border-slate-200 bg-white text-slate-500 dark:border-slate-700 dark:bg-slate-900'
+                    }`}>
+                      <input
+                        type="checkbox"
+                        checked={Boolean(compGymActiva || compMods.gimnasio)}
+                        onChange={(e) => {
+                          const checked = e.target.checked;
+                          setCompGymActiva(checked);
+                          setCompRentMode('personalizada');
+                          setCompMods((p) => ({ ...p, gimnasio: checked }));
+                        }}
+                      />
+                      <Dumbbell className="h-4 w-4 shrink-0" />
+                      <span>Gimnasio</span>
+                    </label>
+                  </div>
+
+                  {/* Billing per active core module */}
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                    {compMods.punto_venta && (
                       <div className="flex items-center gap-2 rounded-lg border border-blue-500/30 bg-white p-2 dark:bg-slate-900">
                         <Store className="h-4 w-4 shrink-0 text-blue-600" />
                         <input
@@ -1770,56 +1908,213 @@ export const AdminModule: React.FC<AdminModuleProps> = ({
                           value={compTiendaMonto}
                           onChange={(e) => setCompTiendaMonto(e.target.value)}
                           placeholder="$ Tienda"
-                          className="h-8 w-24 rounded border border-slate-200 bg-slate-50 px-2 font-mono text-xs dark:border-slate-700 dark:bg-slate-950"
+                          className="h-8 w-20 rounded border border-slate-200 bg-slate-50 px-2 font-mono text-xs dark:border-slate-700 dark:bg-slate-950"
                         />
-                        <label className="flex items-center gap-1.5 text-[11px]">
+                        <label className="flex items-center gap-1 text-[11px]">
                           <input
                             type="checkbox"
                             checked={compTiendaPagado}
                             onChange={(e) => setCompTiendaPagado(e.target.checked)}
                           />
-                          <span>Tienda Pagada</span>
+                          <span>Pagada</span>
                         </label>
                       </div>
                     )}
-                    {(compRentMode === 'restaurante' || compRentMode === 'ambas' || compMods.restaurante) && (
+                    {compMods.restaurante && (
                       <div className="flex items-center gap-2 rounded-lg border border-red-500/30 bg-white p-2 dark:bg-slate-900">
                         <Utensils className="h-4 w-4 shrink-0 text-red-600" />
                         <input
                           type="number"
                           value={compRestMonto}
                           onChange={(e) => setCompRestMonto(e.target.value)}
-                          placeholder="$ Restaurante"
-                          className="h-8 w-24 rounded border border-slate-200 bg-slate-50 px-2 font-mono text-xs dark:border-slate-700 dark:bg-slate-950"
+                          placeholder="$ Rest."
+                          className="h-8 w-20 rounded border border-slate-200 bg-slate-50 px-2 font-mono text-xs dark:border-slate-700 dark:bg-slate-950"
                         />
-                        <label className="flex items-center gap-1.5 text-[11px]">
+                        <label className="flex items-center gap-1 text-[11px]">
                           <input
                             type="checkbox"
                             checked={compRestPagado}
                             onChange={(e) => setCompRestPagado(e.target.checked)}
                           />
-                          <span>Restaurante Pagado</span>
+                          <span>Pagado</span>
                         </label>
                       </div>
                     )}
-                    {(compGymActiva || compRentMode === 'gimnasio' || compMods.gimnasio) && (
+                    {(compGymActiva || compMods.gimnasio) && (
                       <div className="flex items-center gap-2 rounded-lg border border-cyan-500/30 bg-white p-2 dark:bg-slate-900">
                         <Dumbbell className="h-4 w-4 shrink-0 text-cyan-500" />
                         <input
                           type="number"
                           value={compGymMonto}
                           onChange={(e) => setCompGymMonto(e.target.value)}
-                          placeholder="$ Gimnasio"
-                          className="h-8 w-24 rounded border border-slate-200 bg-slate-50 px-2 font-mono text-xs dark:border-slate-700 dark:bg-slate-950"
+                          placeholder="$ Gym"
+                          className="h-8 w-20 rounded border border-slate-200 bg-slate-50 px-2 font-mono text-xs dark:border-slate-700 dark:bg-slate-950"
                         />
-                        <label className="flex items-center gap-1.5 text-[11px]">
+                        <label className="flex items-center gap-1 text-[11px]">
                           <input
                             type="checkbox"
                             checked={compGymPagado}
                             onChange={(e) => setCompGymPagado(e.target.checked)}
                           />
-                          <span>Gimnasio Pagado</span>
+                          <span>Pagado</span>
                         </label>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Future / Custom Areas (Cyber, Videojuegos, Taller, etc.) */}
+                  <div className="space-y-2 border-t border-slate-200 pt-2.5 dark:border-slate-800">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-semibold text-indigo-600 dark:text-indigo-400">
+                        Áreas Adicionales / Futuras (Cyber, Videojuegos, Taller u otras)
+                      </span>
+                      <div className="flex flex-wrap gap-1">
+                        {PRESET_EXTRA_AREAS.map((preset) => {
+                          const exists = compExtraAreas.some((a) => a.id === preset.id);
+                          return (
+                            <button
+                              key={preset.id}
+                              type="button"
+                              disabled={exists}
+                              onClick={() =>
+                                setCompExtraAreas((prev) =>
+                                  prev.some((a) => a.id === preset.id) ? prev : [...prev, { ...preset }]
+                                )
+                              }
+                              className="inline-flex items-center gap-1 rounded-lg border border-indigo-500/40 bg-indigo-500/10 px-2 py-1 text-[10px] font-bold text-indigo-700 hover:bg-indigo-500/20 disabled:opacity-40 dark:text-indigo-300"
+                            >
+                              {preset.icon === 'monitor' ? (
+                                <Monitor className="h-3 w-3" />
+                              ) : preset.icon === 'gamepad' ? (
+                                <Gamepad2 className="h-3 w-3" />
+                              ) : (
+                                <Wrench className="h-3 w-3" />
+                              )}
+                              <span>+ {preset.nombre}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap gap-2">
+                      <input
+                        type="text"
+                        value={newExtraName}
+                        onChange={(e) => setNewExtraName(e.target.value)}
+                        placeholder="Otra área personalizada (ej. Lavandería, Billar)..."
+                        className="h-8 min-w-[180px] flex-1 rounded-lg border border-slate-200 bg-white px-2.5 text-xs dark:border-slate-700 dark:bg-slate-900"
+                      />
+                      <select
+                        value={newExtraIcon || 'layers'}
+                        onChange={(e) => setNewExtraIcon(e.target.value as CustomAreaDef['icon'])}
+                        className="h-8 rounded-lg border border-slate-200 bg-white px-2 text-xs dark:border-slate-700 dark:bg-slate-900"
+                      >
+                        <option value="monitor">PC / Cyber</option>
+                        <option value="gamepad">Videojuegos</option>
+                        <option value="wrench">Taller</option>
+                        <option value="layers">General</option>
+                      </select>
+                      <input
+                        type="number"
+                        min="0"
+                        value={newExtraMonto}
+                        onChange={(e) => setNewExtraMonto(e.target.value)}
+                        placeholder="$ Mes"
+                        className="h-8 w-20 rounded-lg border border-slate-200 bg-white px-2 font-mono text-xs dark:border-slate-700 dark:bg-slate-900"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const cleanName = newExtraName.trim();
+                          if (!cleanName) return;
+                          const areaId = slugifyAreaId(cleanName);
+                          setCompExtraAreas((prev) => {
+                            if (prev.some((a) => a.id === areaId)) return prev;
+                            return [
+                              ...prev,
+                              {
+                                id: areaId,
+                                nombre: cleanName,
+                                icon: newExtraIcon || 'layers',
+                                monto: Math.max(0, Number(newExtraMonto || 0)),
+                                pagado: true,
+                                activa: true,
+                              },
+                            ];
+                          });
+                          setNewExtraName('');
+                        }}
+                        className="inline-flex h-8 items-center gap-1 rounded-lg bg-indigo-600 px-2.5 text-[11px] font-bold text-white hover:bg-indigo-700"
+                      >
+                        <Plus className="h-3 w-3" />
+                        <span>Agregar</span>
+                      </button>
+                    </div>
+
+                    {compExtraAreas.length > 0 && (
+                      <div className="space-y-1.5">
+                        {compExtraAreas.map((area) => (
+                          <div
+                            key={area.id}
+                            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-indigo-500/25 bg-white px-2.5 py-1.5 dark:bg-slate-900"
+                          >
+                            <label className="flex items-center gap-2 font-semibold">
+                              <input
+                                type="checkbox"
+                                checked={area.activa}
+                                onChange={(e) =>
+                                  setCompExtraAreas((prev) =>
+                                    prev.map((x) =>
+                                      x.id === area.id ? { ...x, activa: e.target.checked } : x
+                                    )
+                                  )
+                                }
+                              />
+                              <Layers className="h-3.5 w-3.5 text-indigo-500" />
+                              <span>{area.nombre}</span>
+                            </label>
+                            <div className="flex items-center gap-2">
+                              <input
+                                type="number"
+                                value={area.monto ?? 0}
+                                onChange={(e) =>
+                                  setCompExtraAreas((prev) =>
+                                    prev.map((x) =>
+                                      x.id === area.id
+                                        ? { ...x, monto: Number(e.target.value || 0) }
+                                        : x
+                                    )
+                                  )
+                                }
+                                className="h-7 w-16 rounded border border-slate-200 bg-slate-50 px-1.5 font-mono text-[11px] dark:border-slate-700 dark:bg-slate-950"
+                              />
+                              <label className="flex items-center gap-1 text-[10px]">
+                                <input
+                                  type="checkbox"
+                                  checked={Boolean(area.pagado)}
+                                  onChange={(e) =>
+                                    setCompExtraAreas((prev) =>
+                                      prev.map((x) =>
+                                        x.id === area.id ? { ...x, pagado: e.target.checked } : x
+                                      )
+                                    )
+                                  }
+                                />
+                                <span>Pagado</span>
+                              </label>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setCompExtraAreas((prev) => prev.filter((x) => x.id !== area.id))
+                                }
+                                className="rounded p-1 text-red-500 hover:bg-red-50 dark:hover:bg-red-950/30"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        ))}
                       </div>
                     )}
                   </div>
@@ -1863,13 +2158,12 @@ export const AdminModule: React.FC<AdminModuleProps> = ({
                         <Building2 className="h-3.5 w-3.5 text-blue-600" />
                         <span>{c.nombre}</span>
                         <span className="font-mono text-[10px] font-medium text-blue-600 dark:text-blue-400">
-                          {[
-                            c.modulos?.punto_venta || c.renta?.tienda?.activa ? 'Tienda' : null,
-                            c.modulos?.restaurante || c.renta?.restaurante?.activa ? 'Rest.' : null,
-                            c.modulos?.gimnasio || c.renta?.gimnasio?.activa ? 'Gimnasio' : null,
-                          ]
-                            .filter(Boolean)
-                            .join(' + ') || 'Tienda POS'}
+                          {getActiveAreasSummary({
+                            tienda: Boolean(c.modulos?.punto_venta || c.renta?.tienda?.activa),
+                            restaurante: Boolean(c.modulos?.restaurante || c.renta?.restaurante?.activa),
+                            gimnasio: Boolean(c.modulos?.gimnasio || c.renta?.gimnasio?.activa),
+                            extras: c.areas_personalizadas,
+                          })}
                         </span>
                       </div>
                       <div className="font-mono text-[11px] text-slate-500">
@@ -1887,6 +2181,9 @@ export const AdminModule: React.FC<AdminModuleProps> = ({
                           setCompStorageMb(String(c.almacenaje || 0));
                           setCompExpiry(c.vencimiento);
                           setCompMods(c.modulos);
+                          setCompExtraAreas(
+                            Array.isArray(c.areas_personalizadas) ? c.areas_personalizadas : []
+                          );
                           const mode =
                             c.renta?.modo ||
                             (c.modulos?.punto_venta && c.modulos?.restaurante

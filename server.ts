@@ -125,7 +125,10 @@ import type {
   UserRecord,
   UserRole,
 } from './server/types.ts';
-import { analyzeProductsDocumentWithAi } from './server/productAiImporter.ts';
+import {
+  analyzeExistingInventoryWithAi,
+  analyzeProductsDocumentWithAi,
+} from './server/productAiImporter.ts';
 
 const GLOBAL_UI_FILE = path.resolve(DATA_DIR, 'global_ui_config.json');
 const VALID_DASHBOARD_LAYOUTS = new Set<DashboardLayoutId>([
@@ -2416,6 +2419,9 @@ app.get('/api/bootstrap', requireUserAuth, (req: AuthedRequest, res) => {
           almacenaje: comp.almacenaje,
           renta: comp.renta,
           modulos: comp.modulos,
+          areas_personalizadas: Array.isArray(comp.areas_personalizadas)
+            ? comp.areas_personalizadas
+            : [],
         }
       : null,
     me: me ? sanitizeUserPublic(me) : null,
@@ -4917,6 +4923,59 @@ app.post(
   }
 );
 
+app.post('/api/pos/inventory/ai-analyze', requireUserAuth, async (req: AuthedRequest, res) => {
+  const companyId = req.auth!.companyId;
+  const username = req.auth!.username!;
+  const actor = findUserByIdentifier(companyId, username);
+  const isAdm = actor?.role === 'admin' || actor?.role === 'creador';
+  const canInv =
+    isAdm || (actor?.modulos?.punto_venta !== false && actor?.modulos?.inventario_compras !== false);
+  if (!canInv) {
+    res.status(403).json({ error: 'No tienes permiso para analizar el inventario con IA' });
+    return;
+  }
+
+  const ai = getServerGemini();
+  if (!ai) {
+    res.status(503).json({
+      error:
+        'El servicio de IA no está activo. Configura la variable GEMINI_API_KEY en el servidor (Settings > Secrets en la nube, o archivo .env en tu PC servidor) y reinicia.',
+    });
+    return;
+  }
+
+  try {
+    const focus = String((req.body as { focus?: string })?.focus ?? '').slice(0, 300);
+    const inv = loadJson<ProductItem[]>(getCompanyFile(companyId, 'config/inventario.json'), []);
+    const ventas = loadJson<Array<{ items?: Array<{ codigo?: string; qty?: number; cantidad?: number }> }>>(
+      getCompanyFile(companyId, 'config/ventas.json'),
+      []
+    );
+    const recentSalesQtyByCode: Record<string, number> = {};
+    for (const v of ventas.slice(-200)) {
+      if (!Array.isArray(v?.items)) continue;
+      for (const it of v.items) {
+        const code = String(it?.codigo || '').trim();
+        if (!code) continue;
+        recentSalesQtyByCode[code] =
+          (recentSalesQtyByCode[code] || 0) + Number(it?.qty ?? it?.cantidad ?? 0);
+      }
+    }
+
+    const result = await analyzeExistingInventoryWithAi({
+      ai,
+      inventario: inv,
+      recentSalesQtyByCode,
+      focus,
+    });
+    res.json(result);
+  } catch (err) {
+    res.status(502).json({
+      error: err instanceof Error ? err.message : 'No se pudo analizar el inventario con IA.',
+    });
+  }
+});
+
 app.post('/api/pos/products/bulk', requireUserAuth, (req: AuthedRequest, res) => {
   const companyId = req.auth!.companyId;
   const username = req.auth!.username!;
@@ -6494,6 +6553,17 @@ app.post('/api/admin/users', requireAdmin, (req: AuthedRequest, res) => {
     };
     const gymCoach = allowGym && Boolean(base.gimnasio_coach);
     const gymClient = allowGym && Boolean(base.gimnasio_cliente) && !gymCoach;
+    const allowedExtraIds = new Set(
+      (comp?.areas_personalizadas || []).filter((a) => a.activa && a.id).map((a) => a.id)
+    );
+    const clampedExtras: Record<string, boolean> = {};
+    if (base.extra_modulos && typeof base.extra_modulos === 'object') {
+      for (const [k, v] of Object.entries(base.extra_modulos)) {
+        if (v && (allowedExtraIds.size === 0 || allowedExtraIds.has(k))) {
+          clampedExtras[k] = true;
+        }
+      }
+    }
     return {
       ...base,
       punto_venta: allowPos && Boolean(base.punto_venta),
@@ -6506,6 +6576,7 @@ app.post('/api/admin/users', requireAdmin, (req: AuthedRequest, res) => {
       gimnasio: allowGym && Boolean(base.gimnasio || gymCoach || gymClient),
       gimnasio_coach: gymCoach,
       gimnasio_cliente: gymClient,
+      extra_modulos: clampedExtras,
     };
   };
 
@@ -6742,6 +6813,7 @@ function sanitizeCompanyList(companies: CompanyRecord[]) {
     createdViaGoogle: Boolean(c.createdViaGoogle),
     renta: c.renta,
     modulos: c.modulos,
+    areas_personalizadas: Array.isArray(c.areas_personalizadas) ? c.areas_personalizadas : [],
   }));
 }
 
@@ -6751,7 +6823,21 @@ app.get('/api/master/companies', requireMasterCreator, (_req, res) => {
 });
 
 app.post('/api/master/companies', requireMasterCreator, (req, res) => {
-  const { id, nombre, rfc, fiscal, correo, password, almacenaje, vencimiento, status, plan, renta, modulos } = req.body as {
+  const {
+    id,
+    nombre,
+    rfc,
+    fiscal,
+    correo,
+    password,
+    almacenaje,
+    vencimiento,
+    status,
+    plan,
+    renta,
+    modulos,
+    areas_personalizadas,
+  } = req.body as {
     id?: string;
     nombre: string;
     rfc?: string;
@@ -6764,6 +6850,7 @@ app.post('/api/master/companies', requireMasterCreator, (req, res) => {
     plan?: string;
     renta?: CompanyRecord['renta'];
     modulos?: CompanyRecord['modulos'];
+    areas_personalizadas?: CompanyRecord['areas_personalizadas'];
   };
   const cleanEmail = (correo || '').trim().toLowerCase();
   if (!nombre?.trim() || !cleanEmail) {
@@ -6790,6 +6877,25 @@ app.post('/api/master/companies', requireMasterCreator, (req, res) => {
     };
   };
 
+  const cleanAreasPersonalizadas = Array.isArray(areas_personalizadas)
+    ? areas_personalizadas
+        .filter((a) => a && typeof a === 'object' && String(a.id || '').trim() && String(a.nombre || '').trim())
+        .map((a) => ({
+          id: String(a.id)
+            .toLowerCase()
+            .replace(/[^a-z0-9_]+/g, '_')
+            .slice(0, 32),
+          nombre: String(a.nombre).trim().slice(0, 60),
+          descripcion: String(a.descripcion || '').trim().slice(0, 180),
+          icon: (['monitor', 'gamepad', 'layers', 'wrench', 'sparkles'].includes(String(a.icon))
+            ? a.icon
+            : 'layers') as 'monitor' | 'gamepad' | 'layers' | 'wrench' | 'sparkles',
+          monto: Math.max(0, Number(a.monto || 0)),
+          pagado: Boolean(a.pagado),
+          activa: a.activa !== false,
+        }))
+    : undefined;
+
   const companies = loadCompanies();
   const existing = id ? companies.find((c) => c.id === id) : undefined;
   if (existing) {
@@ -6807,6 +6913,9 @@ app.post('/api/master/companies', requireMasterCreator, (req, res) => {
     if (status) existing.status = status;
     if (plan) existing.plan = plan;
     if (renta) existing.renta = renta;
+    if (cleanAreasPersonalizadas !== undefined) {
+      existing.areas_personalizadas = cleanAreasPersonalizadas;
+    }
     if (modulos) existing.modulos = syncModsWithRenta(modulos, renta || existing.renta);
     else if (renta) existing.modulos = syncModsWithRenta(existing.modulos, renta);
   } else {
@@ -6843,6 +6952,7 @@ app.post('/api/master/companies', requireMasterCreator, (req, res) => {
       plan: plan || 'Corporativo',
       renta,
       modulos: syncedMods,
+      areas_personalizadas: cleanAreasPersonalizadas || [],
     });
     getCompanyDir(newId);
     getCompanyUploadsDir(newId);
@@ -6852,6 +6962,7 @@ app.post('/api/master/companies', requireMasterCreator, (req, res) => {
     broadcastToCompany(existing.id, 'compania_actualizada', {
       renta: existing.renta,
       modulos: existing.modulos,
+      areas_personalizadas: existing.areas_personalizadas || [],
       plan: existing.plan,
       status: existing.status,
       vencimiento: existing.vencimiento,

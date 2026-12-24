@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   BarChart3,
+  BrainCircuit,
   CheckCircle2,
   ClipboardList,
   CreditCard,
@@ -26,6 +27,7 @@ import {
 import { apiRequest, buildUploadUrl, uploadFile } from '../lib/api';
 import { syncCatalogProductToCloud, syncTransactionToCloud } from '../lib/cloudMirror';
 import { enqueueOfflineOp, isOfflineNetworkError, makeClientTxId } from '../lib/offlineSync';
+import { InventoryAiAnalysisModal } from '../components/InventoryAiAnalysisModal';
 import { ProductAiImportModal } from '../components/ProductAiImportModal';
 import {
   POS_ACTION_META,
@@ -149,8 +151,9 @@ export const PosModule: React.FC<PosModuleProps> = ({
   const [printedSale, setPrintedSale] = useState<SaleRecord | null>(null);
   const [submittingSale, setSubmittingSale] = useState(false);
 
-  // Extra POS tools (screenshot menu) & AI product import
+  // Extra POS tools (screenshot menu) & AI product import/audit
   const [aiImportOpen, setAiImportOpen] = useState(false);
+  const [aiAuditOpen, setAiAuditOpen] = useState(false);
   const [posMenuOpen, setPosMenuOpen] = useState(false);
   const [activePosModal, setActivePosModal] = useState<
     | null
@@ -1783,14 +1786,24 @@ export const PosModule: React.FC<PosModuleProps> = ({
             </div>
             <div className="flex flex-wrap gap-2">
               {canInvPur && (
-                <button
-                  type="button"
-                  onClick={() => setAiImportOpen(true)}
-                  className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-violet-600 px-4 text-sm font-semibold text-white hover:bg-violet-700"
-                >
-                  <Sparkles className="h-4 w-4" />
-                  <span>Importar con IA</span>
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setAiAuditOpen(true)}
+                    className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-indigo-600 px-4 text-sm font-semibold text-white hover:bg-indigo-700"
+                  >
+                    <BrainCircuit className="h-4 w-4" />
+                    <span>Analizar Inventario (IA)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAiImportOpen(true)}
+                    className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-violet-600 px-4 text-sm font-semibold text-white hover:bg-violet-700"
+                  >
+                    <Sparkles className="h-4 w-4" />
+                    <span>Importar con IA</span>
+                  </button>
+                </>
               )}
               <button
                 type="button"
@@ -4177,6 +4190,13 @@ export const PosModule: React.FC<PosModuleProps> = ({
             onLocalBootstrapUpdate?.((prev) => ({ ...prev, inventario: nextInv }));
           }}
           notify={notify}
+        />
+      )}
+
+      {aiAuditOpen && (
+        <InventoryAiAnalysisModal
+          totalProducts={inventario.length}
+          onClose={() => setAiAuditOpen(false)}
         />
       )}
 

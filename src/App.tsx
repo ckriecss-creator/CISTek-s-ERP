@@ -51,6 +51,7 @@ import { AccountingModule } from './modules/AccountingModule';
 import { AdminModule } from './modules/AdminModule';
 import { CalendarModule } from './modules/CalendarModule';
 import { DashboardModule } from './modules/DashboardModule';
+import { ExtraAreaModule } from './modules/ExtraAreaModule';
 import { FilesModule } from './modules/FilesModule';
 import { GimnasioModule } from './modules/GimnasioModule';
 import { PosModule } from './modules/PosModule';
@@ -1036,7 +1037,7 @@ export default function App() {
 
   return (
     <div
-      className={`cistek-app-shell flex min-h-screen flex-col bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100 ${desktopLayoutClass}`}
+      className={`cistek-app-shell flex h-[100dvh] max-h-[100dvh] flex-col overflow-hidden bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100 ${desktopLayoutClass}`}
       style={
         sys.fondo_estacional
           ? {
@@ -1070,8 +1071,8 @@ export default function App() {
         canManageUpdates={canManageUpdates}
       />
 
-      <div className={isTopMenuDash ? 'flex min-w-0 flex-1 overflow-hidden' : 'contents'}>
-      <main className="cistek-main-canvas min-w-0 flex-1 overflow-y-auto px-3 py-4 pb-24 sm:px-6 sm:py-6 lg:pb-8">
+      <div className={isTopMenuDash ? 'flex min-h-0 min-w-0 flex-1 overflow-hidden' : 'contents'}>
+      <main className="cistek-main-canvas min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain px-3 py-4 pb-24 sm:px-6 sm:py-6 lg:pb-8">
         {effectiveSeasonalTheme && (
           <div
             className="mb-4 overflow-hidden rounded-xl border border-white/20 shadow-sm"
@@ -1286,6 +1287,30 @@ export default function App() {
             onRefreshLatest={refreshLatestUpdates}
           />
         )}
+
+        {activeModule.startsWith('area:') && (() => {
+          const areaId = activeModule.slice(5);
+          const areaDef = (company.areas_personalizadas || []).find(
+            (a) => a.activa && a.id === areaId
+          );
+          if (!areaDef) {
+            return (
+              <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500 dark:border-slate-800 dark:bg-slate-900">
+                Esta área personalizada no está activa para tu empresa.
+              </div>
+            );
+          }
+          return (
+            <ExtraAreaModule
+              area={areaDef}
+              companyId={company.id}
+              companyName={company.nombre}
+              hasPosAccess={Boolean(company.modulos?.punto_venta)}
+              users={state.usuarios}
+              onSelectModule={setActiveModule}
+            />
+          );
+        })()}
       </main>
 
       {/* DOCKED ALWAYS-VISIBLE CHAT (Desktop lg+) */}

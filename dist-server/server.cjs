@@ -111775,6 +111775,217 @@ ${textContent}
     warnings
   };
 }
+async function analyzeExistingInventoryWithAi(params) {
+  const { ai, inventario, recentSalesQtyByCode = {}, focus = "" } = params;
+  let totalUnidades = 0;
+  let valorCosto = 0;
+  let valorVenta = 0;
+  let sinStock = 0;
+  let stockBajo = 0;
+  let sinCosto = 0;
+  let margenNegativo = 0;
+  let margenBajo = 0;
+  const descCounts = /* @__PURE__ */ new Map();
+  const normalized = inventario.map((p) => {
+    const codigo = String(p.codigo || "").trim();
+    const descripcion = String(p.descripcion || "").trim();
+    const stock = Number(p.stock ?? 0);
+    const costo = Math.max(0, Number(p.costo_neto ?? 0));
+    const precio = Math.max(
+      0,
+      Number(p.precio_1 ?? p.precios_con_impuesto?.[0] ?? 0)
+    );
+    const controla = p.control_inventario !== false;
+    const margenPct = costo > 0 ? Number(((precio - costo) / costo * 100).toFixed(1)) : 0;
+    const sold = Number(recentSalesQtyByCode[codigo] || 0);
+    if (descripcion) {
+      const key = descripcion.toLowerCase();
+      descCounts.set(key, (descCounts.get(key) || 0) + 1);
+    }
+    if (controla) {
+      const safeStock = Math.max(0, stock);
+      totalUnidades += safeStock;
+      valorCosto += safeStock * costo;
+      valorVenta += safeStock * precio;
+      if (stock <= 0) sinStock += 1;
+      else if (stock <= 5) stockBajo += 1;
+    }
+    if (costo <= 0) sinCosto += 1;
+    if (costo > 0 && precio < costo) margenNegativo += 1;
+    else if (costo > 0 && margenPct < 15) margenBajo += 1;
+    return {
+      codigo,
+      descripcion: descripcion.slice(0, 80),
+      depto: String(p.departamento || "General").slice(0, 32),
+      cat: String(p.categoria || "General").slice(0, 32),
+      stock: Number(stock.toFixed(2)),
+      costo: Number(costo.toFixed(2)),
+      precio: Number(precio.toFixed(2)),
+      margen_pct: margenPct,
+      controla,
+      vendidos_reciente: sold,
+      issueScore: (controla && stock <= 0 ? 5 : 0) + (costo > 0 && precio < costo ? 6 : 0) + (controla && stock > 0 && stock <= 5 ? 3 : 0) + (costo <= 0 ? 2 : 0) + (costo > 0 && margenPct < 15 ? 2 : 0) + (sold > 0 ? 1 : 0)
+    };
+  });
+  const duplicadosDesc = Array.from(descCounts.values()).filter((n) => n > 1).length;
+  const stats = {
+    total_skus: normalized.length,
+    total_unidades: Number(totalUnidades.toFixed(2)),
+    valor_costo: Number(valorCosto.toFixed(2)),
+    valor_venta: Number(valorVenta.toFixed(2)),
+    sin_stock: sinStock,
+    stock_bajo: stockBajo,
+    sin_costo: sinCosto,
+    margen_negativo: margenNegativo,
+    margen_bajo: margenBajo,
+    duplicados_descripcion: duplicadosDesc
+  };
+  if (normalized.length === 0) {
+    return {
+      stats,
+      puntaje_salud: 0,
+      resumen_ejecutivo: 'Tu cat\xE1logo de inventario a\xFAn no tiene productos registrados. Usa "Importar con IA" (Excel, CSV, PDF o foto) o "Nuevo Art\xEDculo" para empezar.',
+      alertas_criticas: [],
+      sugerencias_reabasto: [],
+      oportunidades_precio: [],
+      acciones_rapidas: [
+        "Importar tu lista inicial de productos desde Excel o CSV con IA.",
+        "Registrar precios con IVA incluido y costo neto de compra para medir m\xE1rgenes."
+      ]
+    };
+  }
+  const sample = [...normalized].sort((a, b) => b.issueScore - a.issueScore || b.vendidos_reciente - a.vendidos_reciente || b.stock * b.costo - a.stock * a.costo).slice(0, 180).map(({ issueScore: _score, ...rest }) => rest);
+  const systemInstruction = [
+    "Eres un auditor experto de inventarios y rentabilidad minorista para CISTek ERP (M\xE9xico).",
+    "Analiza las m\xE9tricas globales y la muestra de productos reales proporcionada.",
+    "Responde exclusivamente en JSON estricto y en espa\xF1ol claro, directo y accionable para el due\xF1o o encargado de tienda.",
+    "Reglas:",
+    "- puntaje_salud: entero de 0 a 100 evaluando stock, m\xE1rgenes y calidad de datos (costos faltantes/duplicados).",
+    "- resumen_ejecutivo: m\xE1ximo 2-3 oraciones con hallazgos clave reales (sin inventar datos).",
+    "- alertas_criticas: m\xE1ximo 5 alertas reales (ej. productos con p\xE9rdida, agotados clave, costos en $0). Incluye c\xF3digos exactos.",
+    "- sugerencias_reabasto: m\xE1ximo 8 productos agotados o con stock bajo prioritarios.",
+    "- oportunidades_precio: m\xE1ximo 8 productos con margen negativo o bajo (<15%) o sin costo para corregir.",
+    "- acciones_rapidas: 3 a 5 pasos concretos que el encargado puede ejecutar hoy."
+  ].join("\n");
+  const promptText = [
+    focus.trim() ? `Enfoque solicitado por el usuario: ${focus.trim()}` : "",
+    `M\xE9tricas exactas del cat\xE1logo completo: ${JSON.stringify(stats)}`,
+    `Muestra priorizada (${sample.length} de ${normalized.length} SKUs):`,
+    JSON.stringify(sample)
+  ].filter(Boolean).join("\n\n");
+  const interaction = await ai.interactions.create({
+    model: "gemini-helium",
+    store: false,
+    system_instruction: systemInstruction,
+    input: [{ type: "text", text: promptText }],
+    response_format: {
+      type: "text",
+      mime_type: "application/json",
+      schema: {
+        type: "object",
+        properties: {
+          puntaje_salud: { type: "number" },
+          resumen_ejecutivo: { type: "string" },
+          alertas_criticas: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                titulo: { type: "string" },
+                detalle: { type: "string" },
+                codigos: { type: "array", items: { type: "string" } }
+              },
+              required: ["titulo", "detalle", "codigos"]
+            }
+          },
+          sugerencias_reabasto: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                codigo: { type: "string" },
+                descripcion: { type: "string" },
+                stock_actual: { type: "number" },
+                prioridad: { type: "string" },
+                accion: { type: "string" }
+              },
+              required: ["codigo", "descripcion", "stock_actual", "prioridad", "accion"]
+            }
+          },
+          oportunidades_precio: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                codigo: { type: "string" },
+                descripcion: { type: "string" },
+                costo: { type: "number" },
+                precio_actual: { type: "number" },
+                margen_pct: { type: "number" },
+                recomendacion: { type: "string" }
+              },
+              required: ["codigo", "descripcion", "costo", "precio_actual", "margen_pct", "recomendacion"]
+            }
+          },
+          acciones_rapidas: {
+            type: "array",
+            items: { type: "string" }
+          }
+        },
+        required: [
+          "puntaje_salud",
+          "resumen_ejecutivo",
+          "alertas_criticas",
+          "sugerencias_reabasto",
+          "oportunidades_precio",
+          "acciones_rapidas"
+        ]
+      }
+    }
+  });
+  const rawText = (interaction.output_text || "").trim();
+  if (!rawText) {
+    throw new Error("La IA no devolvi\xF3 resultados para el inventario.");
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(rawText);
+  } catch {
+    throw new Error("La respuesta de an\xE1lisis de la IA no tuvo formato JSON v\xE1lido.");
+  }
+  const clampPriority = (v) => {
+    const s2 = String(v || "").toLowerCase();
+    if (s2.includes("alta")) return "Alta";
+    if (s2.includes("baja")) return "Baja";
+    return "Media";
+  };
+  return {
+    stats,
+    puntaje_salud: Math.max(0, Math.min(100, Math.round(toFiniteNumber(parsed.puntaje_salud, 70)))),
+    resumen_ejecutivo: String(parsed.resumen_ejecutivo || "").trim(),
+    alertas_criticas: Array.isArray(parsed.alertas_criticas) ? parsed.alertas_criticas.slice(0, 6).map((a) => ({
+      titulo: String(a?.titulo || "").trim(),
+      detalle: String(a?.detalle || "").trim(),
+      codigos: Array.isArray(a?.codigos) ? a.codigos.map((c) => String(c)).slice(0, 8) : []
+    })) : [],
+    sugerencias_reabasto: Array.isArray(parsed.sugerencias_reabasto) ? parsed.sugerencias_reabasto.slice(0, 10).map((s2) => ({
+      codigo: String(s2?.codigo || "").trim(),
+      descripcion: String(s2?.descripcion || "").trim(),
+      stock_actual: toFiniteNumber(s2?.stock_actual, 0),
+      prioridad: clampPriority(s2?.prioridad),
+      accion: String(s2?.accion || "").trim()
+    })) : [],
+    oportunidades_precio: Array.isArray(parsed.oportunidades_precio) ? parsed.oportunidades_precio.slice(0, 10).map((o) => ({
+      codigo: String(o?.codigo || "").trim(),
+      descripcion: String(o?.descripcion || "").trim(),
+      costo: toFiniteNumber(o?.costo, 0),
+      precio_actual: toFiniteNumber(o?.precio_actual, 0),
+      margen_pct: toFiniteNumber(o?.margen_pct, 0),
+      recomendacion: String(o?.recomendacion || "").trim()
+    })) : [],
+    acciones_rapidas: Array.isArray(parsed.acciones_rapidas) ? parsed.acciones_rapidas.map((a) => String(a || "").trim()).filter(Boolean).slice(0, 8) : []
+  };
+}
 
 // server/chatPlanner.ts
 function normalizeDateTime(raw) {
@@ -113900,7 +114111,8 @@ app.get("/api/bootstrap", requireUserAuth, (req, res) => {
       plan: comp.plan || "Corporativo",
       almacenaje: comp.almacenaje,
       renta: comp.renta,
-      modulos: comp.modulos
+      modulos: comp.modulos,
+      areas_personalizadas: Array.isArray(comp.areas_personalizadas) ? comp.areas_personalizadas : []
     } : null,
     me: me ? sanitizeUserPublic(me) : null,
     sys: loadJson(getCompanyFile(companyId, "config/sistema.json"), {}),
@@ -116044,6 +116256,52 @@ app.post(
     }
   }
 );
+app.post("/api/pos/inventory/ai-analyze", requireUserAuth, async (req, res) => {
+  const companyId = req.auth.companyId;
+  const username = req.auth.username;
+  const actor = findUserByIdentifier(companyId, username);
+  const isAdm = actor?.role === "admin" || actor?.role === "creador";
+  const canInv = isAdm || actor?.modulos?.punto_venta !== false && actor?.modulos?.inventario_compras !== false;
+  if (!canInv) {
+    res.status(403).json({ error: "No tienes permiso para analizar el inventario con IA" });
+    return;
+  }
+  const ai = getServerGemini();
+  if (!ai) {
+    res.status(503).json({
+      error: "El servicio de IA no est\xE1 activo. Configura la variable GEMINI_API_KEY en el servidor (Settings > Secrets en la nube, o archivo .env en tu PC servidor) y reinicia."
+    });
+    return;
+  }
+  try {
+    const focus = String(req.body?.focus ?? "").slice(0, 300);
+    const inv = loadJson(getCompanyFile(companyId, "config/inventario.json"), []);
+    const ventas = loadJson(
+      getCompanyFile(companyId, "config/ventas.json"),
+      []
+    );
+    const recentSalesQtyByCode = {};
+    for (const v of ventas.slice(-200)) {
+      if (!Array.isArray(v?.items)) continue;
+      for (const it of v.items) {
+        const code = String(it?.codigo || "").trim();
+        if (!code) continue;
+        recentSalesQtyByCode[code] = (recentSalesQtyByCode[code] || 0) + Number(it?.qty ?? it?.cantidad ?? 0);
+      }
+    }
+    const result = await analyzeExistingInventoryWithAi({
+      ai,
+      inventario: inv,
+      recentSalesQtyByCode,
+      focus
+    });
+    res.json(result);
+  } catch (err) {
+    res.status(502).json({
+      error: err instanceof Error ? err.message : "No se pudo analizar el inventario con IA."
+    });
+  }
+});
 app.post("/api/pos/products/bulk", requireUserAuth, (req, res) => {
   const companyId = req.auth.companyId;
   const username = req.auth.username;
@@ -117420,6 +117678,17 @@ app.post("/api/admin/users", requireAdmin, (req, res) => {
     };
     const gymCoach = allowGym && Boolean(base.gimnasio_coach);
     const gymClient = allowGym && Boolean(base.gimnasio_cliente) && !gymCoach;
+    const allowedExtraIds = new Set(
+      (comp?.areas_personalizadas || []).filter((a) => a.activa && a.id).map((a) => a.id)
+    );
+    const clampedExtras = {};
+    if (base.extra_modulos && typeof base.extra_modulos === "object") {
+      for (const [k, v] of Object.entries(base.extra_modulos)) {
+        if (v && (allowedExtraIds.size === 0 || allowedExtraIds.has(k))) {
+          clampedExtras[k] = true;
+        }
+      }
+    }
     return {
       ...base,
       punto_venta: allowPos && Boolean(base.punto_venta),
@@ -117431,7 +117700,8 @@ app.post("/api/admin/users", requireAdmin, (req, res) => {
       restaurante_caja: allowRest && Boolean(base.restaurante_caja ?? base.restaurante),
       gimnasio: allowGym && Boolean(base.gimnasio || gymCoach || gymClient),
       gimnasio_coach: gymCoach,
-      gimnasio_cliente: gymClient
+      gimnasio_cliente: gymClient,
+      extra_modulos: clampedExtras
     };
   };
   const existing = idOriginal ? users.find((u) => u.id === idOriginal || u.nombre === idOriginal) : void 0;
@@ -117643,14 +117913,29 @@ function sanitizeCompanyList(companies) {
     plan: c.plan || (c.id === "master" ? "Master Ilimitado" : "Corporativo"),
     createdViaGoogle: Boolean(c.createdViaGoogle),
     renta: c.renta,
-    modulos: c.modulos
+    modulos: c.modulos,
+    areas_personalizadas: Array.isArray(c.areas_personalizadas) ? c.areas_personalizadas : []
   }));
 }
 app.get("/api/master/companies", requireMasterCreator, (_req, res) => {
   res.json(sanitizeCompanyList(loadCompanies()));
 });
 app.post("/api/master/companies", requireMasterCreator, (req, res) => {
-  const { id, nombre, rfc, fiscal, correo, password, almacenaje, vencimiento, status, plan, renta, modulos } = req.body;
+  const {
+    id,
+    nombre,
+    rfc,
+    fiscal,
+    correo,
+    password,
+    almacenaje,
+    vencimiento,
+    status,
+    plan,
+    renta,
+    modulos,
+    areas_personalizadas
+  } = req.body;
   const cleanEmail = (correo || "").trim().toLowerCase();
   if (!nombre?.trim() || !cleanEmail) {
     res.status(400).json({ error: "Nombre y correo son obligatorios" });
@@ -117674,6 +117959,15 @@ app.post("/api/master/companies", requireMasterCreator, (req, res) => {
       gimnasio_coach: gymAct
     };
   };
+  const cleanAreasPersonalizadas = Array.isArray(areas_personalizadas) ? areas_personalizadas.filter((a) => a && typeof a === "object" && String(a.id || "").trim() && String(a.nombre || "").trim()).map((a) => ({
+    id: String(a.id).toLowerCase().replace(/[^a-z0-9_]+/g, "_").slice(0, 32),
+    nombre: String(a.nombre).trim().slice(0, 60),
+    descripcion: String(a.descripcion || "").trim().slice(0, 180),
+    icon: ["monitor", "gamepad", "layers", "wrench", "sparkles"].includes(String(a.icon)) ? a.icon : "layers",
+    monto: Math.max(0, Number(a.monto || 0)),
+    pagado: Boolean(a.pagado),
+    activa: a.activa !== false
+  })) : void 0;
   const companies = loadCompanies();
   const existing = id ? companies.find((c) => c.id === id) : void 0;
   if (existing) {
@@ -117691,6 +117985,9 @@ app.post("/api/master/companies", requireMasterCreator, (req, res) => {
     if (status) existing.status = status;
     if (plan) existing.plan = plan;
     if (renta) existing.renta = renta;
+    if (cleanAreasPersonalizadas !== void 0) {
+      existing.areas_personalizadas = cleanAreasPersonalizadas;
+    }
     if (modulos) existing.modulos = syncModsWithRenta(modulos, renta || existing.renta);
     else if (renta) existing.modulos = syncModsWithRenta(existing.modulos, renta);
   } else {
@@ -117726,7 +118023,8 @@ app.post("/api/master/companies", requireMasterCreator, (req, res) => {
       status: status || "activo",
       plan: plan || "Corporativo",
       renta,
-      modulos: syncedMods
+      modulos: syncedMods,
+      areas_personalizadas: cleanAreasPersonalizadas || []
     });
     getCompanyDir(newId);
     getCompanyUploadsDir(newId);
@@ -117736,6 +118034,7 @@ app.post("/api/master/companies", requireMasterCreator, (req, res) => {
     broadcastToCompany(existing.id, "compania_actualizada", {
       renta: existing.renta,
       modulos: existing.modulos,
+      areas_personalizadas: existing.areas_personalizadas || [],
       plan: existing.plan,
       status: existing.status,
       vencimiento: existing.vencimiento

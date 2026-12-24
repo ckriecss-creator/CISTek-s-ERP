@@ -9,19 +9,24 @@ import {
   Coffee,
   Dumbbell,
   FolderOpen,
+  Gamepad2,
   Headset,
+  Layers,
   LayoutDashboard,
   LogOut,
   Maximize2,
   Menu,
   MessageSquare,
   Minimize2,
+  Monitor,
   Paintbrush,
   Settings,
   ShoppingCart,
   ShieldCheck,
+  Sparkles,
   UserCircle,
   Utensils,
+  Wrench,
   X,
 } from 'lucide-react';
 import { buildUploadUrl } from '../lib/api';
@@ -256,6 +261,28 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
       visible: canManageUpdates,
       pcColorClass: 'text-sky-400',
     },
+    ...(company.areas_personalizadas || [])
+      .filter((a) => a.activa && a.id && a.nombre)
+      .map<NavItemDef>((a) => {
+        const iconComp =
+          a.icon === 'monitor'
+            ? Monitor
+            : a.icon === 'gamepad'
+            ? Gamepad2
+            : a.icon === 'wrench'
+            ? Wrench
+            : a.icon === 'sparkles'
+            ? Sparkles
+            : Layers;
+        return {
+          key: `area:${a.id}`,
+          label: a.nombre,
+          shortLabel: a.nombre.split(/[\/ ]/)[0] || a.nombre,
+          icon: iconComp,
+          visible: isAdmin || Boolean(uMods.extra_modulos?.[a.id]),
+          pcColorClass: 'text-indigo-400',
+        };
+      }),
   ];
   const navItems = rawNavItems.filter((item) => item.visible);
   const mobilePrimaryTabs = navItems.slice(0, 4);
@@ -766,8 +793,8 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
         <aside
           className={`cistek-panel-menu relative hidden shrink-0 flex-col overflow-hidden border-slate-200 transition-all duration-300 dark:border-white/10 lg:flex ${
             isFloatingBento
-              ? 'm-3 h-[calc(100vh-1.5rem)] rounded-3xl border shadow-lg'
-              : `h-screen ${layoutMode === 'layout-right' ? 'border-l' : 'border-r'}`
+              ? 'm-3 h-[calc(100%-1.5rem)] rounded-3xl border shadow-lg'
+              : `h-full ${layoutMode === 'layout-right' ? 'border-l' : 'border-r'}`
           } ${
             dashboardLayout === 'comando'
               ? 'w-[84px]'

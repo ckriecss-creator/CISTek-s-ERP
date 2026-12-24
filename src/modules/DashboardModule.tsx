@@ -580,9 +580,9 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
       {/* ========================================================
           1b. ORIGINAL PC DESKTOP DASHBOARD LAYOUT ('clasico')
           ======================================================== */}
-      <div className={`${dashboardLayout === 'clasico' ? 'hidden lg:flex' : 'hidden'} h-[calc(100vh-3rem)] gap-5 overflow-hidden`}>
+      <div className={`${dashboardLayout === 'clasico' ? 'hidden lg:flex' : 'hidden'} h-[calc(100dvh-4rem)] min-h-[500px] gap-5 overflow-hidden`}>
         {/* LEFT COLUMN (w-[340px]) — COLLAPSIBLE ACCORDIONS */}
-        <div className="flex w-[340px] shrink-0 flex-col gap-3 overflow-y-auto pr-1">
+        <div className="flex min-h-0 w-[340px] shrink-0 flex-col gap-3 overflow-y-auto overscroll-contain pr-1">
           {/* 1. Generador de Alertas */}
           <details
             open

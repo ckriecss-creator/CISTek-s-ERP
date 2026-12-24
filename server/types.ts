@@ -62,11 +62,22 @@ export interface FiscalData {
   usoCfdi?: string;
 }
 
+export interface CustomAreaDef {
+  id: string;
+  nombre: string;
+  descripcion?: string;
+  icon?: 'monitor' | 'gamepad' | 'layers' | 'wrench' | 'sparkles';
+  monto?: number;
+  pagado?: boolean;
+  activa: boolean;
+}
+
 export interface CompanyRentConfig {
   modo: RentActivityMode;
   tienda: ActivityBilling;
   restaurante: ActivityBilling;
   gimnasio?: ActivityBilling;
+  areas_extra?: Record<string, ActivityBilling>;
 }
 
 export interface ModulePermissions {
@@ -83,6 +94,7 @@ export interface ModulePermissions {
   restaurante_caja?: boolean;
   gimnasio_coach?: boolean;
   gimnasio_cliente?: boolean;
+  extra_modulos?: Record<string, boolean>;
 }
 
 export interface CompanyRecord {
@@ -99,6 +111,7 @@ export interface CompanyRecord {
   createdViaGoogle?: boolean;
   renta?: CompanyRentConfig;
   modulos: ModulePermissions;
+  areas_personalizadas?: CustomAreaDef[];
 }
 
 export interface CustomSoundEntry {
