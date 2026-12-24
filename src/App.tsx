@@ -185,6 +185,19 @@ export default function App() {
     return () => mq.removeListener(onChange);
   }, []);
 
+  useEffect(() => {
+    const syncFullscreen = () => {
+      const doc = document as Document & { webkitFullscreenElement?: Element | null };
+      setIsFullscreen(Boolean(document.fullscreenElement || doc.webkitFullscreenElement));
+    };
+    document.addEventListener('fullscreenchange', syncFullscreen);
+    document.addEventListener('webkitfullscreenchange', syncFullscreen);
+    return () => {
+      document.removeEventListener('fullscreenchange', syncFullscreen);
+      document.removeEventListener('webkitfullscreenchange', syncFullscreen);
+    };
+  }, []);
+
   const effectivePrefs = previewPrefs || state?.me?.prefs || {};
   const themeModePref: 'dark' | 'light' | 'auto' = effectivePrefs.tema || 'auto';
   const currentTheme = resolveEffectiveThemeMode(themeModePref, systemPrefersDark);
@@ -946,19 +959,6 @@ export default function App() {
         : 'Modo de suspensión normal restaurado.'
     );
   };
-
-  useEffect(() => {
-    const syncFullscreen = () => {
-      const doc = document as Document & { webkitFullscreenElement?: Element | null };
-      setIsFullscreen(Boolean(document.fullscreenElement || doc.webkitFullscreenElement));
-    };
-    document.addEventListener('fullscreenchange', syncFullscreen);
-    document.addEventListener('webkitfullscreenchange', syncFullscreen);
-    return () => {
-      document.removeEventListener('fullscreenchange', syncFullscreen);
-      document.removeEventListener('webkitfullscreenchange', syncFullscreen);
-    };
-  }, []);
 
   const handleToggleFullscreen = async () => {
     const doc = document as Document & {
