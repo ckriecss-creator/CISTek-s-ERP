@@ -237,7 +237,7 @@ export default function App() {
   }, [state, activeModule, canManageUpdates]);
 
   const refreshLatestUpdates = useCallback(async () => {
-    if (!token || isNativeCapacitorLocalOrigin() || isStandaloneToken(token)) return;
+    if (isNativeCapacitorLocalOrigin() || (token && isStandaloneToken(token))) return;
     try {
       const info = await fetchLatestUpdates();
       setLatestUpdates(info);
@@ -249,22 +249,19 @@ export default function App() {
 
   useEffect(() => {
     if (!token) {
-      setLatestUpdates(null);
       setCanManageUpdates(false);
-      return;
     }
     void refreshLatestUpdates();
   }, [token, refreshLatestUpdates]);
 
   useEffect(() => {
-    if (!token) return;
     const mins = latestUpdates?.settings?.autoCheckIntervalMinutes ?? 10;
     const intervalMs = Math.max(60_000, Math.min(24 * 60 * 60_000, mins * 60_000));
     const timer = window.setInterval(() => {
       if (navigator.onLine) void refreshLatestUpdates();
     }, intervalMs);
     return () => window.clearInterval(timer);
-  }, [token, latestUpdates?.settings?.autoCheckIntervalMinutes, refreshLatestUpdates]);
+  }, [latestUpdates?.settings?.autoCheckIntervalMinutes, refreshLatestUpdates]);
 
   useEffect(() => {
     const handler = (ev: Event) => {
@@ -822,7 +819,16 @@ export default function App() {
   }, [state]);
 
   if (!token) {
-    return <LoginScreen onAuthenticated={handleAuthenticated} />;
+    return (
+      <>
+        {latestUpdates && (
+          <div className="fixed left-3 right-3 top-3 z-50 mx-auto max-w-2xl">
+            <UpdateBanner latestData={latestUpdates} onRefreshCheck={refreshLatestUpdates} preLogin />
+          </div>
+        )}
+        <LoginScreen onAuthenticated={handleAuthenticated} />
+      </>
+    );
   }
 
   if (loadingBoot || !state) {

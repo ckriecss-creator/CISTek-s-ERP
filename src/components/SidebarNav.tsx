@@ -32,6 +32,7 @@ import type {
   SystemConfig,
 } from '../types/erp';
 import { PWAInstallButton } from './PWAInstallButton';
+import { getBundledAppVersion } from '../lib/updater';
 
 interface NavItemDef {
   key: ModuleKey;
@@ -496,7 +497,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
               </button>
             </nav>
 
-            <div className="border-t border-slate-200 p-3 dark:border-slate-800">
+            <div className="space-y-1.5 border-t border-slate-200 p-3 dark:border-slate-800">
               <button
                 type="button"
                 onClick={onLogout}
@@ -505,6 +506,9 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
                 <LogOut className="h-4 w-4" />
                 <span>Cerrar Turno</span>
               </button>
+              <div className="text-center font-mono text-[10px] text-slate-400 dark:text-slate-500">
+                CISTek ERP · v{getBundledAppVersion()}
+              </div>
             </div>
           </div>
         </div>
@@ -878,6 +882,12 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
               <LogOut className="h-4 w-4 shrink-0" />
               {!isCompactRail && <span>Salida</span>}
             </button>
+            <div
+              title={`Versión actual: v${getBundledAppVersion()}`}
+              className="text-center font-mono text-[10px] tracking-wide text-slate-400 dark:text-slate-500"
+            >
+              {isCompactRail ? `v${getBundledAppVersion().split('.').slice(0, 2).join('.')}` : `v${getBundledAppVersion()}`}
+            </div>
           </div>
         </aside>
       )}

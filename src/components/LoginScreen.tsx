@@ -27,7 +27,7 @@ import {
   isGooglePopupUnsupportedError,
   needsExternalGoogleBrowser,
 } from '../lib/googleAuth';
-import { openUrlInExternalBrowser } from '../lib/updater';
+import { getBundledAppVersion, openUrlInExternalBrowser } from '../lib/updater';
 import { isOfflineNetworkError } from '../lib/offlineSync';
 import {
   buildApiUrl,
@@ -1912,7 +1912,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onAuthenticated }) => 
       </main>
 
       <footer className="text-center text-xs text-slate-500 dark:text-slate-500">
-        CISTek&apos;s ERP v3.0 · PC EXE &amp; Android en Tiempo Real
+        CISTek&apos;s ERP v{getBundledAppVersion()} · PC EXE &amp; Android en Tiempo Real
       </footer>
     </div>
   );

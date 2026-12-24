@@ -35,11 +35,16 @@ import type {
 interface UpdateBannerProps {
   latestData: LatestUpdatesResponse | null;
   onRefreshCheck?: () => Promise<void>;
+  preLogin?: boolean;
 }
 
 const AUTO_COUNTDOWN_SEC = 10;
+const PRELOGIN_COUNTDOWN_SEC = 3;
 
-export const UpdateBanner: React.FC<UpdateBannerProps> = ({ latestData }) => {
+export const UpdateBanner: React.FC<UpdateBannerProps> = ({
+  latestData,
+  preLogin = false,
+}) => {
   const [runtime, setRuntime] = useState<ClientRuntimeInfo | null>(null);
   const [injectedKeys, setInjectedKeys] = useState<Set<string>>(() => new Set());
   const [keysLoaded, setKeysLoaded] = useState(false);
@@ -52,6 +57,7 @@ export const UpdateBanner: React.FC<UpdateBannerProps> = ({ latestData }) => {
   const [loopNotice, setLoopNotice] = useState<string | null>(null);
   const [countdown, setCountdown] = useState<number | null>(null);
   const [autoCancelledId, setAutoCancelledId] = useState<string | null>(null);
+  const [restartReady, setRestartReady] = useState(false);
 
   const initialWebReleaseIdRef = useRef<string | null | undefined>(undefined);
   const autoTriggeredRef = useRef<string | null>(null);
@@ -162,6 +168,16 @@ export const UpdateBanner: React.FC<UpdateBannerProps> = ({ latestData }) => {
     if (isKeyAlreadyInjected || loopStatus.blocked || isSkipped) return false;
     if (autoCancelledId === candidate.id) return false;
     if (dismissedId === candidate.id && !candidate.mandatory) return false;
+
+    // Before login (first open): apply immediately to keep the app updated right away
+    if (preLogin) {
+      if (runtime.platform === 'windows') return runtime.isPackagedDesktop;
+      if (runtime.platform === 'android') return runtime.hasNativeAndroidUpdater;
+      if (runtime.platform === 'web') return true;
+      return false;
+    }
+
+    // While signed in: respect server auto-apply flags so we never interrupt active work
     if (runtime.platform === 'windows') {
       return Boolean(latestData.settings?.autoApplyDesktop) && runtime.isPackagedDesktop;
     }
@@ -172,7 +188,7 @@ export const UpdateBanner: React.FC<UpdateBannerProps> = ({ latestData }) => {
       return Boolean(latestData.settings?.autoReloadWeb);
     }
     return false;
-  }, [keysLoaded, candidate, latestData, runtime, isKeyAlreadyInjected, loopStatus.blocked, isSkipped, autoCancelledId, dismissedId]);
+  }, [keysLoaded, candidate, latestData, runtime, isKeyAlreadyInjected, loopStatus.blocked, isSkipped, autoCancelledId, dismissedId, preLogin]);
 
   const handleApply = useCallback(
     async (isManual = false) => {
@@ -285,7 +301,10 @@ export const UpdateBanner: React.FC<UpdateBannerProps> = ({ latestData }) => {
         }
 
         if (res.devMode || res.message) {
-          setStatusMsg(res.message || 'Actualización lista.');
+          setStatusMsg(res.message || 'Actualización lista. Reinicia para aplicar los cambios.');
+          if (candidate.platform === 'web' || runtime.platform === 'web') {
+            setRestartReady(true);
+          }
           setSkippedTick((n) => n + 1);
           setApplying(false);
           return;
@@ -300,6 +319,10 @@ export const UpdateBanner: React.FC<UpdateBannerProps> = ({ latestData }) => {
             next.add(key);
             return next;
           });
+          setStatusMsg(
+            `Instalando v${candidate.version}. La aplicación se reiniciará para aplicar los cambios.`
+          );
+          setRestartReady(true);
           applyingTimeoutRef.current = window.setTimeout(() => {
             setApplying(false);
             setSkippedTick((n) => n + 1);
@@ -324,14 +347,14 @@ export const UpdateBanner: React.FC<UpdateBannerProps> = ({ latestData }) => {
     setLoopNotice(null);
   }, [candidate?.id]);
 
-  // Countdown timer when auto-update is enabled
+  // Countdown timer when auto-update is enabled (faster before login)
   useEffect(() => {
     if (!keysLoaded || !candidate || !shouldAutoApply || applying || errorMsg) {
       setCountdown(null);
       return;
     }
     if (autoTriggeredRef.current === candidate.id) return;
-    setCountdown(AUTO_COUNTDOWN_SEC);
+    setCountdown(preLogin ? PRELOGIN_COUNTDOWN_SEC : AUTO_COUNTDOWN_SEC);
     const interval = window.setInterval(() => {
       setCountdown((prev) => {
         if (prev === null) return null;
@@ -345,7 +368,7 @@ export const UpdateBanner: React.FC<UpdateBannerProps> = ({ latestData }) => {
       });
     }, 1000);
     return () => window.clearInterval(interval);
-  }, [keysLoaded, candidate, shouldAutoApply, applying, errorMsg, handleApply]);
+  }, [keysLoaded, candidate, shouldAutoApply, applying, errorMsg, handleApply, preLogin]);
 
   const handleSkipRelease = () => {
     if (!candidate) return;
@@ -449,51 +472,86 @@ export const UpdateBanner: React.FC<UpdateBannerProps> = ({ latestData }) => {
               )}
               {countdown !== null && countdown > 0 && !applying && !effectiveLoopNotice && (
                 <p className="mt-1.5 text-xs font-semibold text-blue-600 tabular-nums dark:text-blue-400">
-                  Actualizando automáticamente en {countdown}s...
+                  {preLogin
+                    ? `Aplicando actualización al abrir en ${countdown}s. Se reiniciará automáticamente para aplicar las modificaciones...`
+                    : `Actualizando en ${countdown}s y se reiniciará para aplicar cambios...`}
+                </p>
+              )}
+              {restartReady && !applying && (
+                <p className="mt-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
+                  Actualización aplicada. Reinicia el sistema para completar los cambios.
                 </p>
               )}
             </div>
           </div>
 
-          <div className="flex shrink-0 items-center gap-2">
-            {countdown !== null && !candidate.mandatory && !applying && (
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
+            {canDismiss && !applying && !restartReady && (
               <button
                 type="button"
                 onClick={() => {
                   setAutoCancelledId(candidate.id);
+                  setDismissedId(candidate.id);
                   setCountdown(null);
                 }}
                 className="min-h-[38px] rounded-xl border border-slate-200 px-3 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
               >
-                Pausar auto
+                {preLogin ? 'Reiniciar después' : 'Posponer actualización'}
               </button>
             )}
-            <button
-              type="button"
-              disabled={applying}
-              onClick={() => (effectiveLoopNotice ? handleManualRetry() : void handleApply(true))}
-              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-blue-600 px-4 text-xs font-bold text-white hover:bg-blue-700 disabled:opacity-60"
-            >
-              {applying ? (
-                <RefreshCw className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <Download className="h-3.5 w-3.5" />
-              )}
-              <span>
-                {applying
-                  ? 'Actualizando...'
-                  : effectiveLoopNotice
-                  ? 'Reintentar manualmente'
-                  : candidate.platform === 'web'
-                  ? 'Recargar ahora'
-                  : 'Actualizar ahora'}
-              </span>
-            </button>
+            {restartReady && !applying ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRestartReady(false);
+                    setDismissedId(candidate.id);
+                  }}
+                  className="min-h-[38px] rounded-xl border border-slate-200 px-3 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+                >
+                  Reiniciar después
+                </button>
+                <button
+                  type="button"
+                  onClick={() => window.location.reload()}
+                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-emerald-600 px-4 text-xs font-bold text-white hover:bg-emerald-700"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  <span>Reiniciar ahora</span>
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                disabled={applying}
+                onClick={() => (effectiveLoopNotice ? handleManualRetry() : void handleApply(true))}
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-blue-600 px-4 text-xs font-bold text-white hover:bg-blue-700 disabled:opacity-60"
+              >
+                {applying ? (
+                  <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Download className="h-3.5 w-3.5" />
+                )}
+                <span>
+                  {applying
+                    ? 'Aplicando y preparando reinicio...'
+                    : effectiveLoopNotice
+                    ? 'Reintentar manualmente'
+                    : candidate.platform === 'web'
+                    ? 'Aplicar y reiniciar'
+                    : 'Aplicar actualización'}
+                </span>
+              </button>
+            )}
             {canDismiss && !applying && (
               <button
                 type="button"
                 aria-label="Posponer actualización"
-                onClick={() => setDismissedId(candidate.id)}
+                onClick={() => {
+                  setAutoCancelledId(candidate.id);
+                  setDismissedId(candidate.id);
+                  setCountdown(null);
+                }}
                 className="flex h-9 w-9 items-center justify-center rounded-xl text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
               >
                 <X className="h-4 w-4" />
