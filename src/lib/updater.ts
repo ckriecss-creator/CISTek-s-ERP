@@ -145,10 +145,13 @@ interface CistekDesktopBridge {
     variant: ReleaseVariant;
     fileName: string;
     silent?: boolean;
+    releaseId?: string;
+    force?: boolean;
   }) => Promise<{
     ok: boolean;
     installing?: boolean;
     devMode?: boolean;
+    loopPrevented?: boolean;
     filePath?: string;
     message?: string;
     error?: string;
@@ -166,7 +169,15 @@ interface CistekUpdaterPlugin {
     url: string;
     sha256: string;
     fileName: string;
-  }): Promise<{ ok: boolean; installing?: boolean; needsPermission?: boolean; filePath?: string }>;
+    allowDowngrade?: boolean;
+  }): Promise<{
+    ok: boolean;
+    installing?: boolean;
+    needsPermission?: boolean;
+    loopPrevented?: boolean;
+    filePath?: string;
+    error?: string;
+  }>;
   addListener(
     eventName: 'updateProgress',
     listenerFunc: (data: UpdateProgressEvent) => void
@@ -240,6 +251,239 @@ export function compareVersions(a: string, b: string): number {
 export function guessVersionFromFileName(name: string): string {
   const match = name.match(/(?:^|[^0-9])v?(\d+\.\d+(?:\.\d+)?)(?:[^0-9]|$)/i);
   return match ? normalizeVersion(match[1]) : '';
+}
+
+// ==========================================
+// PERSISTED ANTI-LOOP GUARD (WEB / PC / ANDROID)
+// ==========================================
+const UPDATE_GUARD_KEY = 'cistek_update_guard_v1';
+const UPDATE_SKIPPED_KEY = 'cistek_update_skipped_v1';
+const WEB_RELOAD_SESSION_KEY = 'cistek_web_reloaded_release';
+const WEB_AUTO_RELOAD_COOLDOWN_MS = 30 * 60 * 1000;
+const GUARD_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+
+export interface UpdateAttemptRecord {
+  releaseId: string;
+  platform: ReleasePlatform;
+  version: string;
+  versionCode: number;
+  sha256: string;
+  attempts: number;
+  lastAttemptAt: number;
+  reportedVersion: string;
+  reportedVersionCode: number;
+}
+
+interface SkippedReleaseEntry {
+  version: string;
+  skippedAt: number;
+}
+
+function readUpdateGuardMap(): Record<string, UpdateAttemptRecord> {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = window.localStorage.getItem(UPDATE_GUARD_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, UpdateAttemptRecord>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeUpdateGuardMap(map: Record<string, UpdateAttemptRecord>): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(UPDATE_GUARD_KEY, JSON.stringify(map));
+  } catch {
+    // Ignore storage quota/privacy failures
+  }
+}
+
+function readSkippedReleasesMap(): Record<string, SkippedReleaseEntry> {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = window.localStorage.getItem(UPDATE_SKIPPED_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, SkippedReleaseEntry>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeSkippedReleasesMap(map: Record<string, SkippedReleaseEntry>): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(UPDATE_SKIPPED_KEY, JSON.stringify(map));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function isReleaseSkipped(releaseId: string): boolean {
+  if (!releaseId) return false;
+  const map = readSkippedReleasesMap();
+  return Boolean(map[releaseId]);
+}
+
+export function skipReleaseVersion(releaseId: string, version: string): void {
+  if (!releaseId) return;
+  const map = readSkippedReleasesMap();
+  map[releaseId] = { version, skippedAt: Date.now() };
+  writeSkippedReleasesMap(map);
+}
+
+export function unskipReleaseVersion(releaseId: string): void {
+  if (!releaseId) return;
+  const map = readSkippedReleasesMap();
+  if (releaseId in map) {
+    delete map[releaseId];
+    writeSkippedReleasesMap(map);
+  }
+}
+
+export function pruneCompletedUpdateGuards(runtime: ClientRuntimeInfo): void {
+  const now = Date.now();
+  const map = readUpdateGuardMap();
+  const skipped = readSkippedReleasesMap();
+  let guardChanged = false;
+  let skippedChanged = false;
+
+  for (const [id, rec] of Object.entries(map)) {
+    if (!rec || typeof rec !== 'object' || now - (rec.lastAttemptAt || 0) > GUARD_MAX_AGE_MS) {
+      delete map[id];
+      guardChanged = true;
+      continue;
+    }
+    if (rec.platform === runtime.platform && rec.platform !== 'web') {
+      const verReached = compareVersions(runtime.version, rec.version) >= 0;
+      const codeReached =
+        rec.platform !== 'android' ||
+        !rec.versionCode ||
+        runtime.versionCode >= rec.versionCode;
+      if (verReached && codeReached) {
+        delete map[id];
+        guardChanged = true;
+        if (id in skipped) {
+          delete skipped[id];
+          skippedChanged = true;
+        }
+      }
+    }
+  }
+
+  for (const [id, entry] of Object.entries(skipped)) {
+    if (!entry || now - (entry.skippedAt || 0) > GUARD_MAX_AGE_MS) {
+      delete skipped[id];
+      skippedChanged = true;
+    }
+  }
+
+  if (guardChanged) writeUpdateGuardMap(map);
+  if (skippedChanged) writeSkippedReleasesMap(skipped);
+}
+
+export function recordUpdateAttempt(release: PublicReleaseInfo, runtime: ClientRuntimeInfo): void {
+  const map = readUpdateGuardMap();
+  const prev = map[release.id];
+  const sameReported =
+    prev &&
+    compareVersions(prev.reportedVersion, runtime.version) === 0 &&
+    (runtime.platform !== 'android' || prev.reportedVersionCode === runtime.versionCode);
+  map[release.id] = {
+    releaseId: release.id,
+    platform: release.platform,
+    version: release.version,
+    versionCode: release.versionCode || 0,
+    sha256: (release.sha256 || '').toLowerCase(),
+    attempts: sameReported ? (prev.attempts || 0) + 1 : 1,
+    lastAttemptAt: Date.now(),
+    reportedVersion: runtime.version,
+    reportedVersionCode: runtime.versionCode || 0,
+  };
+  writeUpdateGuardMap(map);
+
+  if (release.platform === 'web' || runtime.platform === 'web') {
+    try {
+      window.sessionStorage.setItem(WEB_RELOAD_SESSION_KEY, release.id);
+    } catch {
+      // Ignore sessionStorage errors
+    }
+  }
+}
+
+export function clearUpdateGuardForRelease(releaseId: string): void {
+  if (!releaseId) return;
+  const map = readUpdateGuardMap();
+  if (releaseId in map) {
+    delete map[releaseId];
+    writeUpdateGuardMap(map);
+  }
+}
+
+export function getUpdateLoopStatus(
+  release: PublicReleaseInfo,
+  runtime: ClientRuntimeInfo
+): { blocked: boolean; record: UpdateAttemptRecord | null; reason: string } {
+  const map = readUpdateGuardMap();
+  const sha = (release.sha256 || '').toLowerCase();
+
+  let match: UpdateAttemptRecord | null = map[release.id] || null;
+  if (!match && sha && release.platform !== 'web') {
+    for (const rec of Object.values(map)) {
+      if (
+        rec &&
+        rec.platform === release.platform &&
+        rec.sha256 &&
+        rec.sha256 === sha &&
+        rec.version === release.version
+      ) {
+        match = rec;
+        break;
+      }
+    }
+  }
+
+  if (release.platform === 'web' || runtime.platform === 'web') {
+    try {
+      if (window.sessionStorage.getItem(WEB_RELOAD_SESSION_KEY) === release.id) {
+        return {
+          blocked: true,
+          record: match,
+          reason: 'Esta versión web ya se recargó en esta sesión. Se pausó la recarga automática para evitar un bucle.',
+        };
+      }
+    } catch {
+      // Ignore sessionStorage errors
+    }
+    if (match && match.attempts >= 1 && Date.now() - match.lastAttemptAt < WEB_AUTO_RELOAD_COOLDOWN_MS) {
+      return {
+        blocked: true,
+        record: match,
+        reason: 'Se intentó recargar esta versión web recientemente. Se pausó la recarga automática para evitar un bucle.',
+      };
+    }
+    return { blocked: false, record: match, reason: '' };
+  }
+
+  if (!match || match.attempts < 1) {
+    return { blocked: false, record: null, reason: '' };
+  }
+
+  const stillSameOrOlderVersion = compareVersions(runtime.version, match.reportedVersion) <= 0;
+  const stillSameOrOlderCode =
+    runtime.platform !== 'android' || runtime.versionCode <= (match.reportedVersionCode || 0);
+
+  if (stillSameOrOlderVersion && stillSameOrOlderCode) {
+    return {
+      blocked: true,
+      record: match,
+      reason: `Se pausó la instalación automática para evitar un bucle: este equipo ya intentó instalar v${release.version} y sigue reportando v${runtime.version}.`,
+    };
+  }
+
+  return { blocked: false, record: match, reason: '' };
 }
 
 export function formatBytes(bytes: number): string {
@@ -487,11 +731,14 @@ export async function applyClientUpdate(
   release: PublicReleaseInfo,
   runtime: ClientRuntimeInfo,
   onProgress: (ev: UpdateProgressEvent) => void,
-  silentDesktop = true
+  silentDesktop = true,
+  options?: { isManual?: boolean; allowDowngrade?: boolean }
 ): Promise<{
   ok: boolean;
+  installing?: boolean;
   needsPermission?: boolean;
   devMode?: boolean;
+  loopPrevented?: boolean;
   message?: string;
   error?: string;
 }> {
@@ -499,6 +746,11 @@ export async function applyClientUpdate(
 
   if (release.platform === 'web' || runtime.platform === 'web') {
     onProgress({ stage: 'installing', percent: 90, message: 'Aplicando nueva interfaz web...' });
+    try {
+      window.sessionStorage.setItem(WEB_RELOAD_SESSION_KEY, release.id);
+    } catch {
+      // Ignore sessionStorage errors
+    }
     try {
       if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
         const regs = await navigator.serviceWorker.getRegistrations();
@@ -528,6 +780,8 @@ export async function applyClientUpdate(
           variant: release.variant,
           fileName: release.originalName,
           silent: silentDesktop,
+          releaseId: release.id,
+          force: Boolean(options?.isManual),
         });
         return res;
       } finally {
@@ -546,6 +800,7 @@ export async function applyClientUpdate(
           url: absoluteUrl,
           sha256: release.sha256,
           fileName: release.originalName,
+          allowDowngrade: Boolean(options?.allowDowngrade),
         });
         return res;
       } catch (err) {

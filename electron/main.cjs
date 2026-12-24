@@ -405,15 +405,144 @@ const PORTABLE_SWAP_PS1 =
   '$src = $env:CISTEK_SRC; ' +
   '$dst = $env:CISTEK_DST; ' +
   'if (-not $src -or -not $dst) { exit 1 }; ' +
-  'for ($i = 0; $i -lt 60; $i++) { ' +
+  'for ($i = 0; $i -lt 90; $i++) { ' +
   '  if (-not (Get-Process -Id $oldPid -ErrorAction SilentlyContinue)) { break }; ' +
   '  Start-Sleep -Milliseconds 500; ' +
   '}; ' +
-  'for ($j = 0; $j -lt 20; $j++) { ' +
-  '  try { Copy-Item -LiteralPath $src -Destination $dst -Force; break } ' +
+  '$copied = $false; ' +
+  'for ($j = 0; $j -lt 25; $j++) { ' +
+  '  try { Copy-Item -LiteralPath $src -Destination $dst -Force -ErrorAction Stop; $copied = $true; break } ' +
   '  catch { Start-Sleep -Milliseconds 500 } ' +
   '}; ' +
-  'if (Test-Path -LiteralPath $dst) { Start-Process -FilePath $dst }';
+  'if ($copied -and (Test-Path -LiteralPath $dst)) { Start-Process -FilePath $dst }';
+
+function getUpdatesDir() {
+  const dir = path.resolve(app.getPath('userData'), 'cistek-updates');
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+function getUpdateStatePath() {
+  return path.join(getUpdatesDir(), 'state.json');
+}
+
+function normalizeSemver(raw) {
+  const m = String(raw || '').trim().replace(/^v/i, '').match(/(\d+)\.(\d+)(?:\.(\d+))?/);
+  if (!m) return '0.0.0';
+  return `${parseInt(m[1], 10) || 0}.${parseInt(m[2], 10) || 0}.${parseInt(m[3] || '0', 10) || 0}`;
+}
+
+function compareSemver(a, b) {
+  const pa = normalizeSemver(a).split('.').map((n) => parseInt(n, 10) || 0);
+  const pb = normalizeSemver(b).split('.').map((n) => parseInt(n, 10) || 0);
+  for (let i = 0; i < 3; i++) {
+    if ((pa[i] || 0) !== (pb[i] || 0)) {
+      return (pa[i] || 0) > (pb[i] || 0) ? 1 : -1;
+    }
+  }
+  return 0;
+}
+
+function readUpdateState() {
+  try {
+    const p = getUpdateStatePath();
+    if (!fs.existsSync(p)) return null;
+    const raw = JSON.parse(fs.readFileSync(p, 'utf8'));
+    return raw && typeof raw === 'object' ? raw : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeUpdateState(state) {
+  try {
+    fs.writeFileSync(getUpdateStatePath(), JSON.stringify(state, null, 2), 'utf8');
+  } catch (err) {
+    appendLog(`[UPDATE STATE WRITE ERROR] ${err.message}\n`);
+  }
+}
+
+function clearUpdateState() {
+  try {
+    const p = getUpdateStatePath();
+    if (fs.existsSync(p)) fs.unlinkSync(p);
+  } catch {
+    // Ignore cleanup error
+  }
+}
+
+function cleanupUpdateArtifactsOnBoot() {
+  try {
+    const updatesDir = getUpdatesDir();
+    const state = readUpdateState();
+    const currentVer = app.getVersion();
+    let upgraded = false;
+
+    if (state && state.version && compareSemver(currentVer, state.version) >= 0) {
+      appendLog(`Actualización confirmada a v${currentVer}; limpiando estado de actualización.\n`);
+      clearUpdateState();
+      upgraded = true;
+    }
+
+    const now = Date.now();
+    const maxAgeMs = 24 * 60 * 60 * 1000;
+    const keepShaPrefix = !upgraded && state && typeof state.sha256 === 'string' && state.sha256.length >= 12
+      ? `upd_${state.sha256.slice(0, 12)}_`
+      : '';
+
+    for (const entry of fs.readdirSync(updatesDir)) {
+      if (!entry.startsWith('upd_') || !entry.toLowerCase().endsWith('.exe')) continue;
+      if (keepShaPrefix && entry.startsWith(keepShaPrefix)) continue;
+      const full = path.join(updatesDir, entry);
+      try {
+        const st = fs.statSync(full);
+        if (upgraded || now - st.mtimeMs > maxAgeMs) {
+          fs.unlinkSync(full);
+        }
+      } catch {
+        // Ignore locked/missing file
+      }
+    }
+  } catch {
+    // Ignore cleanup failures
+  }
+}
+
+function verifyLocalInstaller(filePath, expectedSha256) {
+  return new Promise((resolve) => {
+    try {
+      if (!fs.existsSync(filePath)) {
+        resolve(false);
+        return;
+      }
+      const stat = fs.statSync(filePath);
+      if (stat.size < 1024 || stat.size > MAX_DESKTOP_UPDATE_BYTES) {
+        resolve(false);
+        return;
+      }
+      const fd = fs.openSync(filePath, 'r');
+      const header = Buffer.alloc(2);
+      fs.readSync(fd, header, 0, 2, 0);
+      fs.closeSync(fd);
+      if (header[0] !== 0x4d || header[1] !== 0x5a) {
+        resolve(false);
+        return;
+      }
+      const hash = crypto.createHash('sha256');
+      const stream = fs.createReadStream(filePath);
+      stream.on('data', (chunk) => hash.update(chunk));
+      stream.on('error', () => resolve(false));
+      stream.on('end', () => {
+        const actualHex = hash.digest('hex');
+        const a = Buffer.from(actualHex, 'hex');
+        const b = Buffer.from(expectedSha256, 'hex');
+        resolve(a.length === b.length && crypto.timingSafeEqual(a, b));
+      });
+    } catch {
+      resolve(false);
+    }
+  });
+}
 
 function sendUpdateProgress(payload) {
   try {
@@ -553,8 +682,11 @@ ipcMain.handle('cistek-install-update', async (_event, opts) => {
   }
   const url = String(opts?.url || '');
   const expectedSha256 = String(opts?.sha256 || '').trim().toLowerCase();
+  const targetVersion = String(opts?.version || '').trim();
+  const releaseId = String(opts?.releaseId || '').trim();
   const variant = opts?.variant === 'portable' ? 'portable' : 'setup';
   const silent = opts?.silent !== false;
+  const force = Boolean(opts?.force);
   const rawName = String(opts?.fileName || 'CISTek-ERP-Update.exe');
   const safeBase = path.basename(rawName).replace(/[^a-zA-Z0-9_.-]/g, '_').slice(0, 80);
   const safeName = safeBase.toLowerCase().endsWith('.exe') ? safeBase : `${safeBase}.exe`;
@@ -566,46 +698,101 @@ ipcMain.handle('cistek-install-update', async (_event, opts) => {
     return { ok: false, error: 'Falta la huella criptográfica SHA-256 de la actualización.' };
   }
 
-  const updatesDir = path.resolve(app.getPath('userData'), 'cistek-updates');
-  fs.mkdirSync(updatesDir, { recursive: true });
-  const destPath = path.resolve(updatesDir, `upd_${Date.now()}_${safeName}`);
+  const currentVersion = app.getVersion();
+  const portableTarget = process.env.PORTABLE_EXECUTABLE_FILE
+    ? path.resolve(process.env.PORTABLE_EXECUTABLE_FILE)
+    : '';
+  const isRunningPortable = Boolean(
+    portableTarget && portableTarget.toLowerCase().endsWith('.exe') && fs.existsSync(portableTarget)
+  );
+
+  // Prevent automatic infinite loops when the previous restart left the app on the same version
+  const prevState = readUpdateState();
+  if (!force && silent) {
+    if (targetVersion && compareSemver(targetVersion, currentVersion) === 0) {
+      return {
+        ok: false,
+        loopPrevented: true,
+        error: `Este equipo ya tiene instalada la versión v${currentVersion}. Se pausó la instalación automática para evitar un bucle.`,
+      };
+    }
+    const sameAttemptedRelease =
+      prevState &&
+      ((prevState.sha256 && prevState.sha256 === expectedSha256) ||
+        (releaseId && prevState.releaseId && prevState.releaseId === releaseId) ||
+        (targetVersion && prevState.version && compareSemver(prevState.version, targetVersion) === 0));
+
+    if (
+      sameAttemptedRelease &&
+      (prevState.attempts || 0) >= 1 &&
+      compareSemver(currentVersion, prevState.appVersionBefore || currentVersion) <= 0
+    ) {
+      return {
+        ok: false,
+        loopPrevented: true,
+        error: `Se pausó la instalación automática para evitar un bucle: ya se intentó instalar v${targetVersion || prevState.version} y el equipo sigue reportando v${currentVersion}.`,
+      };
+    }
+    if (app.isPackaged && isRunningPortable && variant !== 'portable') {
+      return {
+        ok: false,
+        loopPrevented: true,
+        error:
+          'Estás usando la versión Portable (.exe), pero la actualización publicada es el instalador Setup. Sube o selecciona la versión Portable para actualizar automáticamente sin bucle.',
+      };
+    }
+  }
+
+  const updatesDir = getUpdatesDir();
+  const destPath = path.resolve(updatesDir, `upd_${expectedSha256.slice(0, 12)}_${safeName}`);
   if (!destPath.startsWith(updatesDir + path.sep)) {
     return { ok: false, error: 'Ruta de destino inválida.' };
   }
 
   updateInProgress = true;
+  let reusedCached = false;
   try {
-    sendUpdateProgress({
-      stage: 'downloading',
-      percent: 0,
-      receivedBytes: 0,
-      totalBytes: 0,
-      message: 'Iniciando descarga segura...',
-    });
+    reusedCached = await verifyLocalInstaller(destPath, expectedSha256);
 
-    const dl = await downloadFileWithSha256(url, destPath);
+    if (reusedCached) {
+      sendUpdateProgress({
+        stage: 'verifying',
+        percent: 100,
+        message: 'Instalador verificado en caché local. Preparando...',
+      });
+    } else {
+      sendUpdateProgress({
+        stage: 'downloading',
+        percent: 0,
+        receivedBytes: 0,
+        totalBytes: 0,
+        message: 'Iniciando descarga segura...',
+      });
 
-    sendUpdateProgress({
-      stage: 'verifying',
-      percent: 100,
-      receivedBytes: dl.receivedBytes,
-      totalBytes: dl.receivedBytes,
-      message: 'Verificando integridad SHA-256 y firma PE...',
-    });
+      const dl = await downloadFileWithSha256(url, destPath);
 
-    const a = Buffer.from(dl.sha256, 'hex');
-    const b = Buffer.from(expectedSha256, 'hex');
-    if (a.length !== b.length || !crypto.timingSafeEqual(a, b) || !dl.isMz) {
-      try {
-        if (fs.existsSync(destPath)) fs.unlinkSync(destPath);
-      } catch {
-        // Ignore cleanup failure
+      sendUpdateProgress({
+        stage: 'verifying',
+        percent: 100,
+        receivedBytes: dl.receivedBytes,
+        totalBytes: dl.receivedBytes,
+        message: 'Verificando integridad SHA-256 y firma PE...',
+      });
+
+      const a = Buffer.from(dl.sha256, 'hex');
+      const b = Buffer.from(expectedSha256, 'hex');
+      if (a.length !== b.length || !crypto.timingSafeEqual(a, b) || !dl.isMz) {
+        try {
+          if (fs.existsSync(destPath)) fs.unlinkSync(destPath);
+        } catch {
+          // Ignore cleanup failure
+        }
+        sendUpdateProgress({ stage: 'error', percent: 0, message: 'Verificación de integridad fallida.' });
+        return {
+          ok: false,
+          error: 'El archivo descargado no coincide con la verificación SHA-256 o no es un .exe válido. Fue descartado.',
+        };
       }
-      sendUpdateProgress({ stage: 'error', percent: 0, message: 'Verificación de integridad fallida.' });
-      return {
-        ok: false,
-        error: 'El archivo descargado no coincide con la verificación SHA-256 o no es un .exe válido. Fue descartado.',
-      };
     }
 
     if (process.platform !== 'win32' || !app.isPackaged) {
@@ -622,25 +809,32 @@ ipcMain.handle('cistek-install-update', async (_event, opts) => {
       };
     }
 
+    // Persist attempt state BEFORE spawning the installer or exiting
+    const samePrev = prevState && prevState.sha256 === expectedSha256;
+    writeUpdateState({
+      releaseId,
+      version: targetVersion || (prevState && prevState.version) || '',
+      sha256: expectedSha256,
+      appVersionBefore: currentVersion,
+      attemptedAt: Date.now(),
+      attempts: samePrev ? (prevState.attempts || 0) + 1 : 1,
+    });
+
     sendUpdateProgress({
       stage: 'installing',
       percent: 100,
       message: 'Aplicando actualización y reiniciando CISTek ERP...',
     });
 
-    isQuitting = true;
-    stopEmbeddedServer();
+    let spawnFailed = false;
+    let spawnErrorMsg = '';
+    const onSpawnError = (err) => {
+      spawnFailed = true;
+      spawnErrorMsg = err && err.message ? err.message : 'No se pudo ejecutar el instalador.';
+      appendLog(`[UPDATE SPAWN ERROR] ${spawnErrorMsg}\n`);
+    };
 
-    const portableTarget = process.env.PORTABLE_EXECUTABLE_FILE
-      ? path.resolve(process.env.PORTABLE_EXECUTABLE_FILE)
-      : '';
-
-    if (
-      portableTarget &&
-      variant === 'portable' &&
-      portableTarget.toLowerCase().endsWith('.exe') &&
-      fs.existsSync(portableTarget)
-    ) {
+    if (isRunningPortable && variant === 'portable') {
       const child = spawn(
         'powershell.exe',
         ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-Command', PORTABLE_SWAP_PS1],
@@ -657,6 +851,7 @@ ipcMain.handle('cistek-install-update', async (_event, opts) => {
           },
         }
       );
+      child.once('error', onSpawnError);
       child.unref();
     } else {
       const args = silent ? ['/S', '--force-run'] : [];
@@ -666,19 +861,28 @@ ipcMain.handle('cistek-install-update', async (_event, opts) => {
         windowsHide: silent,
         shell: false,
       });
+      child.once('error', onSpawnError);
       child.unref();
     }
 
     setTimeout(() => {
+      if (spawnFailed) {
+        sendUpdateProgress({ stage: 'error', percent: 0, message: spawnErrorMsg });
+        return;
+      }
+      isQuitting = true;
+      stopEmbeddedServer();
       app.exit(0);
-    }, 600);
+    }, 650);
 
     return { ok: true, installing: true };
   } catch (err) {
-    try {
-      if (fs.existsSync(destPath)) fs.unlinkSync(destPath);
-    } catch {
-      // Ignore cleanup failure
+    if (!reusedCached) {
+      try {
+        if (fs.existsSync(destPath)) fs.unlinkSync(destPath);
+      } catch {
+        // Ignore cleanup failure
+      }
     }
     const msg = err && err.message ? err.message : 'Error al instalar la actualización.';
     appendLog(`[UPDATE ERROR] ${msg}\n`);
@@ -937,6 +1141,7 @@ async function createWindow() {
 
 app.whenReady().then(() => {
   if (!gotTheLock) return;
+  cleanupUpdateArtifactsOnBoot();
   void createWindow();
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {

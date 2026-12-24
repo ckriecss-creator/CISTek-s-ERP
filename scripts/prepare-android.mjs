@@ -317,6 +317,24 @@ public class CistekUpdaterPlugin extends Plugin {
         return out;
     }
 
+    private static boolean verifyFileSha256(File file, String expectedHex) {
+        if (file == null || !file.exists() || file.length() < 1024) return false;
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            byte[] buf = new byte[32768];
+            try (InputStream in = new java.io.FileInputStream(file)) {
+                int n;
+                while ((n = in.read(buf)) != -1) {
+                    digest.update(buf, 0, n);
+                }
+            }
+            byte[] expected = hexToBytes(expectedHex);
+            return expected != null && MessageDigest.isEqual(digest.digest(), expected);
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     @PluginMethod
     public void downloadAndInstall(PluginCall call) {
         if (busy) {
@@ -326,6 +344,7 @@ public class CistekUpdaterPlugin extends Plugin {
         final String rawUrl = call.getString("url", "");
         final String expectedHex = call.getString("sha256", "").trim().toLowerCase(Locale.ROOT);
         final String rawFileName = call.getString("fileName", "CISTek-ERP-update.apk");
+        final boolean allowDowngrade = Boolean.TRUE.equals(call.getBoolean("allowDowngrade", false));
 
         if (expectedHex.length() != 64 || hexToBytes(expectedHex) == null) {
             call.reject("Falta la huella SHA-256 válida del APK.");
@@ -358,6 +377,7 @@ public class CistekUpdaterPlugin extends Plugin {
         busy = true;
         executor.execute(() -> {
             File apkFile = null;
+            boolean reusedCached = false;
             HttpURLConnection conn = null;
             try {
                 Context ctx = getContext();
@@ -365,86 +385,132 @@ public class CistekUpdaterPlugin extends Plugin {
                 if (!updatesDir.exists() && !updatesDir.mkdirs()) {
                     throw new Exception("No se pudo crear la carpeta temporal de actualizaciones.");
                 }
-                apkFile = new File(updatesDir, "upd_" + System.currentTimeMillis() + "_" + safeFileName);
+                final String targetFileName = "upd_" + expectedHex.substring(0, 12) + "_" + safeFileName;
+                File[] existingFiles = updatesDir.listFiles();
+                if (existingFiles != null) {
+                    for (File old : existingFiles) {
+                        if (!old.getName().equals(targetFileName)) {
+                            old.delete();
+                        }
+                    }
+                }
+                apkFile = new File(updatesDir, targetFileName);
                 String canonicalDir = updatesDir.getCanonicalPath() + File.separator;
                 if (!apkFile.getCanonicalPath().startsWith(canonicalDir)) {
                     throw new Exception("Ruta de archivo inválida.");
                 }
 
-                emitProgress("downloading", 0, 0, 0, "Descargando APK verificado...");
+                reusedCached = verifyFileSha256(apkFile, expectedHex);
+                long received = apkFile.exists() ? apkFile.length() : 0;
 
-                URL current = targetUrl;
-                int status = 0;
-                for (int r = 0; r < 5; r++) {
-                    conn = (HttpURLConnection) current.openConnection();
-                    conn.setInstanceFollowRedirects(false);
-                    conn.setConnectTimeout(20000);
-                    conn.setReadTimeout(60000);
-                    conn.setRequestProperty("Accept", "application/vnd.android.package-archive");
-                    conn.setRequestProperty("User-Agent", "CISTek-ERP-Android-Updater");
-                    String reqHost = current.getHost() != null ? current.getHost().toLowerCase(Locale.ROOT) : "";
-                    if (reqHost.endsWith(".ngrok-free.dev")
-                        || reqHost.endsWith(".ngrok-free.app")
-                        || reqHost.endsWith(".ngrok.dev")
-                        || reqHost.endsWith(".ngrok.app")
-                        || reqHost.endsWith(".ngrok.io")) {
-                        conn.setRequestProperty("ngrok-skip-browser-warning", "true");
-                    }
-                    status = conn.getResponseCode();
-                    if (status >= 300 && status < 400) {
-                        String loc = conn.getHeaderField("Location");
-                        conn.disconnect();
-                        if (loc == null || loc.isEmpty()) break;
-                        current = new URL(current, loc);
-                        String p = current.getProtocol().toLowerCase(Locale.ROOT);
-                        String rh = current.getHost().toLowerCase(Locale.ROOT);
-                        if ((!"http".equals(p) && !"https".equals(p))
-                            || rh.startsWith("169.254.")
-                            || "metadata.google.internal".equals(rh)) {
-                            throw new Exception("Redirección no permitida.");
+                if (reusedCached) {
+                    emitProgress("verifying", 100, received, received, "APK verificado en caché local...");
+                } else {
+                    emitProgress("downloading", 0, 0, 0, "Descargando APK verificado...");
+
+                    URL current = targetUrl;
+                    int status = 0;
+                    for (int r = 0; r < 5; r++) {
+                        conn = (HttpURLConnection) current.openConnection();
+                        conn.setInstanceFollowRedirects(false);
+                        conn.setConnectTimeout(20000);
+                        conn.setReadTimeout(60000);
+                        conn.setRequestProperty("Accept", "application/vnd.android.package-archive");
+                        conn.setRequestProperty("User-Agent", "CISTek-ERP-Android-Updater");
+                        String reqHost = current.getHost() != null ? current.getHost().toLowerCase(Locale.ROOT) : "";
+                        if (reqHost.endsWith(".ngrok-free.dev")
+                            || reqHost.endsWith(".ngrok-free.app")
+                            || reqHost.endsWith(".ngrok.dev")
+                            || reqHost.endsWith(".ngrok.app")
+                            || reqHost.endsWith(".ngrok.io")) {
+                            conn.setRequestProperty("ngrok-skip-browser-warning", "true");
                         }
-                        continue;
-                    }
-                    break;
-                }
-                if (conn == null || status != 200) {
-                    throw new Exception("El servidor respondió con estado HTTP " + status);
-                }
-
-                long total = conn.getContentLengthLong();
-                if (total > MAX_APK_BYTES) {
-                    throw new Exception("El archivo APK excede el tamaño máximo permitido.");
-                }
-
-                MessageDigest digest = MessageDigest.getInstance("SHA-256");
-                long received = 0;
-                long lastEmit = 0;
-                byte[] buffer = new byte[32768];
-                try (InputStream in = conn.getInputStream();
-                     FileOutputStream out = new FileOutputStream(apkFile)) {
-                    int n;
-                    while ((n = in.read(buffer)) != -1) {
-                        received += n;
-                        if (received > MAX_APK_BYTES) {
-                            throw new Exception("La descarga superó el tamaño máximo permitido.");
+                        status = conn.getResponseCode();
+                        if (status >= 300 && status < 400) {
+                            String loc = conn.getHeaderField("Location");
+                            conn.disconnect();
+                            if (loc == null || loc.isEmpty()) break;
+                            current = new URL(current, loc);
+                            String p = current.getProtocol().toLowerCase(Locale.ROOT);
+                            String rh = current.getHost().toLowerCase(Locale.ROOT);
+                            if ((!"http".equals(p) && !"https".equals(p))
+                                || rh.startsWith("169.254.")
+                                || "metadata.google.internal".equals(rh)) {
+                                throw new Exception("Redirección no permitida.");
+                            }
+                            continue;
                         }
-                        digest.update(buffer, 0, n);
-                        out.write(buffer, 0, n);
-                        long now = System.currentTimeMillis();
-                        if (now - lastEmit >= 200 || (total > 0 && received == total)) {
-                            lastEmit = now;
-                            int pct = total > 0 ? (int) Math.min(100, (received * 100) / total) : 0;
-                            emitProgress("downloading", pct, received, Math.max(total, 0),
-                                "Descargando actualización... " + pct + "%");
+                        break;
+                    }
+                    if (conn == null || status != 200) {
+                        throw new Exception("El servidor respondió con estado HTTP " + status);
+                    }
+
+                    long total = conn.getContentLengthLong();
+                    if (total > MAX_APK_BYTES) {
+                        throw new Exception("El archivo APK excede el tamaño máximo permitido.");
+                    }
+
+                    MessageDigest digest = MessageDigest.getInstance("SHA-256");
+                    received = 0;
+                    long lastEmit = 0;
+                    byte[] buffer = new byte[32768];
+                    try (InputStream in = conn.getInputStream();
+                         FileOutputStream out = new FileOutputStream(apkFile)) {
+                        int n;
+                        while ((n = in.read(buffer)) != -1) {
+                            received += n;
+                            if (received > MAX_APK_BYTES) {
+                                throw new Exception("La descarga superó el tamaño máximo permitido.");
+                            }
+                            digest.update(buffer, 0, n);
+                            out.write(buffer, 0, n);
+                            long now = System.currentTimeMillis();
+                            if (now - lastEmit >= 200 || (total > 0 && received == total)) {
+                                lastEmit = now;
+                                int pct = total > 0 ? (int) Math.min(100, (received * 100) / total) : 0;
+                                emitProgress("downloading", pct, received, Math.max(total, 0),
+                                    "Descargando actualización... " + pct + "%");
+                            }
                         }
+                    }
+
+                    emitProgress("verifying", 100, received, received, "Verificando integridad SHA-256...");
+                    byte[] actual = digest.digest();
+                    byte[] expected = hexToBytes(expectedHex);
+                    if (expected == null || !MessageDigest.isEqual(actual, expected)) {
+                        throw new Exception("La verificación SHA-256 falló. El APK fue descartado.");
                     }
                 }
 
-                emitProgress("verifying", 100, received, received, "Verificando integridad SHA-256...");
-                byte[] actual = digest.digest();
-                byte[] expected = hexToBytes(expectedHex);
-                if (expected == null || !MessageDigest.isEqual(actual, expected)) {
-                    throw new Exception("La verificación SHA-256 falló. El APK fue descartado.");
+                // Guard against opening an APK with the same or lower versionCode than currently installed
+                if (!allowDowngrade) {
+                    try {
+                        PackageManager pm = ctx.getPackageManager();
+                        PackageInfo installedInfo = pm.getPackageInfo(ctx.getPackageName(), 0);
+                        PackageInfo archiveInfo = pm.getPackageArchiveInfo(apkFile.getAbsolutePath(), 0);
+                        if (archiveInfo != null && ctx.getPackageName().equals(archiveInfo.packageName)) {
+                            long installedCode = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+                                ? installedInfo.getLongVersionCode()
+                                : installedInfo.versionCode;
+                            long archiveCode = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+                                ? archiveInfo.getLongVersionCode()
+                                : archiveInfo.versionCode;
+                            if (archiveCode <= installedCode) {
+                                JSObject ret = new JSObject();
+                                ret.put("ok", false);
+                                ret.put("loopPrevented", true);
+                                ret.put("error",
+                                    "El APK descargado tiene la misma o menor compilación (código "
+                                    + archiveCode + " vs " + installedCode
+                                    + "). Se pausó para evitar un bucle de instalación.");
+                                call.resolve(ret);
+                                return;
+                            }
+                        }
+                    } catch (Exception ignored) {
+                        // Continue if Android cannot inspect archive metadata
+                    }
                 }
 
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
@@ -481,7 +547,7 @@ public class CistekUpdaterPlugin extends Plugin {
                 ret.put("installing", true);
                 call.resolve(ret);
             } catch (Exception e) {
-                if (apkFile != null && apkFile.exists()) {
+                if (!reusedCached && apkFile != null && apkFile.exists()) {
                     apkFile.delete();
                 }
                 String msg = e.getMessage() != null ? e.getMessage() : "Error al actualizar.";

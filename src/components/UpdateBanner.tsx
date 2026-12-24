@@ -12,9 +12,15 @@ import {
 } from 'lucide-react';
 import {
   applyClientUpdate,
+  clearUpdateGuardForRelease,
   compareVersions,
   formatBytes,
   getClientRuntimeInfo,
+  getUpdateLoopStatus,
+  isReleaseSkipped,
+  pruneCompletedUpdateGuards,
+  recordUpdateAttempt,
+  skipReleaseVersion,
 } from '../lib/updater';
 import type {
   ClientRuntimeInfo,
@@ -33,23 +39,31 @@ const AUTO_COUNTDOWN_SEC = 10;
 export const UpdateBanner: React.FC<UpdateBannerProps> = ({ latestData }) => {
   const [runtime, setRuntime] = useState<ClientRuntimeInfo | null>(null);
   const [dismissedId, setDismissedId] = useState<string | null>(null);
+  const [skippedTick, setSkippedTick] = useState(0);
   const [applying, setApplying] = useState(false);
   const [progress, setProgress] = useState<UpdateProgressEvent | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [loopNotice, setLoopNotice] = useState<string | null>(null);
   const [countdown, setCountdown] = useState<number | null>(null);
   const [autoCancelledId, setAutoCancelledId] = useState<string | null>(null);
 
   const initialWebReleaseIdRef = useRef<string | null | undefined>(undefined);
   const autoTriggeredRef = useRef<string | null>(null);
+  const applyingTimeoutRef = useRef<number | null>(null);
 
   useEffect(() => {
     let active = true;
     void getClientRuntimeInfo().then((info) => {
-      if (active) setRuntime(info);
+      if (!active) return;
+      pruneCompletedUpdateGuards(info);
+      setRuntime(info);
     });
     return () => {
       active = false;
+      if (applyingTimeoutRef.current !== null) {
+        window.clearTimeout(applyingTimeoutRef.current);
+      }
     };
   }, []);
 
@@ -110,8 +124,24 @@ export const UpdateBanner: React.FC<UpdateBannerProps> = ({ latestData }) => {
     return null;
   }, [latestData, runtime]);
 
+  const loopStatus = React.useMemo(() => {
+    if (!candidate || !runtime) return { blocked: false, record: null, reason: '' };
+    return getUpdateLoopStatus(candidate, runtime);
+    // skippedTick ensures re-evaluation when user clicks Reintentar / Omitir
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [candidate, runtime, skippedTick]);
+
+  const isSkipped = React.useMemo(() => {
+    if (!candidate) return false;
+    return isReleaseSkipped(candidate.id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [candidate, skippedTick]);
+
+  const effectiveLoopNotice = loopNotice || (loopStatus.blocked ? loopStatus.reason : null);
+
   const shouldAutoApply = React.useMemo(() => {
     if (!candidate || !latestData || !runtime) return false;
+    if (loopStatus.blocked || isSkipped) return false;
     if (autoCancelledId === candidate.id) return false;
     if (dismissedId === candidate.id && !candidate.mandatory) return false;
     if (runtime.platform === 'windows') {
@@ -124,39 +154,119 @@ export const UpdateBanner: React.FC<UpdateBannerProps> = ({ latestData }) => {
       return Boolean(latestData.settings?.autoReloadWeb);
     }
     return false;
-  }, [candidate, latestData, runtime, autoCancelledId, dismissedId]);
+  }, [candidate, latestData, runtime, loopStatus.blocked, isSkipped, autoCancelledId, dismissedId]);
 
-  const handleApply = useCallback(async () => {
-    if (!candidate || !runtime || applying) return;
-    setApplying(true);
-    setCountdown(null);
+  const handleApply = useCallback(
+    async (isManual = false) => {
+      if (!candidate || !runtime || applying) return;
+
+      if (!isManual) {
+        const check = getUpdateLoopStatus(candidate, runtime);
+        if (check.blocked) {
+          setCountdown(null);
+          setLoopNotice(check.reason);
+          setAutoCancelledId(candidate.id);
+          return;
+        }
+      }
+
+      if (applyingTimeoutRef.current !== null) {
+        window.clearTimeout(applyingTimeoutRef.current);
+        applyingTimeoutRef.current = null;
+      }
+
+      // Persist the attempt BEFORE invoking native installer or reload so a restart
+      // into the same version is always caught and never auto-loops.
+      recordUpdateAttempt(candidate, runtime);
+      setApplying(true);
+      setCountdown(null);
+      setErrorMsg(null);
+      setStatusMsg(null);
+      if (isManual) setLoopNotice(null);
+
+      try {
+        const res = await applyClientUpdate(
+          candidate,
+          runtime,
+          (ev) => {
+            setProgress(ev);
+          },
+          true,
+          {
+            isManual,
+            allowDowngrade: Boolean(latestData?.settings?.allowDowngrade),
+          }
+        );
+
+        if (res.loopPrevented) {
+          setLoopNotice(
+            res.error ||
+              `Se pausó la instalación automática para evitar un bucle en v${candidate.version}.`
+          );
+          setAutoCancelledId(candidate.id);
+          setSkippedTick((n) => n + 1);
+          setApplying(false);
+          return;
+        }
+
+        if (!res.ok) {
+          setErrorMsg(res.error || 'No se pudo completar la actualización.');
+          setSkippedTick((n) => n + 1);
+          setApplying(false);
+          return;
+        }
+
+        if (res.needsPermission) {
+          setStatusMsg(
+            'Habilita "Permitir desde esta fuente" en Android y vuelve a tocar "Actualizar ahora".'
+          );
+          setSkippedTick((n) => n + 1);
+          setApplying(false);
+          return;
+        }
+
+        if (runtime.platform === 'android' && res.installing) {
+          setStatusMsg(
+            'Se abrió el instalador de Android. Si cancelas la instalación, no volverá a abrirse solo al reiniciar.'
+          );
+          setSkippedTick((n) => n + 1);
+          setApplying(false);
+          return;
+        }
+
+        if (res.devMode || res.message) {
+          setStatusMsg(res.message || 'Actualización lista.');
+          setSkippedTick((n) => n + 1);
+          setApplying(false);
+          return;
+        }
+
+        // Safety fallback: if Windows installer was launched but process didn't exit,
+        // unfreeze the UI instead of spinning forever.
+        if (runtime.platform === 'windows' && res.installing) {
+          applyingTimeoutRef.current = window.setTimeout(() => {
+            setApplying(false);
+            setSkippedTick((n) => n + 1);
+            setLoopNotice(
+              `Si la instalación de v${candidate.version} fue cancelada o falló, no se volverá a iniciar automáticamente al reiniciar.`
+            );
+          }, 20000);
+        }
+      } catch (err) {
+        setErrorMsg((err as Error).message || 'Error al aplicar la actualización.');
+        setSkippedTick((n) => n + 1);
+        setApplying(false);
+      }
+    },
+    [candidate, runtime, applying, latestData?.settings?.allowDowngrade]
+  );
+
+  // Reset transient messages when a different release arrives
+  useEffect(() => {
     setErrorMsg(null);
     setStatusMsg(null);
-    try {
-      const res = await applyClientUpdate(candidate, runtime, (ev) => {
-        setProgress(ev);
-      });
-      if (!res.ok) {
-        setErrorMsg(res.error || 'No se pudo completar la actualización.');
-        setApplying(false);
-        return;
-      }
-      if (res.needsPermission) {
-        setStatusMsg(
-          'Habilita "Permitir desde esta fuente" en Android y vuelve a tocar "Actualizar ahora".'
-        );
-        setApplying(false);
-        return;
-      }
-      if (res.devMode || res.message) {
-        setStatusMsg(res.message || 'Actualización lista.');
-        setApplying(false);
-      }
-    } catch (err) {
-      setErrorMsg((err as Error).message || 'Error al aplicar la actualización.');
-      setApplying(false);
-    }
-  }, [candidate, runtime, applying]);
+    setLoopNotice(null);
+  }, [candidate?.id]);
 
   // Countdown timer when auto-update is enabled
   useEffect(() => {
@@ -172,7 +282,7 @@ export const UpdateBanner: React.FC<UpdateBannerProps> = ({ latestData }) => {
         if (prev <= 1) {
           window.clearInterval(interval);
           autoTriggeredRef.current = candidate.id;
-          void handleApply();
+          void handleApply(false);
           return 0;
         }
         return prev - 1;
@@ -181,8 +291,29 @@ export const UpdateBanner: React.FC<UpdateBannerProps> = ({ latestData }) => {
     return () => window.clearInterval(interval);
   }, [candidate, shouldAutoApply, applying, errorMsg, handleApply]);
 
+  const handleSkipRelease = () => {
+    if (!candidate) return;
+    skipReleaseVersion(candidate.id, candidate.version);
+    setAutoCancelledId(candidate.id);
+    setDismissedId(candidate.id);
+    setCountdown(null);
+    setSkippedTick((n) => n + 1);
+  };
+
+  const handleManualRetry = () => {
+    if (!candidate) return;
+    clearUpdateGuardForRelease(candidate.id);
+    setErrorMsg(null);
+    setLoopNotice(null);
+    setProgress(null);
+    void handleApply(true);
+  };
+
   if (!candidate || !runtime) return null;
+  if (isSkipped && !applying) return null;
   if (!candidate.mandatory && dismissedId === candidate.id && !applying) return null;
+
+  const canDismiss = !candidate.mandatory || Boolean(effectiveLoopNotice);
 
   const PlatformIcon =
     candidate.platform === 'windows'
@@ -208,13 +339,19 @@ export const UpdateBanner: React.FC<UpdateBannerProps> = ({ latestData }) => {
       }
     >
       <div
-        className={`w-full rounded-2xl border border-blue-500/40 bg-white p-4 shadow-xl dark:border-blue-500/40 dark:bg-slate-900 ${
-          candidate.mandatory ? 'max-w-lg p-6' : ''
-        }`}
+        className={`w-full rounded-2xl border bg-white p-4 shadow-xl dark:bg-slate-900 ${
+          effectiveLoopNotice
+            ? 'border-amber-500/50 dark:border-amber-500/50'
+            : 'border-blue-500/40 dark:border-blue-500/40'
+        } ${candidate.mandatory ? 'max-w-lg p-6' : ''}`}
       >
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex min-w-0 items-start gap-3">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-600 text-white">
+            <div
+              className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-white ${
+                effectiveLoopNotice ? 'bg-amber-500' : 'bg-blue-600'
+              }`}
+            >
               <PlatformIcon className="h-5 w-5" />
             </div>
             <div className="min-w-0">
@@ -246,7 +383,7 @@ export const UpdateBanner: React.FC<UpdateBannerProps> = ({ latestData }) => {
                   {candidate.notes}
                 </p>
               )}
-              {countdown !== null && countdown > 0 && !applying && (
+              {countdown !== null && countdown > 0 && !applying && !effectiveLoopNotice && (
                 <p className="mt-1.5 text-xs font-semibold text-blue-600 tabular-nums dark:text-blue-400">
                   Actualizando automáticamente en {countdown}s...
                 </p>
@@ -270,7 +407,7 @@ export const UpdateBanner: React.FC<UpdateBannerProps> = ({ latestData }) => {
             <button
               type="button"
               disabled={applying}
-              onClick={() => void handleApply()}
+              onClick={() => (effectiveLoopNotice ? handleManualRetry() : void handleApply(true))}
               className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-blue-600 px-4 text-xs font-bold text-white hover:bg-blue-700 disabled:opacity-60"
             >
               {applying ? (
@@ -281,12 +418,14 @@ export const UpdateBanner: React.FC<UpdateBannerProps> = ({ latestData }) => {
               <span>
                 {applying
                   ? 'Actualizando...'
+                  : effectiveLoopNotice
+                  ? 'Reintentar manualmente'
                   : candidate.platform === 'web'
                   ? 'Recargar ahora'
                   : 'Actualizar ahora'}
               </span>
             </button>
-            {!candidate.mandatory && !applying && (
+            {canDismiss && !applying && (
               <button
                 type="button"
                 aria-label="Posponer actualización"
@@ -314,6 +453,22 @@ export const UpdateBanner: React.FC<UpdateBannerProps> = ({ latestData }) => {
           </div>
         )}
 
+        {effectiveLoopNotice && !applying && !errorMsg && (
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2.5 text-xs font-medium text-amber-800 dark:text-amber-200">
+            <div className="flex min-w-0 items-start gap-2">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+              <span>{effectiveLoopNotice}</span>
+            </div>
+            <button
+              type="button"
+              onClick={handleSkipRelease}
+              className="shrink-0 rounded-lg border border-amber-500/40 bg-white px-2.5 py-1 text-[11px] font-bold text-amber-800 hover:bg-amber-50 dark:bg-slate-900 dark:text-amber-200 dark:hover:bg-slate-800"
+            >
+              Omitir esta versión
+            </button>
+          </div>
+        )}
+
         {statusMsg && !errorMsg && (
           <div className="mt-3 flex items-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs font-medium text-emerald-700 dark:text-emerald-300">
             <CheckCircle2 className="h-4 w-4 shrink-0" />
@@ -322,22 +477,27 @@ export const UpdateBanner: React.FC<UpdateBannerProps> = ({ latestData }) => {
         )}
 
         {errorMsg && (
-          <div className="mt-3 flex items-center justify-between gap-2 rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs font-medium text-red-700 dark:text-red-300">
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs font-medium text-red-700 dark:text-red-300">
             <div className="flex items-center gap-2">
               <AlertTriangle className="h-4 w-4 shrink-0" />
               <span>{errorMsg}</span>
             </div>
-            <button
-              type="button"
-              onClick={() => {
-                setErrorMsg(null);
-                setProgress(null);
-                void handleApply();
-              }}
-              className="shrink-0 rounded-lg bg-red-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-red-700"
-            >
-              Reintentar
-            </button>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={handleSkipRelease}
+                className="shrink-0 rounded-lg border border-red-500/30 bg-white px-2.5 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-50 dark:bg-slate-900 dark:text-red-300 dark:hover:bg-slate-800"
+              >
+                Omitir
+              </button>
+              <button
+                type="button"
+                onClick={handleManualRetry}
+                className="shrink-0 rounded-lg bg-red-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-red-700"
+              >
+                Reintentar
+              </button>
+            </div>
           </div>
         )}
       </div>
