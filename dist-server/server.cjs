@@ -116679,7 +116679,10 @@ app.post("/api/pos/sales", requireUserAuth, (req, res) => {
     comentario: body.comentario || "",
     productos: body.productos,
     total: Number(body.total || 0),
-    registrado_por: username
+    registrado_por: username,
+    ...body.caja_id ? { caja_id: String(body.caja_id).slice(0, 64) } : {},
+    ...body.caja_nombre ? { caja_nombre: String(body.caja_nombre).slice(0, 80) } : {},
+    ...body.ruta_id ? { ruta_id: String(body.ruta_id).slice(0, 64) } : {}
   };
   ventas.push(sale);
   saveJson(ventasPath, ventas);
@@ -117019,7 +117022,7 @@ app.post("/api/pos/purchases", requireUserAuth, (req, res) => {
 app.post("/api/pos/cash", requireUserAuth, (req, res) => {
   const companyId = req.auth.companyId;
   const username = req.auth.username;
-  const { tipo, monto, concepto, metodo_pago, clientTxId, corte_detalle } = req.body;
+  const { tipo, monto, concepto, metodo_pago, clientTxId, corte_detalle, caja_id, caja_nombre } = req.body;
   if (!tipo || monto === void 0 || !concepto?.trim()) {
     res.status(400).json({ error: "Datos de caja incompletos" });
     return;
@@ -117039,7 +117042,9 @@ app.post("/api/pos/cash", requireUserAuth, (req, res) => {
     concepto: concepto.trim(),
     metodo_pago: metodo_pago || "Efectivo",
     usuario: username,
-    ...tipo === "Corte" && corte_detalle ? { corte_detalle } : {}
+    ...tipo === "Corte" && corte_detalle ? { corte_detalle } : {},
+    ...caja_id ? { caja_id: String(caja_id).slice(0, 64) } : {},
+    ...caja_nombre ? { caja_nombre: String(caja_nombre).slice(0, 80) } : {}
   };
   caja.push(entry);
   saveJson(p, caja);
@@ -117215,6 +117220,480 @@ app.post("/api/pos/catalog-config", requireUserAuth, (req, res) => {
   const audit = appendAudit(companyId, username, "Config POS Cat\xE1logo", `${cfg.priceTiers.length} precios \xB7 IVA ${cfg.ivaDefault}%`);
   broadcastToCompany(companyId, "actualizar_auditoria", audit);
   res.json(cfg);
+});
+var VALID_POS_LAYOUTS = /* @__PURE__ */ new Set([
+  "clasico",
+  "invertido",
+  "supermercado",
+  "tactil_pro",
+  "compacto_lista",
+  "ejecutivo_kpi",
+  "boutique_visual",
+  "terminal_oscuro",
+  "flujo_horizontal",
+  "express_mostrador"
+]);
+function buildDefaultPosSettings(companyName, companyEmail = "") {
+  return {
+    dashboardLayout: "clasico",
+    registers: [
+      { id: "caja_1", numero: "1", nombre: "Caja Principal", sucursal: "Matriz", activa: true }
+    ],
+    branches: [
+      { id: "bodega_matriz", nombre: "Matriz / Bodega Principal", direccion: "", telefono: "", esPrincipal: true }
+    ],
+    ticketFormat: {
+      encabezado: companyName || "Mi Empresa",
+      piePagina: "Gracias Por Su Preferencia",
+      paginaWeb: "",
+      telefonoEmpresa: "",
+      direccionEmpresa: "",
+      saludoDigital: "\xA1Hola! Te compartimos tu comprobante de compra. Gracias por tu preferencia.",
+      mostrarAlmacen: false,
+      mostrarLogotipo: true,
+      mostrarTelefono: true,
+      mostrarUsuario: false,
+      mostrarVendedor: false,
+      mostrarLeyendaImpuestos: true,
+      mostrarDescuento: true,
+      mostrarTipoCambio: false,
+      mostrarCodigoQR: true,
+      mostrarComentario: true,
+      mostrarCodigoDocumento: false,
+      mostrarDomicilioCliente: true,
+      mostrarClaveProducto: false,
+      mostrarComentarioProducto: true,
+      desglosarPaquetes: false,
+      desglosarLotes: false
+    },
+    digitalDispatch: {
+      evitarImpresionAutomatica: false,
+      whatsappEnabled: true,
+      whatsappPhone: "",
+      whatsappLinked: false,
+      whatsappTemplate: "\xA1Hola {cliente}! Gracias por comprar en {empresa}. Tu {documento} #{folio} por ${total} MXN est\xE1 listo. {saludo}",
+      gmailEnabled: true,
+      gmailAddress: companyEmail,
+      gmailSubjectTemplate: "{documento} #{folio} \u2014 {empresa}",
+      gmailTemplate: "Hola {cliente},\n\nAdjuntamos el detalle de tu {documento} #{folio} realizado en {empresa} por un total de ${total} MXN.\n\n{saludo}"
+    }
+  };
+}
+app.get("/api/pos/settings", requireUserAuth, (req, res) => {
+  const companyId = req.auth.companyId;
+  const comp = loadCompanies().find((c) => c.id === companyId);
+  const defaults = buildDefaultPosSettings(comp?.nombre || "Mi Empresa", comp?.correo || "");
+  const p = getCompanyFile(companyId, "config/pos_settings.json");
+  const stored = loadJson(p, {});
+  const merged = {
+    dashboardLayout: VALID_POS_LAYOUTS.has(stored.dashboardLayout) ? stored.dashboardLayout : defaults.dashboardLayout,
+    registers: Array.isArray(stored.registers) && stored.registers.length > 0 ? stored.registers : defaults.registers,
+    branches: Array.isArray(stored.branches) && stored.branches.length > 0 ? stored.branches : defaults.branches,
+    ticketFormat: { ...defaults.ticketFormat, ...stored.ticketFormat || {} },
+    digitalDispatch: { ...defaults.digitalDispatch, ...stored.digitalDispatch || {} }
+  };
+  res.json(merged);
+});
+app.post("/api/pos/settings", requireUserAuth, (req, res) => {
+  const companyId = req.auth.companyId;
+  const username = req.auth.username;
+  const actor = findUserByIdentifier(companyId, username);
+  const isAdm = actor?.role === "admin" || actor?.role === "creador";
+  const canCfg = isAdm || Boolean(actor?.modulos?.inventario_compras) || Boolean(actor?.modulos?.configuracion);
+  if (!canCfg) {
+    res.status(403).json({ error: "No tienes permiso para modificar la configuraci\xF3n de Punto de Venta" });
+    return;
+  }
+  const comp = loadCompanies().find((c) => c.id === companyId);
+  const defaults = buildDefaultPosSettings(comp?.nombre || "Mi Empresa", comp?.correo || "");
+  const p = getCompanyFile(companyId, "config/pos_settings.json");
+  const prev = loadJson(p, {});
+  const body = req.body || {};
+  const nextLayout = VALID_POS_LAYOUTS.has(body.dashboardLayout) ? body.dashboardLayout : VALID_POS_LAYOUTS.has(prev.dashboardLayout) ? prev.dashboardLayout : defaults.dashboardLayout;
+  const registers = Array.isArray(body.registers) ? body.registers.filter((r2) => r2 && (r2.nombre || r2.numero)).slice(0, 50).map((r2, i2) => ({
+    id: String(r2.id || `caja_${Date.now()}_${i2}`).slice(0, 64),
+    numero: String(r2.numero || i2 + 1).trim().slice(0, 16),
+    nombre: String(r2.nombre || `Caja ${i2 + 1}`).trim().slice(0, 60),
+    sucursal: String(r2.sucursal || "Matriz").trim().slice(0, 60),
+    activa: r2.activa !== false
+  })) : Array.isArray(prev.registers) && prev.registers.length > 0 ? prev.registers : defaults.registers;
+  const branches = Array.isArray(body.branches) ? body.branches.filter((b) => b && b.nombre).slice(0, 40).map((b, i2) => ({
+    id: String(b.id || `bodega_${Date.now()}_${i2}`).slice(0, 64),
+    nombre: String(b.nombre || "").trim().slice(0, 80),
+    direccion: String(b.direccion || "").trim().slice(0, 200),
+    telefono: String(b.telefono || "").trim().slice(0, 40),
+    esPrincipal: Boolean(b.esPrincipal)
+  })) : Array.isArray(prev.branches) && prev.branches.length > 0 ? prev.branches : defaults.branches;
+  const ticketFormat = {
+    ...defaults.ticketFormat,
+    ...prev.ticketFormat || {},
+    ...body.ticketFormat || {}
+  };
+  ticketFormat.encabezado = String(ticketFormat.encabezado || "").slice(0, 120);
+  ticketFormat.piePagina = String(ticketFormat.piePagina || "").slice(0, 200);
+  ticketFormat.paginaWeb = String(ticketFormat.paginaWeb || "").slice(0, 160);
+  ticketFormat.telefonoEmpresa = String(ticketFormat.telefonoEmpresa || "").slice(0, 40);
+  ticketFormat.direccionEmpresa = String(ticketFormat.direccionEmpresa || "").slice(0, 200);
+  ticketFormat.saludoDigital = String(ticketFormat.saludoDigital || "").slice(0, 300);
+  const digitalDispatch = {
+    ...defaults.digitalDispatch,
+    ...prev.digitalDispatch || {},
+    ...body.digitalDispatch || {}
+  };
+  digitalDispatch.whatsappPhone = String(digitalDispatch.whatsappPhone || "").replace(/[^\d+]/g, "").slice(0, 20);
+  digitalDispatch.gmailAddress = String(digitalDispatch.gmailAddress || "").trim().slice(0, 120);
+  digitalDispatch.whatsappTemplate = String(digitalDispatch.whatsappTemplate || "").slice(0, 600);
+  digitalDispatch.gmailSubjectTemplate = String(digitalDispatch.gmailSubjectTemplate || "").slice(0, 160);
+  digitalDispatch.gmailTemplate = String(digitalDispatch.gmailTemplate || "").slice(0, 1e3);
+  const merged = {
+    dashboardLayout: nextLayout,
+    registers: registers.length > 0 ? registers : defaults.registers,
+    branches: branches.length > 0 ? branches : defaults.branches,
+    ticketFormat,
+    digitalDispatch
+  };
+  saveJson(p, merged);
+  broadcastToCompany(companyId, "actualizar_pos_settings", merged);
+  const audit = appendAudit(companyId, username, "Configuraci\xF3n POS", `Dise\xF1o: ${nextLayout} \xB7 Cajas: ${merged.registers.length} \xB7 Bodegas: ${merged.branches.length}`);
+  broadcastToCompany(companyId, "actualizar_auditoria", audit);
+  res.json(merged);
+});
+app.get("/api/pos/dispatch-logs", requireUserAuth, (req, res) => {
+  const companyId = req.auth.companyId;
+  const p = getCompanyFile(companyId, "logs/envios_digitales.json");
+  res.json(loadJson(p, []).slice(-200).reverse());
+});
+app.post("/api/pos/send-receipt", requireUserAuth, (req, res) => {
+  const companyId = req.auth.companyId;
+  const username = req.auth.username;
+  const body = req.body || {};
+  if (!body.canal || !["whatsapp", "gmail"].includes(body.canal)) {
+    res.status(400).json({ error: "Canal de env\xEDo inv\xE1lido" });
+    return;
+  }
+  const p = getCompanyFile(companyId, "logs/envios_digitales.json");
+  const logs = loadJson(p, []);
+  const entry = {
+    id: `env_${Date.now()}`,
+    fecha_hora: formatDateTime12h(/* @__PURE__ */ new Date()),
+    tipo: body.tipo === "cotizacion" || body.tipo === "factura" ? body.tipo : "ticket",
+    folio: Number(body.folio || 0),
+    canal: body.canal,
+    destino: String(body.destino || "").trim().slice(0, 140),
+    cliente: String(body.cliente || "Mostrador").trim().slice(0, 100),
+    total: Number(body.total || 0),
+    enviado_por: username
+  };
+  logs.push(entry);
+  saveJson(p, logs.slice(-1e3));
+  res.json({ ok: true, entry });
+});
+app.get("/api/pos/routes", requireUserAuth, (req, res) => {
+  const companyId = req.auth.companyId;
+  const p = getCompanyFile(companyId, "logs/rutas_entregas.json");
+  res.json(loadJson(p, []).slice().reverse());
+});
+app.post("/api/pos/routes", requireUserAuth, (req, res) => {
+  const companyId = req.auth.companyId;
+  const username = req.auth.username;
+  const actor = findUserByIdentifier(companyId, username);
+  const isAdm = actor?.role === "admin" || actor?.role === "creador";
+  const canRoute = isAdm || actor?.role === "repartidor" || Boolean(actor?.modulos?.inventario_compras) || Boolean(actor?.modulos?.repartidor);
+  if (!canRoute) {
+    res.status(403).json({ error: "No tienes permiso para crear salidas de ruta o traslados" });
+    return;
+  }
+  const body = req.body || {};
+  const lines = Array.isArray(body.productos) ? body.productos.filter((l) => l && l.codigo && Number(l.cantidad_enviada) > 0) : [];
+  if (lines.length === 0) {
+    res.status(400).json({ error: "Agrega al menos un producto para dar salida a ruta" });
+    return;
+  }
+  const repartidor = String(body.repartidor || username).trim().slice(0, 80);
+  const tipo = body.tipo === "traslado_bodega" ? "traslado_bodega" : "venta_ruta";
+  if (tipo === "traslado_bodega" && !String(body.destino_bodega || "").trim()) {
+    res.status(400).json({ error: "Selecciona la bodega o sucursal destino" });
+    return;
+  }
+  const invPath = getCompanyFile(companyId, "config/inventario.json");
+  const inv = loadJson(invPath, []);
+  const cleanLines = [];
+  for (const line of lines) {
+    const qty = Number(line.cantidad_enviada || 0);
+    const prod = inv.find((item) => item.codigo === line.codigo);
+    if (prod && prod.control_inventario !== false) {
+      prod.stock = Number(((prod.stock || 0) - qty).toFixed(3));
+    }
+    cleanLines.push({
+      codigo: String(line.codigo),
+      descripcion: String(line.descripcion || prod?.descripcion || line.codigo),
+      cantidad_enviada: qty,
+      cantidad_vendida: 0,
+      cantidad_recibida: 0,
+      cantidad_devuelta: 0,
+      precio_unitario: Number(line.precio_unitario ?? prod?.precio_1 ?? 0),
+      precio_compra: Number(line.precio_compra ?? prod?.costo_neto ?? 0),
+      unidad: line.unidad || prod?.unidad || "PZA"
+    });
+  }
+  saveJson(invPath, inv);
+  const p = getCompanyFile(companyId, "logs/rutas_entregas.json");
+  const routes = loadJson(p, []);
+  const nextFolio = routes.length > 0 ? Math.max(...routes.map((r2) => Number(r2.folio || 0))) + 1 : 5001;
+  const totalCargado = cleanLines.reduce((s2, l) => s2 + l.cantidad_enviada * l.precio_unitario, 0);
+  const rec = {
+    id: `ruta_${Date.now()}`,
+    folio: nextFolio,
+    tipo,
+    estado: "En Ruta",
+    repartidor,
+    vehiculo: String(body.vehiculo || "").trim().slice(0, 60),
+    origen_bodega: String(body.origen_bodega || "Matriz / Bodega Principal").trim().slice(0, 80),
+    destino_bodega: tipo === "traslado_bodega" ? String(body.destino_bodega || "").trim().slice(0, 80) : void 0,
+    cliente_referencia: String(body.cliente_referencia || "").trim().slice(0, 100),
+    fecha_salida: formatDateTime12h(/* @__PURE__ */ new Date()),
+    comentario: String(body.comentario || "").trim().slice(0, 300),
+    productos: cleanLines,
+    total_cargado: Number(totalCargado.toFixed(2)),
+    creado_por: username
+  };
+  routes.push(rec);
+  saveJson(p, routes);
+  broadcastToCompany(companyId, "actualizar_inventario", inv);
+  broadcastToCompany(companyId, "actualizar_rutas", routes.slice().reverse());
+  const audit = appendAudit(
+    companyId,
+    username,
+    tipo === "traslado_bodega" ? "Salida Traslado Bodega" : "Salida a Ruta",
+    `Folio #${nextFolio} \xB7 Repartidor: ${repartidor} \xB7 ${cleanLines.length} art. \xB7 $${totalCargado.toFixed(2)}`
+  );
+  broadcastToCompany(companyId, "actualizar_auditoria", audit);
+  res.json(rec);
+});
+app.post("/api/pos/routes/:id/settle-sales", requireUserAuth, (req, res) => {
+  const companyId = req.auth.companyId;
+  const username = req.auth.username;
+  const routeId = req.params.id;
+  const actor = findUserByIdentifier(companyId, username);
+  const isAdm = actor?.role === "admin" || actor?.role === "creador";
+  const canSettle = isAdm || actor?.role === "repartidor" || Boolean(actor?.modulos?.ventas) || Boolean(actor?.modulos?.inventario_compras) || Boolean(actor?.modulos?.repartidor);
+  if (!canSettle) {
+    res.status(403).json({ error: "Sin permiso para liquidar rutas" });
+    return;
+  }
+  const p = getCompanyFile(companyId, "logs/rutas_entregas.json");
+  const routes = loadJson(p, []);
+  const route = routes.find((r2) => r2.id === routeId);
+  if (!route) {
+    res.status(404).json({ error: "Ruta no encontrada" });
+    return;
+  }
+  if (route.estado !== "En Ruta") {
+    res.status(400).json({ error: "Esta ruta ya fue cerrada" });
+    return;
+  }
+  const {
+    soldByCode = {},
+    cliente = route.cliente_referencia || "Ruta / Mostrador",
+    metodo_pago = "Efectivo",
+    notas_cierre = "",
+    caja_id,
+    caja_nombre
+  } = req.body || {};
+  const nowStr = formatDateTime12h(/* @__PURE__ */ new Date());
+  const invPath = getCompanyFile(companyId, "config/inventario.json");
+  const inv = loadJson(invPath, []);
+  const soldLines = [];
+  for (const line of route.productos) {
+    const rawSold = Number(soldByCode[line.codigo] ?? 0);
+    const sold = Math.max(0, Math.min(line.cantidad_enviada, rawSold));
+    const returned = Number((line.cantidad_enviada - sold).toFixed(3));
+    line.cantidad_vendida = sold;
+    line.cantidad_devuelta = returned;
+    if (sold > 0) {
+      soldLines.push({
+        codigo: line.codigo,
+        descripcion: line.descripcion,
+        cantidad: sold,
+        precio_venta: line.precio_unitario,
+        precio_compra: line.precio_compra || 0
+      });
+    }
+    if (returned > 0) {
+      const prod = inv.find((item) => item.codigo === line.codigo);
+      if (prod && prod.control_inventario !== false) {
+        prod.stock = Number(((prod.stock || 0) + returned).toFixed(3));
+      }
+    }
+  }
+  saveJson(invPath, inv);
+  const ticketsGenerados = [];
+  let totalVendido = 0;
+  let generatedSale = null;
+  if (soldLines.length > 0) {
+    totalVendido = Number(soldLines.reduce((s2, l) => s2 + l.cantidad * l.precio_venta, 0).toFixed(2));
+    const ventasPath = getCompanyFile(companyId, "logs/ventas.json");
+    const ventas = loadJson(ventasPath, []);
+    const nextSaleId = ventas.length > 0 ? Math.max(...ventas.map((v) => v.id)) + 1 : 1001;
+    generatedSale = {
+      id: nextSaleId,
+      fecha_registro: nowStr,
+      cliente: String(cliente || "Mostrador").trim(),
+      vendedor: route.repartidor,
+      metodo_pago: metodo_pago || "Efectivo",
+      referencia: `Ruta #${route.folio}`,
+      origen: "Local",
+      gastos_adicionales: [],
+      comentario: notas_cierre ? `Liquidaci\xF3n Ruta #${route.folio}: ${notas_cierre}` : `Venta en Ruta #${route.folio}`,
+      productos: soldLines,
+      total: totalVendido,
+      registrado_por: username,
+      ruta_id: route.id,
+      ...caja_id ? { caja_id: String(caja_id).slice(0, 64) } : {},
+      ...caja_nombre ? { caja_nombre: String(caja_nombre).slice(0, 80) } : {}
+    };
+    ventas.push(generatedSale);
+    saveJson(ventasPath, ventas);
+    ticketsGenerados.push(nextSaleId);
+    broadcastToCompany(companyId, "actualizar_ventas", ventas);
+    if (metodo_pago === "Cr\xE9dito") {
+      const ccPath = getCompanyFile(companyId, "logs/cuentas_clientes.json");
+      const cc = loadJson(ccPath, []);
+      cc.push({
+        id: `${Date.now()}`,
+        fecha_hora: nowStr,
+        cliente: generatedSale.cliente,
+        tipo: "Cargo",
+        monto: totalVendido,
+        concepto: `Ticket Ruta #${nextSaleId} (Ruta #${route.folio})`,
+        usuario: username
+      });
+      saveJson(ccPath, cc);
+      broadcastToCompany(companyId, "actualizar_cuentas_clientes", cc);
+    } else {
+      const cajaPath = getCompanyFile(companyId, "logs/caja.json");
+      const caja = loadJson(cajaPath, []);
+      caja.push({
+        id: `${Date.now()}`,
+        fecha_hora: nowStr,
+        tipo: "Entrada",
+        monto: totalVendido,
+        concepto: `Liquidaci\xF3n Ruta #${route.folio} \xB7 Ticket #${nextSaleId}`,
+        metodo_pago: metodo_pago || "Efectivo",
+        usuario: username,
+        ...caja_id ? { caja_id: String(caja_id).slice(0, 64) } : {},
+        ...caja_nombre ? { caja_nombre: String(caja_nombre).slice(0, 80) } : {}
+      });
+      saveJson(cajaPath, caja);
+      broadcastToCompany(companyId, "actualizar_caja", caja);
+    }
+  }
+  route.estado = "Liquidada";
+  route.fecha_cierre = nowStr;
+  route.total_vendido = totalVendido;
+  route.tickets_generados = ticketsGenerados;
+  route.notas_cierre = String(notas_cierre || "").slice(0, 300);
+  route.cerrado_por = username;
+  saveJson(p, routes);
+  broadcastToCompany(companyId, "actualizar_inventario", inv);
+  broadcastToCompany(companyId, "actualizar_rutas", routes.slice().reverse());
+  const audit = appendAudit(
+    companyId,
+    username,
+    "Liquidaci\xF3n de Ruta",
+    `Ruta #${route.folio} \xB7 Vendido $${totalVendido.toFixed(2)}${ticketsGenerados.length ? ` \xB7 Ticket #${ticketsGenerados[0]}` : ""}`
+  );
+  broadcastToCompany(companyId, "actualizar_auditoria", audit);
+  res.json({ route, sale: generatedSale });
+});
+app.post("/api/pos/routes/:id/confirm-transfer", requireUserAuth, (req, res) => {
+  const companyId = req.auth.companyId;
+  const username = req.auth.username;
+  const routeId = req.params.id;
+  const actor = findUserByIdentifier(companyId, username);
+  const isAdm = actor?.role === "admin" || actor?.role === "creador";
+  const canConfirm = isAdm || actor?.role === "repartidor" || Boolean(actor?.modulos?.inventario_compras) || Boolean(actor?.modulos?.repartidor);
+  if (!canConfirm) {
+    res.status(403).json({ error: "Sin permiso para confirmar recepci\xF3n en bodega" });
+    return;
+  }
+  const p = getCompanyFile(companyId, "logs/rutas_entregas.json");
+  const routes = loadJson(p, []);
+  const route = routes.find((r2) => r2.id === routeId);
+  if (!route) {
+    res.status(404).json({ error: "Traslado no encontrado" });
+    return;
+  }
+  if (route.estado !== "En Ruta") {
+    res.status(400).json({ error: "Este traslado ya fue cerrado" });
+    return;
+  }
+  const { receivedByCode = {}, notas_cierre = "" } = req.body || {};
+  const invPath = getCompanyFile(companyId, "config/inventario.json");
+  const inv = loadJson(invPath, []);
+  for (const line of route.productos) {
+    const rawRec = receivedByCode[line.codigo];
+    const recQty = rawRec !== void 0 ? Math.max(0, Math.min(line.cantidad_enviada, Number(rawRec))) : line.cantidad_enviada;
+    const diffBack = Number((line.cantidad_enviada - recQty).toFixed(3));
+    line.cantidad_recibida = recQty;
+    line.cantidad_devuelta = diffBack;
+    if (diffBack > 0) {
+      const prod = inv.find((item) => item.codigo === line.codigo);
+      if (prod && prod.control_inventario !== false) {
+        prod.stock = Number(((prod.stock || 0) + diffBack).toFixed(3));
+      }
+    }
+  }
+  saveJson(invPath, inv);
+  route.estado = "Recibida en Bodega";
+  route.fecha_cierre = formatDateTime12h(/* @__PURE__ */ new Date());
+  route.notas_cierre = String(notas_cierre || "").slice(0, 300);
+  route.cerrado_por = username;
+  saveJson(p, routes);
+  broadcastToCompany(companyId, "actualizar_inventario", inv);
+  broadcastToCompany(companyId, "actualizar_rutas", routes.slice().reverse());
+  const audit = appendAudit(
+    companyId,
+    username,
+    "Recepci\xF3n en Bodega",
+    `Traslado #${route.folio} confirmado en ${route.destino_bodega || "Bodega"}`
+  );
+  broadcastToCompany(companyId, "actualizar_auditoria", audit);
+  res.json(route);
+});
+app.post("/api/pos/routes/:id/cancel", requireUserAuth, (req, res) => {
+  const companyId = req.auth.companyId;
+  const username = req.auth.username;
+  const actor = findUserByIdentifier(companyId, username);
+  const isAdm = actor?.role === "admin" || actor?.role === "creador" || Boolean(actor?.modulos?.inventario_compras);
+  if (!isAdm) {
+    res.status(403).json({ error: "Solo administradores o encargados de inventario pueden cancelar rutas" });
+    return;
+  }
+  const p = getCompanyFile(companyId, "logs/rutas_entregas.json");
+  const routes = loadJson(p, []);
+  const route = routes.find((r2) => r2.id === req.params.id);
+  if (!route || route.estado !== "En Ruta") {
+    res.status(400).json({ error: "La ruta no existe o ya fue cerrada" });
+    return;
+  }
+  const invPath = getCompanyFile(companyId, "config/inventario.json");
+  const inv = loadJson(invPath, []);
+  for (const line of route.productos) {
+    const prod = inv.find((item) => item.codigo === line.codigo);
+    if (prod && prod.control_inventario !== false) {
+      prod.stock = Number(((prod.stock || 0) + line.cantidad_enviada).toFixed(3));
+    }
+    line.cantidad_devuelta = line.cantidad_enviada;
+  }
+  saveJson(invPath, inv);
+  route.estado = "Cancelada";
+  route.fecha_cierre = formatDateTime12h(/* @__PURE__ */ new Date());
+  route.cerrado_por = username;
+  saveJson(p, routes);
+  broadcastToCompany(companyId, "actualizar_inventario", inv);
+  broadcastToCompany(companyId, "actualizar_rutas", routes.slice().reverse());
+  res.json(route);
 });
 app.post("/api/restaurant/tables", requireUserAuth, (req, res) => {
   const companyId = req.auth.companyId;

@@ -1,4 +1,4 @@
-export type UserRole = 'creador' | 'admin' | 'usuario/ventas' | 'user';
+export type UserRole = 'creador' | 'admin' | 'usuario/ventas' | 'repartidor' | 'user';
 
 export type DashboardLayoutId =
   | 'clasico'
@@ -95,6 +95,7 @@ export interface ModulePermissions {
   configuracion: boolean;
   ventas?: boolean;
   inventario_compras?: boolean;
+  repartidor?: boolean;
   restaurante_meseros?: boolean;
   restaurante_cocina?: boolean;
   restaurante_caja?: boolean;
@@ -408,6 +409,9 @@ export interface SaleRecord {
   registrado_por: string;
   devuelta_totalmente?: boolean;
   procesado_por?: string;
+  caja_id?: string;
+  caja_nombre?: string;
+  ruta_id?: string;
 }
 
 export interface PosOrderRecord {
@@ -555,6 +559,8 @@ export interface CashMovement {
   metodo_pago: string;
   usuario: string;
   corte_detalle?: CashCutDetail;
+  caja_id?: string;
+  caja_nombre?: string;
 }
 
 export interface AccountLedgerEntry {
@@ -773,3 +779,128 @@ export type ModuleKey =
   | 'admin'
   | 'actualizaciones'
   | `area:${string}`;
+
+export type PosDashboardLayoutId =
+  | 'clasico'
+  | 'invertido'
+  | 'supermercado'
+  | 'tactil_pro'
+  | 'compacto_lista'
+  | 'ejecutivo_kpi'
+  | 'boutique_visual'
+  | 'terminal_oscuro'
+  | 'flujo_horizontal'
+  | 'express_mostrador';
+
+export interface PosRegisterDef {
+  id: string;
+  numero: string;
+  nombre: string;
+  sucursal: string;
+  activa: boolean;
+}
+
+export interface PosBranchDef {
+  id: string;
+  nombre: string;
+  direccion?: string;
+  telefono?: string;
+  esPrincipal?: boolean;
+}
+
+export interface PosTicketFormatConfig {
+  encabezado: string;
+  piePagina: string;
+  paginaWeb: string;
+  telefonoEmpresa: string;
+  direccionEmpresa: string;
+  saludoDigital: string;
+  // Sucursal
+  mostrarAlmacen: boolean;
+  mostrarLogotipo: boolean;
+  mostrarTelefono: boolean;
+  // General
+  mostrarUsuario: boolean;
+  mostrarVendedor: boolean;
+  mostrarLeyendaImpuestos: boolean;
+  mostrarDescuento: boolean;
+  mostrarTipoCambio: boolean;
+  mostrarCodigoQR: boolean;
+  mostrarComentario: boolean;
+  mostrarCodigoDocumento: boolean;
+  // Cliente
+  mostrarDomicilioCliente: boolean;
+  // Producto
+  mostrarClaveProducto: boolean;
+  mostrarComentarioProducto: boolean;
+  desglosarPaquetes: boolean;
+  desglosarLotes: boolean;
+}
+
+export interface PosDigitalDispatchConfig {
+  evitarImpresionAutomatica: boolean;
+  whatsappEnabled: boolean;
+  whatsappPhone: string;
+  whatsappLinked: boolean;
+  whatsappLastLinkedAt?: string;
+  whatsappTemplate: string;
+  gmailEnabled: boolean;
+  gmailAddress: string;
+  gmailSubjectTemplate: string;
+  gmailTemplate: string;
+}
+
+export interface PosSettingsConfig {
+  dashboardLayout: PosDashboardLayoutId;
+  registers: PosRegisterDef[];
+  branches: PosBranchDef[];
+  ticketFormat: PosTicketFormatConfig;
+  digitalDispatch: PosDigitalDispatchConfig;
+}
+
+export interface DeliveryRouteLine {
+  codigo: string;
+  descripcion: string;
+  cantidad_enviada: number;
+  cantidad_vendida: number;
+  cantidad_recibida: number;
+  cantidad_devuelta: number;
+  precio_unitario: number;
+  precio_compra?: number;
+  unidad?: string;
+}
+
+export interface DeliveryRouteRecord {
+  id: string;
+  folio: number;
+  tipo: 'venta_ruta' | 'traslado_bodega';
+  estado: 'En Ruta' | 'Liquidada' | 'Recibida en Bodega' | 'Cancelada';
+  repartidor: string;
+  vehiculo?: string;
+  origen_bodega: string;
+  destino_bodega?: string;
+  cliente_referencia?: string;
+  fecha_salida: string;
+  fecha_cierre?: string;
+  comentario?: string;
+  notas_cierre?: string;
+  productos: DeliveryRouteLine[];
+  total_cargado: number;
+  total_vendido?: number;
+  tickets_generados?: number[];
+  creado_por: string;
+  cerrado_por?: string;
+}
+
+export interface DigitalDispatchLog {
+  id: string;
+  fecha_hora: string;
+  tipo: 'ticket' | 'cotizacion' | 'factura';
+  folio: number;
+  canal: 'whatsapp' | 'gmail';
+  destino: string;
+  cliente: string;
+  total: number;
+  enviado_por: string;
+}
+

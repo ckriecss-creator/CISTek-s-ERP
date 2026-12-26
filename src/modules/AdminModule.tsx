@@ -721,6 +721,7 @@ export const AdminModule: React.FC<AdminModuleProps> = ({
                 className="min-h-[44px] rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm dark:border-slate-700 dark:bg-slate-950"
               >
                 <option value="usuario/ventas">Usuario / Ventas</option>
+                <option value="repartidor">Repartidor / Entregas (Rutas y Bodegas)</option>
                 <option value="user">Usuario General</option>
                 <option value="admin">Administrador</option>
                 {isMasterCreator && <option value="creador">Creador Master</option>}
@@ -812,6 +813,31 @@ export const AdminModule: React.FC<AdminModuleProps> = ({
                       className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-[11px] font-semibold text-amber-700 hover:bg-amber-500/20 dark:text-amber-300"
                     >
                       Tienda: Inventario
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setURole('repartidor');
+                        setUMods({
+                          archivos: false,
+                          punto_venta: true,
+                          restaurante: false,
+                          gimnasio: false,
+                          contabilidad: false,
+                          configuracion: false,
+                          ventas: false,
+                          inventario_compras: false,
+                          repartidor: true,
+                          restaurante_meseros: false,
+                          restaurante_cocina: false,
+                          restaurante_caja: false,
+                          gimnasio_coach: false,
+                          gimnasio_cliente: false,
+                        });
+                      }}
+                      className="rounded-lg border border-indigo-500/40 bg-indigo-500/10 px-2 py-1 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-500/20 dark:text-indigo-300"
+                    >
+                      Tienda: Repartidor / Entregas
                     </button>
                   </>
                 )}
@@ -983,6 +1009,20 @@ export const AdminModule: React.FC<AdminModuleProps> = ({
                         }
                       />
                       <span>Tienda: Inventario / Compras</span>
+                    </label>
+                    <label className="flex min-h-[32px] items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(uMods.repartidor)}
+                        onChange={(e) =>
+                          setUMods((p) => ({
+                            ...p,
+                            repartidor: e.target.checked,
+                            punto_venta: e.target.checked || Boolean(p.ventas) || Boolean(p.inventario_compras),
+                          }))
+                        }
+                      />
+                      <span>Tienda: Repartidor / Rutas / Bodegas</span>
                     </label>
                   </>
                 )}

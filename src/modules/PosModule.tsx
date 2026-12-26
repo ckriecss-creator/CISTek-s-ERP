@@ -9,6 +9,7 @@ import {
   Edit3,
   FileText,
   Image as ImageIcon,
+  Monitor,
   MoreVertical,
   Package,
   Plus,
@@ -30,7 +31,10 @@ import { syncCatalogProductToCloud, syncTransactionToCloud } from '../lib/cloudM
 import { enqueueOfflineOp, isOfflineNetworkError, makeClientTxId } from '../lib/offlineSync';
 import { CashCutModal } from '../components/CashCutModal';
 import { InventoryAiAnalysisModal } from '../components/InventoryAiAnalysisModal';
-import { PosCatalogConfigPanel } from '../components/PosCatalogConfigPanel';
+import { PosReceiptModal } from '../components/PosReceiptModal';
+import { PosRegisterGateModal } from '../components/PosRegisterGateModal';
+import { PosRoutesPanel } from '../components/PosRoutesPanel';
+import { PosSettingsHub } from '../components/PosSettingsHub';
 import { ProductAiImportModal } from '../components/ProductAiImportModal';
 import { PurchaseLineEntryModal } from '../components/PurchaseLineEntryModal';
 import {
@@ -46,9 +50,12 @@ import type {
   CashCutDetail,
   CashMovement,
   ClientItem,
+  DeliveryRouteRecord,
   ModulePermissions,
   PosCatalogConfig,
   PosOrderRecord,
+  PosRegisterDef,
+  PosSettingsConfig,
   ProductItem,
   PublicCompany,
   PurchaseLineItem,
@@ -88,6 +95,7 @@ type PosTab =
   | 'consultas'
   | 'cotizaciones'
   | 'compras'
+  | 'rutas'
   | 'estadisticas'
   | 'configuracion';
 
@@ -134,7 +142,11 @@ export const PosModule: React.FC<PosModuleProps> = ({
   const isAdmin = role === 'admin' || role === 'creador';
   const canSell = isAdmin || modulos?.ventas !== false;
   const canInvPur = isAdmin || Boolean(modulos?.inventario_compras);
-  const [activeTab, setActiveTab] = useState<PosTab>(() => (canSell ? 'ventas' : 'catalogo'));
+  const canRoute = isAdmin || role === 'repartidor' || Boolean(modulos?.repartidor) || canInvPur;
+  const [activeTab, setActiveTab] = useState<PosTab>(() => {
+    if (role === 'repartidor' && !isAdmin && !modulos?.ventas) return 'rutas';
+    return canSell ? 'ventas' : canInvPur ? 'catalogo' : 'rutas';
+  });
 
   // ==========================================
   // 1. VENTAS RÁPIDAS STATE
@@ -240,7 +252,32 @@ export const PosModule: React.FC<PosModuleProps> = ({
         }
       })
       .catch(() => undefined);
-  }, [company.id]);
+    void apiRequest<PosSettingsConfig>('/api/pos/settings')
+      .then((cfg) => {
+        if (cfg && typeof cfg === 'object' && cfg.ticketFormat) {
+          setPosSettings(cfg);
+          const regKey = `cistek_pos_reg_${company.id}_${username}`;
+          let savedId = '';
+          try {
+            savedId = localStorage.getItem(regKey) || '';
+          } catch {
+            savedId = '';
+          }
+          const matched = (cfg.registers || []).find((r) => r.id === savedId && r.activa !== false);
+          if (matched) {
+            setActiveRegister(matched);
+          } else if (canSell && cfg.registers && cfg.registers.length > 0) {
+            setRegisterGateOpen(true);
+          }
+        }
+      })
+      .catch(() => undefined);
+    void apiRequest<DeliveryRouteRecord[]>('/api/pos/routes')
+      .then((list) => {
+        if (Array.isArray(list)) setRoutes(list);
+      })
+      .catch(() => undefined);
+  }, [company.id, username, canSell]);
 
   const sellerOptions = useMemo(() => {
     const names = new Set<string>([username]);
@@ -383,6 +420,57 @@ export const PosModule: React.FC<PosModuleProps> = ({
   const [pendingPurchaseAfterCreate, setPendingPurchaseAfterCreate] = useState(false);
 
   // ==========================================
+  // 10. POS SETTINGS, ACTIVE REGISTER, ROUTES & UX EXTRAS
+  // ==========================================
+  const [posSettings, setPosSettings] = useState<PosSettingsConfig>(() => ({
+    dashboardLayout: 'clasico',
+    registers: [{ id: 'caja_1', numero: '1', nombre: 'Caja Principal', sucursal: 'Matriz', activa: true }],
+    branches: [{ id: 'bodega_matriz', nombre: 'Matriz / Bodega Principal', esPrincipal: true }],
+    ticketFormat: {
+      encabezado: company.nombre || 'Mi Empresa',
+      piePagina: 'Gracias Por Su Preferencia',
+      paginaWeb: '',
+      telefonoEmpresa: '',
+      direccionEmpresa: '',
+      saludoDigital: '¡Hola! Te compartimos tu comprobante de compra. Gracias por tu preferencia.',
+      mostrarAlmacen: false,
+      mostrarLogotipo: true,
+      mostrarTelefono: true,
+      mostrarUsuario: false,
+      mostrarVendedor: false,
+      mostrarLeyendaImpuestos: true,
+      mostrarDescuento: true,
+      mostrarTipoCambio: false,
+      mostrarCodigoQR: true,
+      mostrarComentario: true,
+      mostrarCodigoDocumento: false,
+      mostrarDomicilioCliente: true,
+      mostrarClaveProducto: false,
+      mostrarComentarioProducto: true,
+      desglosarPaquetes: false,
+      desglosarLotes: false,
+    },
+    digitalDispatch: {
+      evitarImpresionAutomatica: false,
+      whatsappEnabled: true,
+      whatsappPhone: '',
+      whatsappLinked: false,
+      whatsappTemplate:
+        '¡Hola {cliente}! Gracias por comprar en {empresa}. Tu {documento} #{folio} por ${total} MXN está listo. {saludo}',
+      gmailEnabled: true,
+      gmailAddress: '',
+      gmailSubjectTemplate: '{documento} #{folio} — {empresa}',
+      gmailTemplate:
+        'Hola {cliente},\n\nAdjuntamos el detalle de tu {documento} #{folio} realizado en {empresa} por un total de ${total} MXN.\n\n{saludo}',
+    },
+  }));
+  const [activeRegister, setActiveRegister] = useState<PosRegisterDef | null>(null);
+  const [registerGateOpen, setRegisterGateOpen] = useState(false);
+  const [routes, setRoutes] = useState<DeliveryRouteRecord[]>([]);
+  const [saleCategoryFilter, setSaleCategoryFilter] = useState('Todos');
+  const [cashReceivedInput, setCashReceivedInput] = useState('');
+
+  // ==========================================
   // 9. ESTADÍSTICAS STATE
   // ==========================================
   const [statMode, setStatMode] = useState<'Local' | 'Linea' | 'Compras'>('Local');
@@ -523,6 +611,12 @@ export const PosModule: React.FC<PosModuleProps> = ({
       comentario: saleComment,
       productos: cart,
       total: saleGrandTotal,
+      ...(activeRegister
+        ? {
+            caja_id: activeRegister.id,
+            caja_nombre: `Caja #${activeRegister.numero} · ${activeRegister.nombre}`,
+          }
+        : {}),
     };
 
     const applyOfflineSale = () => {
@@ -1398,8 +1492,9 @@ export const PosModule: React.FC<PosModuleProps> = ({
     { key: 'consultas', label: 'Consultas', icon: ClipboardList, allowed: canSell || canInvPur },
     { key: 'cotizaciones', label: 'Cotizaciones', icon: FileText, allowed: canSell },
     { key: 'compras', label: 'Compras', icon: ShoppingBag, allowed: canInvPur },
+    { key: 'rutas', label: 'Rutas / Entregas', icon: Truck, allowed: canRoute },
     { key: 'estadisticas', label: 'Estadísticas', icon: BarChart3, allowed: isAdmin || canSell || canInvPur },
-    { key: 'configuracion', label: 'Configuración', icon: Settings, allowed: isAdmin || canInvPur },
+    { key: 'configuracion', label: 'Configuración', icon: Settings, allowed: isAdmin || canInvPur || Boolean(modulos?.configuracion) },
   ];
   const tabDefs = allTabDefs.filter((t) => t.allowed);
 
@@ -1414,188 +1509,328 @@ export const PosModule: React.FC<PosModuleProps> = ({
     );
   }, [inventario, catSearch]);
 
+  const saleCategories = useMemo(() => {
+    const cats = new Set<string>(['Todos']);
+    inventario.forEach((p) => {
+      if (p.categoria && p.categoria.trim()) cats.add(p.categoria.trim());
+    });
+    return Array.from(cats).slice(0, 12);
+  }, [inventario]);
+
   const filteredSaleCatalog = useMemo(() => {
     const q = saleSearch.trim().toLowerCase();
-    if (!q) return inventario.slice(0, 24);
-    return inventario
+    const base =
+      saleCategoryFilter === 'Todos'
+        ? inventario
+        : inventario.filter((p) => (p.categoria || '').trim() === saleCategoryFilter);
+    if (!q) return base.slice(0, 30);
+    return base
       .filter(
         (p) =>
           p.codigo.toLowerCase().includes(q) ||
           p.descripcion.toLowerCase().includes(q) ||
           (p.codigos || []).some((c) => c.toLowerCase().includes(q))
       )
-      .slice(0, 24);
-  }, [inventario, saleSearch]);
+      .slice(0, 30);
+  }, [inventario, saleSearch, saleCategoryFilter]);
+
+  const todayStatsQuick = useMemo(() => {
+    const t = getTodayPrefix();
+    const todaysSales = ventas.filter((v) => !v.devuelta_totalmente && v.fecha_registro.startsWith(t));
+    const sum = todaysSales.reduce((s, v) => s + Number(v.total || 0), 0);
+    return {
+      count: todaysSales.length,
+      sum,
+      avg: todaysSales.length > 0 ? sum / todaysSales.length : 0,
+      enRuta: routes.filter((r) => r.estado === 'En Ruta').length,
+    };
+  }, [ventas, routes]);
+
+  const posLayout = posSettings.dashboardLayout || 'clasico';
+  const isTerminalDark = posLayout === 'terminal_oscuro';
+  const cashRecNum = Number(cashReceivedInput || 0);
+  const cashChangeVal = cashRecNum > 0 ? cashRecNum - saleGrandTotal : 0;
 
   return (
     <div className="space-y-5">
-      {/* SUB-NAVIGATION */}
-      <div className="flex gap-2 overflow-x-auto pb-1">
-        {tabDefs.map((tab) => {
-          const Icon = tab.icon;
-          const active = activeTab === tab.key;
-          return (
-            <button
-              key={tab.key}
-              type="button"
-              onClick={() => setActiveTab(tab.key)}
-              className={`flex min-h-[44px] shrink-0 items-center gap-2 whitespace-nowrap rounded-xl px-4 text-xs font-semibold transition-colors ${
-                active
-                  ? 'bg-blue-600 text-white'
-                  : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800'
-              }`}
-            >
-              <Icon className="h-4 w-4" />
-              <span>{tab.label}</span>
-            </button>
-          );
-        })}
+      {/* SUB-NAVIGATION + ACTIVE REGISTER BADGE */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex gap-2 overflow-x-auto pb-1">
+          {tabDefs.map((tab) => {
+            const Icon = tab.icon;
+            const active = activeTab === tab.key;
+            return (
+              <button
+                key={tab.key}
+                type="button"
+                onClick={() => setActiveTab(tab.key)}
+                className={`flex min-h-[44px] shrink-0 items-center gap-2 whitespace-nowrap rounded-xl px-4 text-xs font-semibold transition-colors ${
+                  active
+                    ? 'bg-blue-600 text-white'
+                    : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800'
+                }`}
+              >
+                <Icon className="h-4 w-4" />
+                <span>{tab.label}</span>
+                {tab.key === 'rutas' && todayStatsQuick.enRuta > 0 && (
+                  <span className="rounded bg-amber-500 px-1.5 py-0.5 font-mono text-[10px] font-bold text-white">
+                    {todayStatsQuick.enRuta}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+
+        {canSell && (
+          <button
+            type="button"
+            onClick={() => setRegisterGateOpen(true)}
+            className="flex min-h-[40px] shrink-0 items-center gap-2 rounded-xl border border-blue-500/30 bg-blue-600/10 px-3 text-xs font-bold text-blue-700 hover:bg-blue-600/20 dark:text-blue-300"
+            title="Cambiar caja activa"
+          >
+            <Monitor className="h-4 w-4" />
+            <span>
+              {activeRegister
+                ? `Caja #${activeRegister.numero} · ${activeRegister.nombre}`
+                : 'Seleccionar Caja'}
+            </span>
+          </button>
+        )}
       </div>
 
       {/* ==========================================
-          1. VENTAS RÁPIDAS
+          1. VENTAS RÁPIDAS (10 DASHBOARDS INTERCAMBIABLES)
           ========================================== */}
-      {activeTab === 'ventas' && (
-        <div className="grid grid-cols-1 gap-5 xl:grid-cols-12">
-          {/* Left: Product Search & Catalog Touch Grid */}
-          <div className="space-y-4 xl:col-span-7">
-            <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
-              <div className="flex flex-wrap gap-2">
+      {activeTab === 'ventas' && (() => {
+        const searchBarBlock = (
+          <div className={`rounded-2xl border p-4 ${isTerminalDark ? 'border-slate-700 bg-slate-950 text-white' : 'border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900'}`}>
+            <div className="flex flex-wrap gap-2">
+              <input
+                type="number"
+                min="0.01"
+                step="any"
+                value={saleQtyInput}
+                onChange={(e) => setSaleQtyInput(Number(e.target.value || 1))}
+                className={`min-h-[44px] w-20 rounded-xl border px-3 text-center font-mono text-sm font-semibold tabular-nums ${isTerminalDark ? 'border-slate-700 bg-slate-900 text-white' : 'border-slate-200 bg-slate-50 dark:border-slate-700 dark:bg-slate-950'}`}
+                title="Cantidad"
+              />
+              <div className="relative min-w-[180px] flex-1">
+                <Search className="pointer-events-none absolute left-3 top-3.5 h-4 w-4 text-slate-400" />
                 <input
-                  type="number"
-                  min="0.01"
-                  step="any"
-                  value={saleQtyInput}
-                  onChange={(e) => setSaleQtyInput(Number(e.target.value || 1))}
-                  className="min-h-[44px] w-20 rounded-xl border border-slate-200 bg-slate-50 px-3 text-center font-mono text-sm font-semibold tabular-nums dark:border-slate-700 dark:bg-slate-950"
-                  title="Cantidad"
+                  type="text"
+                  value={saleSearch}
+                  onChange={(e) => setSaleSearch(e.target.value)}
+                  onKeyDown={handleSaleSearchKeyDown}
+                  placeholder="Escanea código o busca artículo..."
+                  className={`min-h-[44px] w-full rounded-xl border pl-9 pr-3 text-sm outline-none focus:border-blue-500 ${isTerminalDark ? 'border-slate-700 bg-slate-900 text-white' : 'border-slate-200 bg-slate-50 dark:border-slate-700 dark:bg-slate-950'}`}
                 />
-                <div className="relative flex-1 min-w-[180px]">
-                  <Search className="pointer-events-none absolute left-3 top-3.5 h-4 w-4 text-slate-400" />
-                  <input
-                    type="text"
-                    value={saleSearch}
-                    onChange={(e) => setSaleSearch(e.target.value)}
-                    onKeyDown={handleSaleSearchKeyDown}
-                    placeholder="Escanea código o busca artículo..."
-                    className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 pl-9 pr-3 text-sm outline-none focus:border-blue-500 dark:border-slate-700 dark:bg-slate-950"
-                  />
-                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setQuickItemOpen(true)}
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3.5 text-xs font-semibold text-amber-700 hover:bg-amber-500/20 dark:text-amber-300"
+              >
+                <Plus className="h-4 w-4" />
+                <span>Artículo Rápido</span>
+              </button>
+              <div className="relative">
                 <button
                   type="button"
-                  onClick={() => setQuickItemOpen(true)}
-                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3.5 text-xs font-semibold text-amber-700 hover:bg-amber-500/20 dark:text-amber-300"
+                  onClick={() => setPosMenuOpen((v) => !v)}
+                  className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border px-3.5 text-xs font-semibold ${isTerminalDark ? 'border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800' : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200 dark:hover:bg-slate-800'}`}
+                  title="Más funciones de Punto de Venta"
                 >
-                  <Plus className="h-4 w-4" />
-                  <span>Artículo Rápido</span>
+                  <MoreVertical className="h-4 w-4" />
+                  <span>Funciones</span>
+                  {heldTickets.length > 0 && (
+                    <span className="rounded bg-blue-600 px-1.5 py-0.5 font-mono text-[10px] font-bold text-white">
+                      {heldTickets.length}
+                    </span>
+                  )}
                 </button>
-                <div className="relative">
-                  <button
-                    type="button"
-                    onClick={() => setPosMenuOpen((v) => !v)}
-                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200 dark:hover:bg-slate-800"
-                    title="Más funciones de Punto de Venta"
-                  >
-                    <MoreVertical className="h-4 w-4" />
-                    <span>Funciones</span>
-                    {heldTickets.length > 0 && (
-                      <span className="rounded bg-blue-600 px-1.5 py-0.5 font-mono text-[10px] font-bold text-white">
-                        {heldTickets.length}
-                      </span>
-                    )}
-                  </button>
-                  <PosToolsDropdown
-                    open={posMenuOpen}
-                    onClose={() => setPosMenuOpen(false)}
-                    pinnedKeys={pinnedKeys}
-                    onTogglePin={togglePinAction}
-                    heldCount={heldTickets.length}
-                    hasCartItems={cart.length > 0}
-                    activeSeller={activeSeller}
-                    lastSale={lastSale}
-                    onAction={executePosAction}
-                  />
-                </div>
+                <PosToolsDropdown
+                  open={posMenuOpen}
+                  onClose={() => setPosMenuOpen(false)}
+                  pinnedKeys={pinnedKeys}
+                  onTogglePin={togglePinAction}
+                  heldCount={heldTickets.length}
+                  hasCartItems={cart.length > 0}
+                  activeSeller={activeSeller}
+                  lastSale={lastSale}
+                  onAction={executePosAction}
+                />
               </div>
-
-              {/* Pinnable Quick-Action Strip & Active Ticket Flags */}
-              {(pinnedKeys.length > 0 || customSaleDate || activeSeller !== username) && (
-                <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-slate-100 pt-2.5 dark:border-slate-800">
-                  {pinnedKeys.map((key) => {
-                    if (key === 'separator') {
-                      return <div key={key} className="mx-1 h-5 w-px bg-slate-300 dark:bg-slate-700" />;
-                    }
-                    const meta = POS_ACTION_META.find((m) => m.key === key);
-                    if (!meta) return null;
-                    return (
-                      <button
-                        key={key}
-                        type="button"
-                        onClick={() => executePosAction(key)}
-                        className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-[11px] font-medium text-slate-700 hover:border-blue-400 hover:text-blue-600 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200"
-                      >
-                        {renderPosActionIcon(key, 'h-3.5 w-3.5')}
-                        <span>{meta.label}</span>
-                      </button>
-                    );
-                  })}
-                  {activeSeller !== username && (
-                    <button
-                      type="button"
-                      onClick={() => setActivePosModal('seller')}
-                      className="rounded-lg bg-blue-500/10 px-2 py-1 text-[11px] font-semibold text-blue-600 dark:text-blue-400"
-                    >
-                      Vendedor: {activeSeller}
-                    </button>
-                  )}
-                  {customSaleDate && (
-                    <button
-                      type="button"
-                      onClick={() => setActivePosModal('edit_date')}
-                      className="rounded-lg bg-amber-500/10 px-2 py-1 font-mono text-[11px] font-semibold text-amber-700 dark:text-amber-300"
-                    >
-                      Fecha: {customSaleDate.replace('T', ' ')}
-                    </button>
-                  )}
-                </div>
-              )}
             </div>
 
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {/* Category filter strip */}
+            {saleCategories.length > 1 && (
+              <div className="mt-3 flex gap-1.5 overflow-x-auto pb-0.5">
+                {saleCategories.map((cat) => (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => setSaleCategoryFilter(cat)}
+                    className={`shrink-0 rounded-lg px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                      saleCategoryFilter === cat
+                        ? 'bg-blue-600 text-white'
+                        : isTerminalDark
+                        ? 'bg-slate-900 text-slate-400 hover:text-white'
+                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300'
+                    }`}
+                  >
+                    {cat}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {/* Pinnable Quick-Action Strip & Active Ticket Flags */}
+            {(pinnedKeys.length > 0 || customSaleDate || activeSeller !== username) && (
+              <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-slate-100 pt-2.5 dark:border-slate-800">
+                {pinnedKeys.map((key) => {
+                  if (key === 'separator') {
+                    return <div key={key} className="mx-1 h-5 w-px bg-slate-300 dark:bg-slate-700" />;
+                  }
+                  const meta = POS_ACTION_META.find((m) => m.key === key);
+                  if (!meta) return null;
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => executePosAction(key)}
+                      className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-[11px] font-medium text-slate-700 hover:border-blue-400 hover:text-blue-600 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200"
+                    >
+                      {renderPosActionIcon(key, 'h-3.5 w-3.5')}
+                      <span>{meta.label}</span>
+                    </button>
+                  );
+                })}
+                {activeSeller !== username && (
+                  <button
+                    type="button"
+                    onClick={() => setActivePosModal('seller')}
+                    className="rounded-lg bg-blue-500/10 px-2 py-1 text-[11px] font-semibold text-blue-600 dark:text-blue-400"
+                  >
+                    Vendedor: {activeSeller}
+                  </button>
+                )}
+                {customSaleDate && (
+                  <button
+                    type="button"
+                    onClick={() => setActivePosModal('edit_date')}
+                    className="rounded-lg bg-amber-500/10 px-2 py-1 font-mono text-[11px] font-semibold text-amber-700 dark:text-amber-300"
+                  >
+                    Fecha: {customSaleDate.replace('T', ' ')}
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        );
+
+        const catalogBlock =
+          posLayout === 'compacto_lista' ? (
+            <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-slate-200 bg-slate-50 text-[10px] uppercase text-slate-500 dark:border-slate-800 dark:bg-slate-950">
+                  <tr>
+                    <th className="px-3 py-2">Código</th>
+                    <th className="px-3 py-2">Descripción</th>
+                    <th className="px-2 py-2 text-center">Stock</th>
+                    <th className="px-3 py-2 text-right">Precio</th>
+                    <th className="px-3 py-2 text-right">Acción</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {filteredSaleCatalog.map((prod) => (
+                    <tr key={prod.codigo} className="hover:bg-blue-600/5">
+                      <td className="px-3 py-2 font-mono text-[11px] text-slate-500">{prod.codigo}</td>
+                      <td className="px-3 py-2 font-semibold">{prod.descripcion}</td>
+                      <td className="px-2 py-2 text-center font-mono">{prod.control_inventario === false ? '∞' : prod.stock}</td>
+                      <td className="px-3 py-2 text-right font-mono font-bold text-emerald-600 dark:text-emerald-400">
+                        ${getPriceForClient(prod).toFixed(2)}
+                      </td>
+                      <td className="px-3 py-2 text-right">
+                        <button
+                          type="button"
+                          onClick={() => addProductToCart(prod, saleQtyInput)}
+                          className="rounded-lg bg-blue-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-blue-700"
+                        >
+                          + Agregar
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <div
+              className={
+                posLayout === 'flujo_horizontal'
+                  ? 'flex gap-3 overflow-x-auto pb-2'
+                  : posLayout === 'tactil_pro'
+                  ? 'grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-4'
+                  : posLayout === 'boutique_visual'
+                  ? 'grid grid-cols-1 gap-3.5 sm:grid-cols-2'
+                  : 'grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3'
+              }
+            >
               {filteredSaleCatalog.map((prod) => {
                 const price = getPriceForClient(prod);
                 const firstPhoto = prod.fotos?.[0];
+                const cardClass = isTerminalDark
+                  ? 'border-slate-800 bg-slate-950 text-white'
+                  : 'border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900';
                 return (
                   <div
                     key={prod.codigo}
-                    className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-3.5 dark:border-slate-800 dark:bg-slate-900"
+                    className={`flex flex-col justify-between rounded-2xl border p-3.5 ${cardClass} ${
+                      posLayout === 'flujo_horizontal' ? 'w-56 shrink-0' : ''
+                    }`}
                   >
+                    {posLayout === 'boutique_visual' && firstPhoto ? (
+                      <button
+                        type="button"
+                        onClick={() => setGalleryPhotos({ title: prod.descripcion, photos: prod.fotos })}
+                        className="mb-2.5 h-32 w-full overflow-hidden rounded-xl border border-slate-200 dark:border-slate-700"
+                      >
+                        <img
+                          src={buildUploadUrl(company.id, firstPhoto)}
+                          alt={prod.descripcion}
+                          className="h-full w-full object-cover"
+                        />
+                      </button>
+                    ) : null}
                     <div className="flex gap-3">
-                      {firstPhoto ? (
-                        <button
-                          type="button"
-                          onClick={() => setGalleryPhotos({ title: prod.descripcion, photos: prod.fotos })}
-                          className="h-14 w-14 shrink-0 overflow-hidden rounded-xl border border-slate-200 dark:border-slate-700"
-                        >
-                          <img
-                            src={buildUploadUrl(company.id, firstPhoto)}
-                            alt={prod.descripcion}
-                            className="h-full w-full object-cover"
-                          />
-                        </button>
-                      ) : (
-                        <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-xl bg-slate-100 text-slate-400 dark:bg-slate-800">
-                          <Package className="h-5 w-5" />
-                        </div>
+                      {posLayout !== 'boutique_visual' && (
+                        firstPhoto ? (
+                          <button
+                            type="button"
+                            onClick={() => setGalleryPhotos({ title: prod.descripcion, photos: prod.fotos })}
+                            className="h-14 w-14 shrink-0 overflow-hidden rounded-xl border border-slate-200 dark:border-slate-700"
+                          >
+                            <img
+                              src={buildUploadUrl(company.id, firstPhoto)}
+                              alt={prod.descripcion}
+                              className="h-full w-full object-cover"
+                            />
+                          </button>
+                        ) : (
+                          <div className={`flex h-14 w-14 shrink-0 items-center justify-center rounded-xl ${isTerminalDark ? 'bg-slate-900 text-slate-500' : 'bg-slate-100 text-slate-400 dark:bg-slate-800'}`}>
+                            <Package className="h-5 w-5" />
+                          </div>
+                        )
                       )}
                       <div className="min-w-0 flex-1">
-                        <div className="truncate text-sm font-semibold text-slate-900 dark:text-white">
+                        <div className={`truncate text-sm font-semibold ${isTerminalDark ? 'text-white' : 'text-slate-900 dark:text-white'}`}>
                           {prod.descripcion}
                         </div>
                         <div className="font-mono text-[11px] text-slate-500 tabular-nums">
                           {prod.codigo} · Stock: {prod.control_inventario === false ? '∞' : prod.stock}
                         </div>
-                        <div className="mt-1 font-mono text-sm font-bold text-emerald-600 tabular-nums dark:text-emerald-400">
+                        <div className="mt-1 font-mono text-sm font-bold text-emerald-500 tabular-nums">
                           ${price.toFixed(2)}
                         </div>
                       </div>
@@ -1603,7 +1838,9 @@ export const PosModule: React.FC<PosModuleProps> = ({
                     <button
                       type="button"
                       onClick={() => addProductToCart(prod, saleQtyInput)}
-                      className="mt-3 min-h-[42px] w-full rounded-xl bg-blue-600/10 text-xs font-semibold text-blue-600 hover:bg-blue-600 hover:text-white dark:bg-blue-500/15 dark:text-blue-400 dark:hover:bg-blue-600 dark:hover:text-white"
+                      className={`mt-3 w-full rounded-xl font-semibold transition-colors ${
+                        posLayout === 'tactil_pro' ? 'min-h-[46px] text-xs bg-blue-600 text-white hover:bg-blue-700' : 'min-h-[42px] text-xs bg-blue-600/10 text-blue-600 hover:bg-blue-600 hover:text-white dark:bg-blue-500/15 dark:text-blue-400 dark:hover:bg-blue-600 dark:hover:text-white'
+                      }`}
                     >
                       + Agregar al Carrito
                     </button>
@@ -1611,204 +1848,333 @@ export const PosModule: React.FC<PosModuleProps> = ({
                 );
               })}
             </div>
-          </div>
+          );
 
-          {/* Right: Cart & Checkout */}
-          <div className="space-y-4 xl:col-span-5">
-            <div className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
-              <div className="mb-3 flex items-center justify-between">
-                <h2 className="text-base font-bold text-slate-900 dark:text-white">Ticket Actual</h2>
-                <span className="font-mono text-xs text-slate-500 tabular-nums">{cart.length} líneas</span>
-              </div>
+        const checkoutBlock = (
+          <div className={`rounded-2xl border p-5 ${isTerminalDark ? 'border-slate-700 bg-slate-950 text-white' : 'border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900'}`}>
+            <div className="mb-3 flex items-center justify-between">
+              <h2 className={`text-base font-bold ${isTerminalDark ? 'text-white' : 'text-slate-900 dark:text-white'}`}>
+                Ticket Actual
+              </h2>
+              <span className="font-mono text-xs text-slate-500 tabular-nums">{cart.length} líneas</span>
+            </div>
 
-              <div className="max-h-64 space-y-2 overflow-y-auto pr-1">
-                {cart.length === 0 ? (
-                  <p className="py-8 text-center text-xs text-slate-500">Escanea o selecciona artículos.</p>
-                ) : (
-                  cart.map((line, idx) => (
-                    <div
-                      key={`${line.codigo}-${idx}`}
-                      className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 p-2.5 dark:border-slate-800 dark:bg-slate-950"
-                    >
-                      <div className="min-w-0 flex-1">
-                        <div className="truncate text-xs font-semibold text-slate-900 dark:text-white">
-                          {line.descripcion}
-                        </div>
-                        <div className="font-mono text-[11px] text-slate-500 tabular-nums">
-                          ${line.precio_venta.toFixed(2)} c/u
-                        </div>
+            <div className="max-h-64 space-y-2 overflow-y-auto pr-1">
+              {cart.length === 0 ? (
+                <p className="py-8 text-center text-xs text-slate-500">Escanea o selecciona artículos.</p>
+              ) : (
+                cart.map((line, idx) => (
+                  <div
+                    key={`${line.codigo}-${idx}`}
+                    className={`flex items-center justify-between gap-2 rounded-xl border p-2.5 ${isTerminalDark ? 'border-slate-800 bg-slate-900' : 'border-slate-200 bg-slate-50 dark:border-slate-800 dark:bg-slate-950'}`}
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className={`truncate text-xs font-semibold ${isTerminalDark ? 'text-white' : 'text-slate-900 dark:text-white'}`}>
+                        {line.descripcion}
                       </div>
-                      <div className="flex items-center gap-1.5">
-                        <input
-                          type="number"
-                          min="0.01"
-                          step="any"
-                          value={line.cantidad}
-                          onChange={(e) => {
-                            const val = Math.max(0.01, Number(e.target.value || 1));
-                            setCart((prev) => prev.map((it, i) => (i === idx ? { ...it, cantidad: val } : it)));
-                          }}
-                          className="h-9 w-16 rounded-lg border border-slate-200 bg-white px-2 text-center font-mono text-xs font-semibold tabular-nums dark:border-slate-700 dark:bg-slate-900"
-                        />
-                        <span className="w-16 text-right font-mono text-xs font-bold text-slate-900 tabular-nums dark:text-white">
-                          ${(line.cantidad * line.precio_venta).toFixed(2)}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => setCart((prev) => prev.filter((_, i) => i !== idx))}
-                          className="flex h-9 w-9 items-center justify-center rounded-lg text-red-500 hover:bg-red-50 dark:hover:bg-red-950/30"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </button>
+                      <div className="font-mono text-[11px] text-slate-500 tabular-nums">
+                        ${line.precio_venta.toFixed(2)} c/u
                       </div>
                     </div>
-                  ))
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="number"
+                        min="0.01"
+                        step="any"
+                        value={line.cantidad}
+                        onChange={(e) => {
+                          const val = Math.max(0.01, Number(e.target.value || 1));
+                          setCart((prev) => prev.map((it, i) => (i === idx ? { ...it, cantidad: val } : it)));
+                        }}
+                        className={`h-9 w-16 rounded-lg border px-2 text-center font-mono text-xs font-semibold tabular-nums ${isTerminalDark ? 'border-slate-700 bg-slate-950 text-white' : 'border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-900'}`}
+                      />
+                      <span className={`w-16 text-right font-mono text-xs font-bold tabular-nums ${isTerminalDark ? 'text-white' : 'text-slate-900 dark:text-white'}`}>
+                        ${(line.cantidad * line.precio_venta).toFixed(2)}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setCart((prev) => prev.filter((_, i) => i !== idx))}
+                        className="flex h-9 w-9 items-center justify-center rounded-lg text-red-500 hover:bg-red-50 dark:hover:bg-red-950/30"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+
+            <div className={`mt-4 space-y-3 border-t pt-4 ${isTerminalDark ? 'border-slate-800' : 'border-slate-200 dark:border-slate-800'}`}>
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-[11px] font-medium text-slate-500">Cliente</label>
+                  <select
+                    value={saleClient}
+                    onChange={(e) => handleSelectSaleClient(e.target.value)}
+                    className={`min-h-[42px] w-full rounded-xl border px-3 text-xs ${isTerminalDark ? 'border-slate-700 bg-slate-900 text-white' : 'border-slate-200 bg-slate-50 dark:border-slate-700 dark:bg-slate-950'}`}
+                  >
+                    <option value="Mostrador">Mostrador (Público General)</option>
+                    {clientes.map((c) => (
+                      <option key={c.clave} value={c.nombre}>
+                        {c.nombre} (Lista {c.num_precio})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-medium text-slate-500">Método de Pago</label>
+                  <select
+                    value={salePayment}
+                    onChange={(e) => setSalePayment(e.target.value)}
+                    className={`min-h-[42px] w-full rounded-xl border px-3 text-xs ${isTerminalDark ? 'border-slate-700 bg-slate-900 text-white' : 'border-slate-200 bg-slate-50 dark:border-slate-700 dark:bg-slate-950'}`}
+                  >
+                    <option value="Efectivo">Efectivo</option>
+                    <option value="Tarjeta">Tarjeta</option>
+                    <option value="Transferencia">Transferencia</option>
+                    <option value="Cheque">Cheque</option>
+                    <option value="Otro">Otro</option>
+                    <option value="Crédito">Crédito</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                <select
+                  value={saleOrigin}
+                  onChange={(e) => setSaleOrigin(e.target.value as 'Local' | 'Linea')}
+                  className={`min-h-[42px] w-full rounded-xl border px-3 text-xs ${isTerminalDark ? 'border-slate-700 bg-slate-900 text-white' : 'border-slate-200 bg-slate-50 dark:border-slate-700 dark:bg-slate-950'}`}
+                >
+                  <option value="Local">Canal: Tienda Local</option>
+                  <option value="Linea">Canal: Venta en Línea</option>
+                </select>
+                <input
+                  type="text"
+                  placeholder="Referencia / Últ. 4 dígitos"
+                  value={saleRef}
+                  onChange={(e) => setSaleRef(e.target.value)}
+                  className={`min-h-[42px] w-full rounded-xl border px-3 text-xs ${isTerminalDark ? 'border-slate-700 bg-slate-900 text-white' : 'border-slate-200 bg-slate-50 dark:border-slate-700 dark:bg-slate-950'}`}
+                />
+              </div>
+
+              {/* Cash change calculator */}
+              {salePayment === 'Efectivo' && (
+                <div className={`rounded-xl border p-3 ${isTerminalDark ? 'border-slate-800 bg-slate-900' : 'border-slate-200 bg-slate-50 dark:border-slate-800 dark:bg-slate-950'}`}>
+                  <div className="mb-1.5 flex items-center justify-between text-[11px] font-semibold text-slate-500">
+                    <span>Efectivo Recibido / Cambio</span>
+                    {cashRecNum > 0 && (
+                      <span className={`font-mono font-bold ${cashChangeVal >= 0 ? 'text-emerald-500' : 'text-red-500'}`}>
+                        {cashChangeVal >= 0 ? `Cambio: $${cashChangeVal.toFixed(2)}` : `Faltan: $${Math.abs(cashChangeVal).toFixed(2)}`}
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    <input
+                      type="number"
+                      min="0"
+                      step="any"
+                      placeholder="$ Recibido"
+                      value={cashReceivedInput}
+                      onChange={(e) => setCashReceivedInput(e.target.value)}
+                      className={`h-8 w-24 rounded-lg border px-2 font-mono text-xs ${isTerminalDark ? 'border-slate-700 bg-slate-950 text-white' : 'border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-900'}`}
+                    />
+                    {(posLayout === 'express_mostrador' ? [20, 50, 100, 200, 500, 1000] : [100, 200, 500, 1000]).map((bill) => (
+                      <button
+                        key={bill}
+                        type="button"
+                        onClick={() => setCashReceivedInput(String(bill))}
+                        className="h-8 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2 font-mono text-[11px] font-bold text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300"
+                      >
+                        ${bill}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Extra charges */}
+              <div className={`rounded-xl border p-3 ${isTerminalDark ? 'border-slate-800 bg-slate-900' : 'border-slate-200 bg-slate-50 dark:border-slate-800 dark:bg-slate-950'}`}>
+                <div className="mb-2 text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                  Cargos Adicionales (Envío, Propina, Empaque)
+                </div>
+                <div className="flex gap-1.5">
+                  <input
+                    type="text"
+                    placeholder="Concepto"
+                    value={extraConcept}
+                    onChange={(e) => setExtraConcept(e.target.value)}
+                    className={`min-h-[38px] flex-1 rounded-lg border px-2.5 text-xs ${isTerminalDark ? 'border-slate-700 bg-slate-950 text-white' : 'border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-900'}`}
+                  />
+                  <input
+                    type="number"
+                    placeholder="$"
+                    value={extraAmount}
+                    onChange={(e) => setExtraAmount(e.target.value)}
+                    className={`min-h-[38px] w-20 rounded-lg border px-2.5 font-mono text-xs ${isTerminalDark ? 'border-slate-700 bg-slate-950 text-white' : 'border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-900'}`}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!extraConcept.trim() || !Number(extraAmount)) return;
+                      setSaleExtraCharges((prev) => [
+                        ...prev,
+                        { concepto: extraConcept.trim(), monto: Number(extraAmount) },
+                      ]);
+                      setExtraConcept('');
+                      setExtraAmount('');
+                    }}
+                    className="min-h-[38px] rounded-lg bg-slate-800 px-3 text-xs font-semibold text-white dark:bg-slate-700"
+                  >
+                    +
+                  </button>
+                </div>
+                {saleExtraCharges.length > 0 && (
+                  <div className="mt-2 space-y-1">
+                    {saleExtraCharges.map((g, i) => (
+                      <div key={i} className="flex items-center justify-between text-xs">
+                        <span>{g.concepto}</span>
+                        <span className="font-mono tabular-nums">
+                          +${g.monto.toFixed(2)}{' '}
+                          <button
+                            type="button"
+                            onClick={() => setSaleExtraCharges((p) => p.filter((_, idx) => idx !== i))}
+                            className="ml-1 text-red-500"
+                          >
+                            ×
+                          </button>
+                        </span>
+                      </div>
+                    ))}
+                  </div>
                 )}
               </div>
 
-              <div className="mt-4 space-y-3 border-t border-slate-200 pt-4 dark:border-slate-800">
-                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                  <div>
-                    <label className="mb-1 block text-[11px] font-medium text-slate-500">Cliente</label>
-                    <select
-                      value={saleClient}
-                      onChange={(e) => handleSelectSaleClient(e.target.value)}
-                      className="min-h-[42px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs dark:border-slate-700 dark:bg-slate-950"
-                    >
-                      <option value="Mostrador">Mostrador (Público General)</option>
-                      {clientes.map((c) => (
-                        <option key={c.clave} value={c.nombre}>
-                          {c.nombre} (Lista {c.num_precio})
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-[11px] font-medium text-slate-500">Método de Pago</label>
-                    <select
-                      value={salePayment}
-                      onChange={(e) => setSalePayment(e.target.value)}
-                      className="min-h-[42px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs dark:border-slate-700 dark:bg-slate-950"
-                    >
-                      <option value="Efectivo">Efectivo</option>
-                      <option value="Tarjeta">Tarjeta</option>
-                      <option value="Transferencia">Transferencia</option>
-                      <option value="Cheque">Cheque</option>
-                      <option value="Otro">Otro</option>
-                      <option value="Crédito">Crédito</option>
-                    </select>
-                  </div>
-                </div>
+              <input
+                type="text"
+                placeholder="Comentarios del ticket..."
+                value={saleComment}
+                onChange={(e) => setSaleComment(e.target.value)}
+                className={`min-h-[42px] w-full rounded-xl border px-3 text-xs ${isTerminalDark ? 'border-slate-700 bg-slate-900 text-white' : 'border-slate-200 bg-slate-50 dark:border-slate-700 dark:bg-slate-950'}`}
+              />
 
-                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                  <select
-                    value={saleOrigin}
-                    onChange={(e) => setSaleOrigin(e.target.value as 'Local' | 'Linea')}
-                    className="min-h-[42px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs dark:border-slate-700 dark:bg-slate-950"
-                  >
-                    <option value="Local">Canal: Tienda Local</option>
-                    <option value="Linea">Canal: Venta en Línea</option>
-                  </select>
-                  <input
-                    type="text"
-                    placeholder="Referencia / Últ. 4 dígitos"
-                    value={saleRef}
-                    onChange={(e) => setSaleRef(e.target.value)}
-                    className="min-h-[42px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs dark:border-slate-700 dark:bg-slate-950"
-                  />
-                </div>
-
-                {/* Extra charges */}
-                <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-slate-950">
-                  <div className="mb-2 text-[11px] font-semibold text-slate-600 dark:text-slate-300">
-                    Cargos Adicionales (Envío, Propina, Empaque)
-                  </div>
-                  <div className="flex gap-1.5">
-                    <input
-                      type="text"
-                      placeholder="Concepto"
-                      value={extraConcept}
-                      onChange={(e) => setExtraConcept(e.target.value)}
-                      className="min-h-[38px] flex-1 rounded-lg border border-slate-200 bg-white px-2.5 text-xs dark:border-slate-700 dark:bg-slate-900"
-                    />
-                    <input
-                      type="number"
-                      placeholder="$"
-                      value={extraAmount}
-                      onChange={(e) => setExtraAmount(e.target.value)}
-                      className="min-h-[38px] w-20 rounded-lg border border-slate-200 bg-white px-2.5 font-mono text-xs dark:border-slate-700 dark:bg-slate-900"
-                    />
+              {/* Quick NumPad for Terminal Oscuro */}
+              {isTerminalDark && (
+                <div className="grid grid-cols-4 gap-1.5">
+                  {['7', '8', '9', 'C', '4', '5', '6', '0', '1', '2', '3', '.'].map((k) => (
                     <button
+                      key={k}
                       type="button"
                       onClick={() => {
-                        if (!extraConcept.trim() || !Number(extraAmount)) return;
-                        setSaleExtraCharges((prev) => [
-                          ...prev,
-                          { concepto: extraConcept.trim(), monto: Number(extraAmount) },
-                        ]);
-                        setExtraConcept('');
-                        setExtraAmount('');
+                        if (k === 'C') setCashReceivedInput('');
+                        else setCashReceivedInput((prev) => `${prev}${k}`);
                       }}
-                      className="min-h-[38px] rounded-lg bg-slate-800 px-3 text-xs font-semibold text-white dark:bg-slate-700"
+                      className="h-9 rounded-lg border border-slate-700 bg-slate-900 font-mono text-xs font-bold text-white hover:bg-slate-800"
                     >
-                      +
+                      {k}
                     </button>
-                  </div>
-                  {saleExtraCharges.length > 0 && (
-                    <div className="mt-2 space-y-1">
-                      {saleExtraCharges.map((g, i) => (
-                        <div key={i} className="flex items-center justify-between text-xs">
-                          <span>{g.concepto}</span>
-                          <span className="font-mono tabular-nums">
-                            +${g.monto.toFixed(2)}{' '}
-                            <button
-                              type="button"
-                              onClick={() => setSaleExtraCharges((p) => p.filter((_, idx) => idx !== i))}
-                              className="ml-1 text-red-500"
-                            >
-                              ×
-                            </button>
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  )}
+                  ))}
                 </div>
+              )}
 
-                <input
-                  type="text"
-                  placeholder="Comentarios del ticket..."
-                  value={saleComment}
-                  onChange={(e) => setSaleComment(e.target.value)}
-                  className="min-h-[42px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs dark:border-slate-700 dark:bg-slate-950"
-                />
+              <div className={`flex items-center justify-between border-t pt-3 ${isTerminalDark ? 'border-slate-800' : 'border-slate-200 dark:border-slate-800'}`}>
+                <span className="text-sm font-semibold text-slate-500">Total a Cobrar</span>
+                <span className={`font-mono font-bold text-emerald-500 tabular-nums ${isTerminalDark ? 'text-3xl' : 'text-2xl'}`}>
+                  ${saleGrandTotal.toFixed(2)}
+                </span>
+              </div>
 
-                <div className="flex items-center justify-between border-t border-slate-200 pt-3 dark:border-slate-800">
-                  <span className="text-sm font-semibold text-slate-600 dark:text-slate-300">Total a Cobrar</span>
-                  <span className="font-mono text-2xl font-bold text-emerald-600 tabular-nums dark:text-emerald-400">
-                    ${saleGrandTotal.toFixed(2)}
-                  </span>
-                </div>
+              <button
+                type="button"
+                disabled={submittingSale}
+                onClick={async () => {
+                  await submitSale();
+                  setCashReceivedInput('');
+                }}
+                className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 text-sm font-bold text-white hover:bg-emerald-700 disabled:opacity-60"
+              >
+                <CreditCard className="h-4 w-4" />
+                <span>
+                  {submittingSale
+                    ? 'Procesando...'
+                    : posSettings.digitalDispatch.evitarImpresionAutomatica
+                    ? 'Cobrar (Ticket Digital)'
+                    : 'Cobrar y Emitir Ticket'}
+                </span>
+              </button>
 
-                <button
-                  type="button"
-                  disabled={submittingSale}
-                  onClick={submitSale}
-                  className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 text-sm font-bold text-white hover:bg-emerald-700 disabled:opacity-60"
-                >
-                  <CreditCard className="h-4 w-4" />
-                  <span>{submittingSale ? 'Procesando...' : 'Cobrar y Emitir Ticket'}</span>
-                </button>
-
-                <div className="flex items-center justify-between rounded-xl bg-slate-100 px-3 py-2 font-mono text-xs font-semibold text-slate-500 dark:bg-slate-950 dark:text-slate-400">
-                  <span>ESC [{cart.reduce((s, l) => s + l.cantidad, 0)}]</span>
-                  <span className="tabular-nums">${saleGrandTotal.toFixed(2)} MXN</span>
-                </div>
+              <div className={`flex items-center justify-between rounded-xl px-3 py-2 font-mono text-xs font-semibold ${isTerminalDark ? 'bg-slate-900 text-slate-400' : 'bg-slate-100 text-slate-500 dark:bg-slate-950 dark:text-slate-400'}`}>
+                <span>ESC [{cart.reduce((s, l) => s + l.cantidad, 0)}]</span>
+                <span className="tabular-nums">${saleGrandTotal.toFixed(2)} MXN</span>
               </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+
+        const kpiStrip = (
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+            <div className="rounded-2xl border border-slate-200 bg-white p-3.5 dark:border-slate-800 dark:bg-slate-900">
+              <div className="text-[10px] font-semibold uppercase text-slate-500">Ventas Hoy</div>
+              <div className="mt-0.5 font-mono text-xl font-bold text-emerald-600 dark:text-emerald-400">
+                ${todayStatsQuick.sum.toFixed(2)}
+              </div>
+            </div>
+            <div className="rounded-2xl border border-slate-200 bg-white p-3.5 dark:border-slate-800 dark:bg-slate-900">
+              <div className="text-[10px] font-semibold uppercase text-slate-500">Tickets Hoy</div>
+              <div className="mt-0.5 font-mono text-xl font-bold text-blue-600 dark:text-blue-400">
+                {todayStatsQuick.count}
+              </div>
+            </div>
+            <div className="rounded-2xl border border-slate-200 bg-white p-3.5 dark:border-slate-800 dark:bg-slate-900">
+              <div className="text-[10px] font-semibold uppercase text-slate-500">Ticket Promedio</div>
+              <div className="mt-0.5 font-mono text-xl font-bold text-slate-900 dark:text-white">
+                ${todayStatsQuick.avg.toFixed(2)}
+              </div>
+            </div>
+            <div className="rounded-2xl border border-slate-200 bg-white p-3.5 dark:border-slate-800 dark:bg-slate-900">
+              <div className="text-[10px] font-semibold uppercase text-slate-500">Rutas Activas</div>
+              <div className="mt-0.5 font-mono text-xl font-bold text-amber-600 dark:text-amber-400">
+                {todayStatsQuick.enRuta}
+              </div>
+            </div>
+          </div>
+        );
+
+        if (posLayout === 'flujo_horizontal') {
+          return (
+            <div className="space-y-4">
+              {searchBarBlock}
+              {catalogBlock}
+              {checkoutBlock}
+            </div>
+          );
+        }
+
+        const isInverted = posLayout === 'invertido';
+        const isSplit50 = posLayout === 'express_mostrador';
+
+        return (
+          <div className="space-y-4">
+            {(posLayout === 'ejecutivo_kpi' || posLayout === 'supermercado') && kpiStrip}
+            {posLayout === 'supermercado' && searchBarBlock}
+            <div className="grid grid-cols-1 gap-5 xl:grid-cols-12">
+              <div
+                className={`space-y-4 ${
+                  isSplit50 ? 'xl:col-span-6' : 'xl:col-span-7'
+                } ${isInverted ? 'xl:order-2' : 'xl:order-1'}`}
+              >
+                {posLayout !== 'supermercado' && searchBarBlock}
+                {catalogBlock}
+              </div>
+              <div
+                className={`space-y-4 ${
+                  isSplit50 ? 'xl:col-span-6' : 'xl:col-span-5'
+                } ${isInverted ? 'xl:order-1' : 'xl:order-2'}`}
+              >
+                {checkoutBlock}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* ==========================================
           2. CATÁLOGO BASE
@@ -3259,13 +3625,42 @@ export const PosModule: React.FC<PosModuleProps> = ({
       )}
 
       {/* ==========================================
-          10. CONFIGURACIÓN DE PUNTO DE VENTA (CATÁLOGO)
+          9B. RUTAS / ENTREGAS Y TRASLADOS A BODEGAS
+          ========================================== */}
+      {activeTab === 'rutas' && (
+        <PosRoutesPanel
+          routes={routes}
+          inventario={inventario}
+          clientes={clientes}
+          branches={posSettings.branches}
+          users={usuarios}
+          username={username}
+          role={role}
+          canManage={isAdmin || canInvPur}
+          activeRegister={activeRegister}
+          onRoutesChanged={setRoutes}
+          onSaleGenerated={(sale) => {
+            onLocalBootstrapUpdate?.((prev) => ({
+              ...prev,
+              ventas: [...prev.ventas, sale],
+            }));
+            setPrintedSale(sale);
+          }}
+          notify={notify}
+        />
+      )}
+
+      {/* ==========================================
+          10. CONFIGURACIÓN COMPLETA DE PUNTO DE VENTA
           ========================================== */}
       {activeTab === 'configuracion' && (
-        <PosCatalogConfigPanel
-          config={catalogConfig}
-          canEdit={isAdmin || canInvPur}
-          onSaved={(next) => setCatalogConfig(next)}
+        <PosSettingsHub
+          company={company}
+          catalogConfig={catalogConfig}
+          settings={posSettings}
+          canEdit={isAdmin || canInvPur || Boolean(modulos?.configuracion)}
+          onCatalogSaved={(next) => setCatalogConfig(next)}
+          onSettingsSaved={(next) => setPosSettings(next)}
           notify={notify}
         />
       )}
@@ -4117,98 +4512,25 @@ export const PosModule: React.FC<PosModuleProps> = ({
         }}
       />
 
-      {printedSale && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
-          <div className="w-full max-w-sm rounded-2xl bg-white p-6 text-slate-900 shadow-2xl">
-            <div className="text-center">
-              <h3 className="text-base font-bold">{company.nombre}</h3>
-              <p className="font-mono text-xs text-slate-500">
-                Ticket #{printedSale.id} · {printedSale.fecha_registro}
-              </p>
-              <p className="text-xs text-slate-600">Cliente: {printedSale.cliente}</p>
-            </div>
-            <div className="my-3 border-y border-dashed border-slate-300 py-2 text-xs">
-              {printedSale.productos.map((l, i) => (
-                <div key={i} className="flex justify-between py-0.5 font-mono">
-                  <span className="truncate pr-2">
-                    {l.cantidad}x {l.descripcion}
-                  </span>
-                  <span>${(l.cantidad * l.precio_venta).toFixed(2)}</span>
-                </div>
-              ))}
-              {printedSale.gastos_adicionales?.map((g, i) => (
-                <div key={i} className="flex justify-between py-0.5 font-mono text-slate-600">
-                  <span>{g.concepto}</span>
-                  <span>${g.monto.toFixed(2)}</span>
-                </div>
-              ))}
-            </div>
-            <div className="flex justify-between font-mono text-base font-bold">
-              <span>TOTAL</span>
-              <span>${printedSale.total.toFixed(2)}</span>
-            </div>
-            <div className="mt-4 flex gap-2 no-print">
-              <button
-                type="button"
-                onClick={() => window.print()}
-                className="min-h-[42px] flex-1 rounded-xl bg-blue-600 text-xs font-semibold text-white"
-              >
-                Imprimir 80mm / PDF
-              </button>
-              <button
-                type="button"
-                onClick={() => setPrintedSale(null)}
-                className="min-h-[42px] flex-1 rounded-xl border border-slate-300 text-xs font-semibold"
-              >
-                Cerrar
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {printedQuote && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
-          <div className="w-full max-w-md rounded-2xl bg-white p-6 text-slate-900 shadow-2xl">
-            <h3 className="text-lg font-bold">
-              {company.nombre} — Cotización #{printedQuote.id}
-            </h3>
-            <p className="text-xs text-slate-500">
-              Cliente: {printedQuote.cliente} · Vigencia: {printedQuote.vigencia || 'N/A'}
-            </p>
-            <div className="my-4 space-y-1 border-y border-slate-200 py-3 font-mono text-xs">
-              {printedQuote.productos.map((p, idx) => (
-                <div key={idx} className="flex justify-between">
-                  <span>
-                    {p.cantidad}x {p.descripcion}
-                  </span>
-                  <span>${(p.cantidad * p.precio_venta).toFixed(2)}</span>
-                </div>
-              ))}
-            </div>
-            <div className="flex justify-between font-mono text-base font-bold">
-              <span>Total</span>
-              <span>${printedQuote.total.toFixed(2)}</span>
-            </div>
-            <div className="mt-4 flex gap-2 no-print">
-              <button
-                type="button"
-                onClick={() => window.print()}
-                className="min-h-[42px] flex-1 rounded-xl bg-blue-600 text-xs font-semibold text-white"
-              >
-                Imprimir
-              </button>
-              <button
-                type="button"
-                onClick={() => setPrintedQuote(null)}
-                className="min-h-[42px] flex-1 rounded-xl border border-slate-300 text-xs font-semibold"
-              >
-                Cerrar
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <PosReceiptModal
+        open={Boolean(printedSale || printedQuote)}
+        company={company}
+        sale={printedSale}
+        quote={printedQuote}
+        client={
+          clientes.find(
+            (c) => c.nombre === (printedSale?.cliente || printedQuote?.cliente)
+          ) || null
+        }
+        ticketFormat={posSettings.ticketFormat}
+        digitalDispatch={posSettings.digitalDispatch}
+        username={username}
+        onClose={() => {
+          setPrintedSale(null);
+          setPrintedQuote(null);
+        }}
+        notify={notify}
+      />
 
       {detailPurchase && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
@@ -4304,6 +4626,27 @@ export const PosModule: React.FC<PosModuleProps> = ({
           setPurchaseModalEditIdx(null);
           setPurSearch('');
         }}
+      />
+
+      <PosRegisterGateModal
+        open={registerGateOpen}
+        registers={posSettings.registers}
+        currentRegisterId={activeRegister?.id}
+        username={username}
+        canDismiss={Boolean(activeRegister)}
+        onSelect={(reg, remember) => {
+          setActiveRegister(reg);
+          setRegisterGateOpen(false);
+          if (remember) {
+            try {
+              localStorage.setItem(`cistek_pos_reg_${company.id}_${username}`, reg.id);
+            } catch {
+              // ignore storage errors
+            }
+          }
+          notify('Caja Activa Asignada', `Trabajarás en Caja #${reg.numero} · ${reg.nombre}`);
+        }}
+        onClose={() => setRegisterGateOpen(false)}
       />
     </div>
   );
