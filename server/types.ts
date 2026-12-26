@@ -93,6 +93,7 @@ export interface ModulePermissions {
   gimnasio?: boolean;
   contabilidad: boolean;
   configuracion: boolean;
+  auditoria_sesiones?: boolean;
   ventas?: boolean;
   inventario_compras?: boolean;
   repartidor?: boolean;
@@ -102,6 +103,30 @@ export interface ModulePermissions {
   gimnasio_coach?: boolean;
   gimnasio_cliente?: boolean;
   extra_modulos?: Record<string, boolean>;
+}
+
+export type SessionLogKind =
+  | 'inicio_sesion'
+  | 'cierre_sesion'
+  | 'fin_turno'
+  | 'pausa_turno'
+  | 'break_salida'
+  | 'break_regreso'
+  | 'permiso_salida'
+  | 'salir_empresa';
+
+export interface SessionLogEntry {
+  id: string;
+  usuario: string;
+  role: UserRole;
+  tipo: SessionLogKind;
+  metodo_o_motivo: string;
+  minutos?: number;
+  autorizado_por?: string;
+  ip?: string;
+  fecha: string;
+  fecha_hora: string;
+  ts: number;
 }
 
 export interface CompanyRecord {

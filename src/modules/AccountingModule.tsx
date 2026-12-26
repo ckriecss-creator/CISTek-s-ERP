@@ -1,7 +1,15 @@
 import React, { useMemo, useState } from 'react';
 import { BookOpen, DollarSign, Users } from 'lucide-react';
 import { apiRequest } from '../lib/api';
-import type { AccountLedgerEntry, AccountingExpense, ModulePermissions, UserRole } from '../types/erp';
+import { SessionAuditPanel } from '../components/SessionAuditPanel';
+import type {
+  AccountLedgerEntry,
+  AccountingExpense,
+  BreakStatus,
+  ModulePermissions,
+  SessionLogEntry,
+  UserRole,
+} from '../types/erp';
 
 interface AccountingModuleProps {
   role: UserRole;
@@ -9,6 +17,9 @@ interface AccountingModuleProps {
   users: Array<{ nombre: string; correo: string; role: UserRole }>;
   expenses: AccountingExpense[];
   cuentasEmp: AccountLedgerEntry[];
+  sesionesLog?: SessionLogEntry[];
+  onlineUsers?: string[];
+  breaks?: Record<string, BreakStatus>;
   notify: (title: string, msg: string) => void;
 }
 
@@ -18,9 +29,15 @@ export const AccountingModule: React.FC<AccountingModuleProps> = ({
   users,
   expenses,
   cuentasEmp,
+  sesionesLog = [],
+  onlineUsers = [],
+  breaks = {},
   notify,
 }) => {
   const isAdmin = role === 'admin' || role === 'creador';
+  const canFullAccounting = isAdmin || Boolean(modulos?.contabilidad);
+  const canViewSessions =
+    canFullAccounting || Boolean(modulos?.auditoria_sesiones);
   const canAbono =
     isAdmin ||
     role === 'usuario/ventas' ||
@@ -89,6 +106,20 @@ export const AccountingModule: React.FC<AccountingModuleProps> = ({
       notify('Error', (err as Error).message);
     }
   };
+
+  if (!canFullAccounting && canViewSessions) {
+    return (
+      <div className="space-y-5">
+        <SessionAuditPanel
+          entries={sesionesLog}
+          users={users}
+          onlineUsers={onlineUsers}
+          breaks={breaks}
+          title="Control de Sesiones, Cierres y Salidas del Personal"
+        />
+      </div>
+    );
+  }
 
   return (
     <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
@@ -287,6 +318,18 @@ export const AccountingModule: React.FC<AccountingModuleProps> = ({
           </div>
         </div>
       </section>
+
+      {canViewSessions && (
+        <div className="xl:col-span-12">
+          <SessionAuditPanel
+            entries={sesionesLog}
+            users={users}
+            onlineUsers={onlineUsers}
+            breaks={breaks}
+            title="Control de Sesiones, Cierres y Salidas del Personal"
+          />
+        </div>
+      )}
     </div>
   );
 };

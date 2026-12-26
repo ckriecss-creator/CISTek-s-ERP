@@ -171,6 +171,7 @@ export async function analyzeProductsDocumentWithAi(params: {
     store: false,
     system_instruction: systemInstruction,
     input: inputParts,
+    generation_config: { thinking_level: 'low' },
     response_format: {
       type: 'text',
       mime_type: 'application/json',
@@ -476,6 +477,7 @@ export async function analyzeExistingInventoryWithAi(params: {
     store: false,
     system_instruction: systemInstruction,
     input: [{ type: 'text', text: promptText }],
+    generation_config: { thinking_level: 'low' },
     response_format: {
       type: 'text',
       mime_type: 'application/json',

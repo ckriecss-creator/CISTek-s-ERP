@@ -37,6 +37,7 @@ import {
 } from '../lib/businessAreas';
 import { TailscaleConfigSection } from '../components/TailscaleConfigSection';
 import { ServerPromoteSection } from '../components/ServerPromoteSection';
+import { SessionAuditPanel } from '../components/SessionAuditPanel';
 import {
   DEFAULT_ALERT_SOUND_ID,
   DEFAULT_CALENDAR_SOUND_ID,
@@ -55,6 +56,7 @@ import {
 } from '../lib/themes';
 import type {
   AuditEntry,
+  BreakStatus,
   ColorThemeId,
   CompanyRentConfig,
   CustomAreaDef,
@@ -66,6 +68,7 @@ import type {
   PublicUser,
   RentActivityMode,
   SeasonalThemeId,
+  SessionLogEntry,
   SystemConfig,
   UserPreferences,
   UserRole,
@@ -76,6 +79,9 @@ interface AdminModuleProps {
   user: PublicUser;
   sys: SystemConfig;
   auditoria: AuditEntry[];
+  sesionesLog?: SessionLogEntry[];
+  onlineUsers?: string[];
+  breaks?: Record<string, BreakStatus>;
   globalUi?: GlobalUiConfig;
   onGlobalUiUpdated?: (cfg: GlobalUiConfig) => void;
   onSavePrefs?: (prefs: UserPreferences) => Promise<void>;
@@ -90,6 +96,7 @@ const DEFAULT_MODS: ModulePermissions = {
   gimnasio: false,
   contabilidad: false,
   configuracion: false,
+  auditoria_sesiones: false,
   ventas: true,
   inventario_compras: false,
   restaurante_meseros: true,
@@ -104,6 +111,9 @@ export const AdminModule: React.FC<AdminModuleProps> = ({
   user,
   sys,
   auditoria,
+  sesionesLog = [],
+  onlineUsers = [],
+  breaks = {},
   globalUi,
   onGlobalUiUpdated,
   onSavePrefs,
@@ -1163,6 +1173,18 @@ export const AdminModule: React.FC<AdminModuleProps> = ({
                   />
                   <span>Admin / Configuración</span>
                 </label>
+                <label className="col-span-2 flex min-h-[32px] items-center gap-2 rounded-lg border border-emerald-500/20 bg-emerald-500/5 px-2.5">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(uMods.auditoria_sesiones)}
+                    onChange={(e) =>
+                      setUMods((p) => ({ ...p, auditoria_sesiones: e.target.checked }))
+                    }
+                  />
+                  <span className="font-medium text-emerald-700 dark:text-emerald-300">
+                    Auditoría: Ver Sesiones y Salidas
+                  </span>
+                </label>
 
                 {activeCompanyExtraAreas.length > 0 && (
                   <div className="col-span-2 mt-1 border-t border-slate-200 pt-2 dark:border-slate-800">
@@ -1252,6 +1274,12 @@ export const AdminModule: React.FC<AdminModuleProps> = ({
                         )}
                         {allowGym && u.modulos?.gimnasio_cliente && (
                           <span className="text-teal-600 dark:text-teal-400">Socio Gym APK</span>
+                        )}
+                        {u.modulos?.contabilidad && (
+                          <span className="text-indigo-600 dark:text-indigo-400">Contabilidad</span>
+                        )}
+                        {u.modulos?.auditoria_sesiones && (
+                          <span className="text-emerald-600 dark:text-emerald-400">Sesiones</span>
                         )}
                       </>
                     )}
@@ -2750,6 +2778,14 @@ export const AdminModule: React.FC<AdminModuleProps> = ({
       {/* ==========================================
           4. AUDITORÍA & MANTENIMIENTO
           ========================================== */}
+      <SessionAuditPanel
+        entries={sesionesLog}
+        users={usersList}
+        onlineUsers={onlineUsers}
+        breaks={breaks}
+        title="Control de Sesiones, Cierres y Salidas"
+      />
+
       <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2 text-blue-600 dark:text-blue-400">

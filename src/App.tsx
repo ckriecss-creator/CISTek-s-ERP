@@ -627,6 +627,8 @@ export default function App() {
                 return { ...prev, cuentasEmp: payload as BootstrapData['cuentasEmp'] };
               case 'actualizar_auditoria':
                 return { ...prev, auditoria: payload as BootstrapData['auditoria'] };
+              case 'actualizar_sesiones_log':
+                return { ...prev, sesionesLog: payload as BootstrapData['sesionesLog'] };
               case 'usuarios_chat_actualizados':
                 return { ...prev, usuarios: payload as BootstrapData['usuarios'] };
               case 'sys_actualizado':
@@ -878,6 +880,10 @@ export default function App() {
   };
 
   const handleUserOnlyLogout = () => {
+    void apiRequest('/api/auth/logout', {
+      method: 'POST',
+      body: JSON.stringify({ motivo: 'Cierre de sesión de usuario' }),
+    }).catch(() => {});
     wsRef.current?.close();
     setAuthToken(null);
     setToken(null);
@@ -886,6 +892,10 @@ export default function App() {
   };
 
   const handleLogout = () => {
+    void apiRequest('/api/auth/logout', {
+      method: 'POST',
+      body: JSON.stringify({ motivo: 'Cierre de sesión y empresa' }),
+    }).catch(() => {});
     wsRef.current?.close();
     void logoutGoogle();
     try {
@@ -1398,6 +1408,9 @@ export default function App() {
             users={state.usuarios}
             expenses={state.contabilidad}
             cuentasEmp={state.cuentasEmp}
+            sesionesLog={state.sesionesLog || []}
+            onlineUsers={state.onlineUsers}
+            breaks={state.breaks}
             notify={notify}
           />
         )}
@@ -1408,6 +1421,9 @@ export default function App() {
             user={me}
             sys={sys}
             auditoria={state.auditoria}
+            sesionesLog={state.sesionesLog || []}
+            onlineUsers={state.onlineUsers}
+            breaks={state.breaks}
             globalUi={effectiveGlobalUi}
             onGlobalUiUpdated={(cfg) =>
               setState((prev) => (prev ? { ...prev, globalUi: cfg } : prev))

@@ -111671,6 +111671,7 @@ ${textContent}
     store: false,
     system_instruction: systemInstruction,
     input: inputParts,
+    generation_config: { thinking_level: "low" },
     response_format: {
       type: "text",
       mime_type: "application/json",
@@ -111878,6 +111879,7 @@ async function analyzeExistingInventoryWithAi(params) {
     store: false,
     system_instruction: systemInstruction,
     input: [{ type: "text", text: promptText }],
+    generation_config: { thinking_level: "low" },
     response_format: {
       type: "text",
       mime_type: "application/json",
@@ -112310,6 +112312,7 @@ async function scanInvoiceWithAi(params) {
     model: "gemini-helium",
     system_instruction: systemInstruction,
     input: inputParts,
+    generation_config: { thinking_level: "low" },
     store: false,
     response_format: {
       type: "text",
@@ -112723,17 +112726,75 @@ function loadGlobalUiConfig() {
 function saveGlobalUiConfig(cfg) {
   saveJson(GLOBAL_UI_FILE, cfg);
 }
+var userDataEnvPath = import_path6.default.join(DATA_DIR, ".env");
+if (import_fs5.default.existsSync(userDataEnvPath)) {
+  import_dotenv.default.config({ path: userDataEnvPath, override: false });
+}
 function getServerGemini() {
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  let apiKey = (process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || "").trim();
+  if (!apiKey) {
+    for (const candidate of [userDataEnvPath, import_path6.default.join(BASE_DIR, ".env")]) {
+      if (import_fs5.default.existsSync(candidate)) {
+        import_dotenv.default.config({ path: candidate, override: false });
+      }
+    }
+    apiKey = (process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || "").trim();
+  }
   if (!apiKey) return null;
   return new GoogleGenAI2({
     apiKey,
     httpOptions: { headers: { "User-Agent": "aistudio-build" } }
   });
 }
-var userDataEnvPath = import_path6.default.join(DATA_DIR, ".env");
-if (import_fs5.default.existsSync(userDataEnvPath)) {
-  import_dotenv.default.config({ path: userDataEnvPath, override: false });
+function getClientIp(req) {
+  const fwd = req.headers["x-forwarded-for"];
+  const raw = Array.isArray(fwd) ? fwd[0] : typeof fwd === "string" ? fwd.split(",")[0] : "";
+  return (raw || req.socket?.remoteAddress || "").replace(/^::ffff:/, "").trim().slice(0, 64);
+}
+function canUserViewSessionAudit(user, roleFallback) {
+  const r2 = user?.role || roleFallback;
+  if (r2 === "admin" || r2 === "creador") return true;
+  return Boolean(user?.modulos?.contabilidad || user?.modulos?.auditoria_sesiones);
+}
+function appendSessionLog(companyId, entry) {
+  const now = /* @__PURE__ */ new Date();
+  const rec = {
+    id: `ses_${Date.now()}_${import_crypto3.default.randomBytes(3).toString("hex")}`,
+    usuario: entry.usuario,
+    role: entry.role,
+    tipo: entry.tipo,
+    metodo_o_motivo: entry.metodo_o_motivo,
+    minutos: entry.minutos,
+    autorizado_por: entry.autorizado_por,
+    ip: entry.ip,
+    fecha: formatDate10(now),
+    fecha_hora: formatDateTime12h(now),
+    ts: now.getTime()
+  };
+  const logPath = getCompanyFile(companyId, "logs/sesiones_salidas.json");
+  const list = loadJson(logPath, []);
+  list.push(rec);
+  const trimmed = list.length > 5e3 ? list.slice(-5e3) : list;
+  saveJson(logPath, trimmed);
+  broadcastToCompany(companyId, "actualizar_sesiones_log", trimmed);
+  if (!entry.skipAudit) {
+    const labelMap = {
+      inicio_sesion: "Inicio de Sesi\xF3n",
+      cierre_sesion: "Cierre de Sesi\xF3n",
+      fin_turno: "Fin de Turno",
+      pausa_turno: "Pausa de Turno",
+      break_salida: "Salida / Break",
+      break_regreso: "Regreso de Break",
+      permiso_salida: "Permiso / Otro Motivo",
+      salir_empresa: "Salida de Empresa"
+    };
+    const parts = [entry.metodo_o_motivo];
+    if (entry.autorizado_por) parts.push(`Autoriz\xF3: ${entry.autorizado_por}`);
+    if (entry.ip) parts.push(`IP: ${entry.ip}`);
+    const audit = appendAudit(companyId, entry.usuario, labelMap[entry.tipo], parts.filter(Boolean).join(" \xB7 "));
+    broadcastToCompany(companyId, "actualizar_auditoria", audit);
+  }
+  return trimmed;
 }
 function getFirebaseWebApiKey() {
   const candidates = [
@@ -113897,6 +113958,13 @@ app.post("/api/auth/user-login", (req, res) => {
     email: user.correo,
     role: user.role
   });
+  appendSessionLog(companyId, {
+    usuario: user.nombre,
+    role: user.role,
+    tipo: "inicio_sesion",
+    metodo_o_motivo: "Usuario y contrase\xF1a",
+    ip: getClientIp(req)
+  });
   res.json({
     token: userToken,
     company: {
@@ -113974,6 +114042,13 @@ app.post("/api/auth/direct-email-login", (req, res) => {
       email: creator.correo,
       role: "creador"
     });
+    appendSessionLog("master", {
+      usuario: creator.nombre,
+      role: "creador",
+      tipo: "inicio_sesion",
+      metodo_o_motivo: "Correo directo (Creador)",
+      ip: getClientIp(req)
+    });
     res.json({
       mode: "user",
       token: userToken,
@@ -114021,6 +114096,13 @@ app.post("/api/auth/direct-email-login", (req, res) => {
         username: matchedUser.nombre,
         email: matchedUser.correo,
         role: matchedUser.role
+      });
+      appendSessionLog(comp.id, {
+        usuario: matchedUser.nombre,
+        role: matchedUser.role,
+        tipo: "inicio_sesion",
+        metodo_o_motivo: "Correo directo",
+        ip: getClientIp(req)
       });
       const sysCfg = loadJson(getCompanyFile(comp.id, "config/sistema.json"), {});
       res.json({
@@ -114239,6 +114321,13 @@ app.post("/api/auth/google-login", async (req, res) => {
         email: creator.correo,
         role: creator.role
       });
+      appendSessionLog("master", {
+        usuario: creator.nombre,
+        role: creator.role,
+        tipo: "inicio_sesion",
+        metodo_o_motivo: "Google Sign-In (Creador)",
+        ip: getClientIp(req)
+      });
       res.json({
         mode: "user",
         token,
@@ -114306,6 +114395,13 @@ app.post("/api/auth/google-login", async (req, res) => {
           username: matchedUser.nombre,
           email: matchedUser.correo,
           role: matchedUser.role
+        });
+        appendSessionLog(comp.id, {
+          usuario: matchedUser.nombre,
+          role: matchedUser.role,
+          tipo: "inicio_sesion",
+          metodo_o_motivo: "Google Sign-In",
+          ip: getClientIp(req)
         });
         res.json({
           mode: "user",
@@ -114536,6 +114632,7 @@ app.get("/api/bootstrap", requireUserAuth, (req, res) => {
   }
   chatSidebar.reverse();
   const canAdmin = role === "admin" || role === "creador";
+  const canViewSessions = canUserViewSessionAudit(me, role);
   const allHelpdesk = loadHelpdesk();
   const helpdesk = companyId === "master" ? allHelpdesk : allHelpdesk.filter((t2) => t2.empresaId === companyId);
   const gymEnabled = Boolean(comp?.modulos?.gimnasio || comp?.renta?.gimnasio?.activa || companyId === "master");
@@ -114606,8 +114703,9 @@ app.get("/api/bootstrap", requireUserAuth, (req, res) => {
       getCompanyFile(companyId, "logs/cuentas_empleados.json"),
       []
     ),
-    contabilidad: canAdmin ? loadJson(getCompanyFile(companyId, "logs/contabilidad.json"), []) : [],
-    auditoria: canAdmin ? loadJson(getCompanyFile(companyId, "logs/auditoria.json"), []) : [],
+    contabilidad: canAdmin || Boolean(me?.modulos?.contabilidad) ? loadJson(getCompanyFile(companyId, "logs/contabilidad.json"), []) : [],
+    auditoria: canViewSessions ? loadJson(getCompanyFile(companyId, "logs/auditoria.json"), []) : [],
+    sesionesLog: canViewSessions ? loadJson(getCompanyFile(companyId, "logs/sesiones_salidas.json"), []) : [],
     mesasRestaurante: loadJson(
       getCompanyFile(companyId, "logs/restaurante_mesas.json"),
       []
@@ -114988,6 +115086,16 @@ app.post("/api/breaks/start", requireUserAuth, (req, res) => {
     body.tipo === "pausar_turno" ? "Pausa de Turno" : "Estado Break",
     `Registr\xF3 salida: ${motivoFinal}`
   );
+  const actorStart = findUserByIdentifier(companyId, username);
+  appendSessionLog(companyId, {
+    usuario: username,
+    role: actorStart?.role || req.auth.role || "user",
+    tipo: body.tipo === "pausar_turno" ? "pausa_turno" : "break_salida",
+    metodo_o_motivo: motivoFinal,
+    minutos: minutos || void 0,
+    ip: getClientIp(req),
+    skipAudit: true
+  });
   broadcastToCompany(companyId, "actualizar_breaks_global", companyBreaks);
   broadcastToCompany(companyId, "actualizar_auditoria", audit);
   res.json(companyBreaks);
@@ -115007,6 +115115,15 @@ app.post("/api/breaks/end", requireUserAuth, (req, res) => {
   });
   saveJson(p, hist);
   const audit = appendAudit(companyId, username, "Estado Activo", "Regres\xF3 de su break.");
+  const actorEnd = findUserByIdentifier(companyId, username);
+  appendSessionLog(companyId, {
+    usuario: username,
+    role: actorEnd?.role || req.auth.role || "user",
+    tipo: "break_regreso",
+    metodo_o_motivo: "Regreso de break / pausa",
+    ip: getClientIp(req),
+    skipAudit: true
+  });
   broadcastToCompany(companyId, "actualizar_breaks_global", companyBreaks);
   broadcastToCompany(companyId, "actualizar_auditoria", audit);
   res.json(companyBreaks);
@@ -115107,8 +115224,55 @@ app.post("/api/auth/logout-reason", requireUserAuth, (req, res) => {
     }
   }
   const audit = appendAudit(companyId, username, label, detailParts.join(" \xB7 "));
+  const actorOut = findUserByIdentifier(companyId, username);
+  const kindMap = {
+    terminar_turno: "fin_turno",
+    pausar_turno: "pausa_turno",
+    otro_motivo: "permiso_salida",
+    salir_empresa: "salir_empresa"
+  };
+  appendSessionLog(companyId, {
+    usuario: username,
+    role: actorOut?.role || req.auth.role || "user",
+    tipo: kindMap[tipo] || "cierre_sesion",
+    metodo_o_motivo: motivo || label,
+    minutos: minutos || void 0,
+    autorizado_por: autorizadoPor || void 0,
+    ip: getClientIp(req),
+    skipAudit: true
+  });
   broadcastToCompany(companyId, "actualizar_auditoria", audit);
   res.json({ ok: true });
+});
+app.post("/api/auth/logout", requireUserAuth, (req, res) => {
+  const companyId = req.auth.companyId;
+  const username = req.auth.username || "Usuario";
+  const body = req.body || {};
+  const actor = findUserByIdentifier(companyId, username);
+  appendSessionLog(companyId, {
+    usuario: username,
+    role: actor?.role || req.auth.role || "user",
+    tipo: "cierre_sesion",
+    metodo_o_motivo: typeof body.motivo === "string" && body.motivo.trim() ? body.motivo.trim().slice(0, 120) : "Cierre de sesi\xF3n manual",
+    ip: getClientIp(req)
+  });
+  res.json({ ok: true });
+});
+app.get("/api/audit/sessions", requireUserAuth, (req, res) => {
+  const companyId = req.auth.companyId;
+  const username = req.auth.username;
+  const actor = findUserByIdentifier(companyId, username);
+  if (!canUserViewSessionAudit(actor, req.auth.role)) {
+    res.status(403).json({
+      error: "No tienes permiso para ver el registro de sesiones y salidas."
+    });
+    return;
+  }
+  const list = loadJson(
+    getCompanyFile(companyId, "logs/sesiones_salidas.json"),
+    []
+  );
+  res.json(list);
 });
 var BACKUP_SECTION_FILES = /* @__PURE__ */ new Set([
   "chat_logs/memoria.json",
@@ -115127,6 +115291,7 @@ var BACKUP_SECTION_FILES = /* @__PURE__ */ new Set([
   "gym/routines.json",
   "gym/visits.json",
   "logs/auditoria.json",
+  "logs/sesiones_salidas.json",
   "logs/breaks.json",
   "logs/caja.json",
   "logs/cfdi_requests.json",

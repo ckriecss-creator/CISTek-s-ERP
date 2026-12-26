@@ -186,6 +186,10 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
       Boolean(uMods.gimnasio_coach) ||
       Boolean(uMods.gimnasio_cliente));
 
+  const canFullAccounting = isAdmin ? cMods.contabilidad : Boolean(!isPureGymMember && uMods.contabilidad);
+  const canSessionsOnly = Boolean(!canFullAccounting && !isPureGymMember && uMods.auditoria_sesiones);
+  const hasAccountingAccess = canFullAccounting || canSessionsOnly;
+
   const rawNavItems: NavItemDef[] = [
     {
       key: 'inicio',
@@ -245,10 +249,10 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
     },
     {
       key: 'contabilidad',
-      label: 'Contabilidad',
-      shortLabel: 'Contab.',
+      label: canSessionsOnly ? 'Sesiones y Salidas' : 'Contabilidad',
+      shortLabel: canSessionsOnly ? 'Sesiones' : 'Contab.',
       icon: BookOpen,
-      visible: isAdmin && cMods.contabilidad,
+      visible: hasAccountingAccess,
       pcColorClass: 'text-emerald-400',
     },
     {
@@ -958,11 +962,16 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
               .filter((i) => !['inicio', 'gimnasio', 'usuario', 'contabilidad', 'admin', 'actualizaciones'].includes(i.key))
               .map((item) => renderDesktopNavBtn(item.key, item.label, item.icon, item.pcColorClass))}
 
-            {(isAdmin && (cMods.contabilidad || cMods.configuracion) || canManageUpdates) && (
+            {(hasAccountingAccess || (isAdmin && cMods.configuracion) || canManageUpdates) && (
               <>
                 <div className="my-2 border-b border-slate-200 dark:border-white/10" />
-                {isAdmin && cMods.contabilidad &&
-                  renderDesktopNavBtn('contabilidad', 'Contabilidad', BookOpen, 'text-emerald-500 dark:text-emerald-400')}
+                {hasAccountingAccess &&
+                  renderDesktopNavBtn(
+                    'contabilidad',
+                    canSessionsOnly ? 'Sesiones y Salidas' : 'Contabilidad',
+                    BookOpen,
+                    'text-emerald-500 dark:text-emerald-400'
+                  )}
                 {isAdmin && cMods.configuracion &&
                   renderDesktopNavBtn('admin', 'Configuración', Settings, 'text-green-600 dark:text-green-400')}
                 {canManageUpdates &&

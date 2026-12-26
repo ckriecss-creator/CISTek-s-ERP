@@ -20,6 +20,7 @@ import {
   Utensils,
 } from 'lucide-react';
 import { DEFAULT_ALERT_SOUND_ID } from '../lib/soundCatalog';
+import { RecipientSearchSelector } from '../components/RecipientSearchSelector';
 import type {
   AlertItem,
   CalendarEvent,
@@ -242,25 +243,13 @@ export const DashboardLayouts: React.FC<AltDashboardProps> = (p) => {
       <h3 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-red-600 dark:text-red-400">
         <Crown className="h-3.5 w-3.5" /> Admin Tareas (Asignar)
       </h3>
-      <div className="flex max-h-20 flex-wrap gap-1 overflow-y-auto rounded-lg bg-slate-50 p-1.5 dark:bg-slate-950">
-        {p.recipientOptions.map((opt) => {
-          const selected = p.adminDest.includes(opt);
-          return (
-            <button
-              key={opt}
-              type="button"
-              onClick={() => p.toggleRecipient(p.adminDest, p.setAdminDest, opt)}
-              className={`rounded-md border px-2 py-0.5 text-[10px] font-semibold ${
-                selected
-                  ? 'border-red-500 bg-red-500/15 font-bold text-red-600 dark:text-red-300'
-                  : 'border-transparent bg-slate-200/70 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
-              }`}
-            >
-              {opt === 'GENERAL' ? 'TODOS' : opt}
-            </button>
-          );
-        })}
-      </div>
+      <RecipientSearchSelector
+        options={p.recipientOptions}
+        selected={p.adminDest}
+        onChange={p.setAdminDest}
+        compact
+        label="Asignar a:"
+      />
       <input
         type="text"
         required

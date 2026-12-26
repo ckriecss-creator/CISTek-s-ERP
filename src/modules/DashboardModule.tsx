@@ -21,6 +21,7 @@ import { apiRequest, buildUploadUrl, uploadFile } from '../lib/api';
 import { syncTransactionToCloud } from '../lib/cloudMirror';
 import { enqueueOfflineOp, isOfflineNetworkError, makeClientTxId } from '../lib/offlineSync';
 import { DEFAULT_ALERT_SOUND_ID, SOUND_CATALOG, playCatalogSound } from '../lib/soundCatalog';
+import { RecipientSearchSelector } from '../components/RecipientSearchSelector';
 import { DashboardLayouts } from './DashboardLayouts';
 import type {
   AlertItem,
@@ -130,11 +131,16 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
   }, []);
 
   const toggleRecipient = (list: string[], setList: (v: string[]) => void, value: string) => {
-    if (list.includes(value)) {
-      const next = list.filter((x) => x !== value);
+    if (value === 'GENERAL') {
+      setList(['GENERAL']);
+      return;
+    }
+    const withoutGeneral = list.filter((x) => x !== 'GENERAL');
+    if (withoutGeneral.includes(value)) {
+      const next = withoutGeneral.filter((x) => x !== value);
       setList(next.length > 0 ? next : ['GENERAL']);
     } else {
-      setList([...list, value]);
+      setList([...withoutGeneral, value]);
     }
   };
 
@@ -950,26 +956,12 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
                 <ChevronDown className="h-4 w-4 opacity-60" />
               </summary>
               <form onSubmit={handleAdminTask} className="space-y-2.5 p-4">
-                <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">Asignar a:</p>
-                <div className="grid max-h-24 grid-cols-2 gap-1.5 overflow-y-auto rounded-lg bg-slate-50 p-2 dark:bg-slate-950">
-                  {recipientOptions.map((opt) => {
-                    const selected = adminDest.includes(opt);
-                    return (
-                      <button
-                        key={opt}
-                        type="button"
-                        onClick={() => toggleRecipient(adminDest, setAdminDest, opt)}
-                        className={`min-h-[32px] truncate rounded-md border px-2 text-[11px] font-medium ${
-                          selected
-                            ? 'border-red-500 bg-red-500/15 font-bold text-red-500'
-                            : 'border-transparent bg-slate-200/60 text-slate-600 dark:bg-slate-800/70 dark:text-slate-300'
-                        }`}
-                      >
-                        {opt === 'GENERAL' ? 'TODOS' : opt}
-                      </button>
-                    );
-                  })}
-                </div>
+                <RecipientSearchSelector
+                  options={recipientOptions}
+                  selected={adminDest}
+                  onChange={setAdminDest}
+                  label="Asignar a:"
+                />
                 <input
                   type="text"
                   required
@@ -1306,25 +1298,12 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
               <h2 className="text-sm font-bold text-slate-900 dark:text-white">
                 Asignar Tarea a Personal
               </h2>
-              <div className="flex max-h-24 flex-wrap gap-1.5 overflow-y-auto">
-                {recipientOptions.map((opt) => {
-                  const selected = adminDest.includes(opt);
-                  return (
-                    <button
-                      key={opt}
-                      type="button"
-                      onClick={() => toggleRecipient(adminDest, setAdminDest, opt)}
-                      className={`min-h-[34px] rounded-lg px-2.5 text-xs font-medium ${
-                        selected
-                          ? 'bg-red-600 text-white'
-                          : 'border border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-300'
-                      }`}
-                    >
-                      {opt === 'GENERAL' ? 'Todos' : opt}
-                    </button>
-                  );
-                })}
-              </div>
+              <RecipientSearchSelector
+                options={recipientOptions}
+                selected={adminDest}
+                onChange={setAdminDest}
+                label="Destinatarios:"
+              />
               <input
                 type="text"
                 required

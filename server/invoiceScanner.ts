@@ -432,6 +432,7 @@ export async function scanInvoiceWithAi(params: {
     model: 'gemini-helium',
     system_instruction: systemInstruction,
     input: inputParts,
+    generation_config: { thinking_level: 'low' },
     store: false,
     response_format: {
       type: 'text',
