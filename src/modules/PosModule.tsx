@@ -15,6 +15,7 @@ import {
   Printer,
   RotateCcw,
   Search,
+  Settings,
   ShoppingBag,
   ShoppingCart,
   Sparkles,
@@ -27,8 +28,11 @@ import {
 import { apiRequest, buildUploadUrl, uploadFile } from '../lib/api';
 import { syncCatalogProductToCloud, syncTransactionToCloud } from '../lib/cloudMirror';
 import { enqueueOfflineOp, isOfflineNetworkError, makeClientTxId } from '../lib/offlineSync';
+import { CashCutModal } from '../components/CashCutModal';
 import { InventoryAiAnalysisModal } from '../components/InventoryAiAnalysisModal';
+import { PosCatalogConfigPanel } from '../components/PosCatalogConfigPanel';
 import { ProductAiImportModal } from '../components/ProductAiImportModal';
+import { PurchaseLineEntryModal } from '../components/PurchaseLineEntryModal';
 import {
   POS_ACTION_META,
   PosExtrasModals,
@@ -39,9 +43,11 @@ import type { HeldSaleTicket, PosActionKey } from '../components/PosToolsMenu';
 import type {
   AccountLedgerEntry,
   BootstrapData,
+  CashCutDetail,
   CashMovement,
   ClientItem,
   ModulePermissions,
+  PosCatalogConfig,
   PosOrderRecord,
   ProductItem,
   PublicCompany,
@@ -82,7 +88,8 @@ type PosTab =
   | 'consultas'
   | 'cotizaciones'
   | 'compras'
-  | 'estadisticas';
+  | 'estadisticas'
+  | 'configuracion';
 
 function getTodayPrefix(): string {
   const d = new Date();
@@ -226,6 +233,13 @@ export const PosModule: React.FC<PosModuleProps> = ({
         if (cfg && typeof cfg === 'object') setScaleConfig(cfg);
       })
       .catch(() => undefined);
+    void apiRequest<PosCatalogConfig>('/api/pos/catalog-config')
+      .then((cfg) => {
+        if (cfg && typeof cfg === 'object' && Array.isArray(cfg.priceTiers) && cfg.priceTiers.length > 0) {
+          setCatalogConfig(cfg);
+        }
+      })
+      .catch(() => undefined);
   }, [company.id]);
 
   const sellerOptions = useMemo(() => {
@@ -268,9 +282,9 @@ export const PosModule: React.FC<PosModuleProps> = ({
   const [pSupCosts, setPSupCosts] = useState<Array<{ prov: string; costo_sin_impuesto: number; costo_con_impuesto: number }>>([]);
   const [pSupName, setPSupName] = useState('');
   const [pSupCostNoTax, setPSupCostNoTax] = useState('');
-  const [pUtils, setPUtils] = useState<[string, string, string, string]>(['30', '25', '20', '15']);
-  const [pPricesNoTax, setPPricesNoTax] = useState<[string, string, string, string]>(['0', '0', '0', '0']);
-  const [pPricesWithTax, setPPricesWithTax] = useState<[string, string, string, string]>(['0', '0', '0', '0']);
+  const [pUtils, setPUtils] = useState<string[]>(['30', '25', '20', '15']);
+  const [pPricesNoTax, setPPricesNoTax] = useState<string[]>(['0', '0', '0', '0']);
+  const [pPricesWithTax, setPPricesWithTax] = useState<string[]>(['0', '0', '0', '0']);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
 
   // ==========================================
@@ -354,10 +368,19 @@ export const PosModule: React.FC<PosModuleProps> = ({
   const [purExtraTaxes, setPurExtraTaxes] = useState<Array<{ concepto: string; monto: number }>>([]);
   const [purTaxConcept, setPurTaxConcept] = useState('IVA');
   const [purTaxAmount, setPurTaxAmount] = useState('');
-  const [purNewCode, setPurNewCode] = useState('');
-  const [purNewDesc, setPurNewDesc] = useState('');
-  const [purNewQty, setPurNewQty] = useState('1');
-  const [purNewCost, setPurNewCost] = useState('');
+  const [catalogConfig, setCatalogConfig] = useState<PosCatalogConfig>({
+    ivaDefault: 16,
+    priceTiers: [
+      { nombre: 'Público', utilidadPct: 30 },
+      { nombre: 'Mayoreo', utilidadPct: 25 },
+      { nombre: 'Taller / Especial', utilidadPct: 20 },
+      { nombre: 'Distribuidor', utilidadPct: 15 },
+    ],
+    applyDefaultsOnPurchase: true,
+  });
+  const [purchaseModalProduct, setPurchaseModalProduct] = useState<ProductItem | null>(null);
+  const [purchaseModalEditIdx, setPurchaseModalEditIdx] = useState<number | null>(null);
+  const [pendingPurchaseAfterCreate, setPendingPurchaseAfterCreate] = useState(false);
 
   // ==========================================
   // 9. ESTADÍSTICAS STATE
@@ -842,6 +865,19 @@ export const PosModule: React.FC<PosModuleProps> = ({
   // ==========================================
   // CATÁLOGO PRICE MATH HELPERS
   // ==========================================
+  const activeTiers = useMemo(
+    () =>
+      catalogConfig.priceTiers && catalogConfig.priceTiers.length > 0
+        ? catalogConfig.priceTiers
+        : [
+            { nombre: 'Público', utilidadPct: 30 },
+            { nombre: 'Mayoreo', utilidadPct: 25 },
+            { nombre: 'Taller / Especial', utilidadPct: 20 },
+            { nombre: 'Distribuidor', utilidadPct: 15 },
+          ],
+    [catalogConfig.priceTiers]
+  );
+
   const recalcFromUtil = (tierIdx: number, utilStr: string, costStr = pCostNet, taxStr = pTaxPct) => {
     const cost = Number(costStr || 0);
     const tax = Number(taxStr || 0);
@@ -849,9 +885,9 @@ export const PosModule: React.FC<PosModuleProps> = ({
     const noTax = cost * (1 + util / 100);
     const withTax = noTax * (1 + tax / 100);
 
-    const nextU = [...pUtils] as [string, string, string, string];
-    const nextN = [...pPricesNoTax] as [string, string, string, string];
-    const nextW = [...pPricesWithTax] as [string, string, string, string];
+    const nextU = [...pUtils];
+    const nextN = [...pPricesNoTax];
+    const nextW = [...pPricesWithTax];
     nextU[tierIdx] = utilStr;
     nextN[tierIdx] = noTax.toFixed(2);
     nextW[tierIdx] = withTax.toFixed(2);
@@ -867,9 +903,9 @@ export const PosModule: React.FC<PosModuleProps> = ({
     const util = cost > 0 ? ((noTax - cost) / cost) * 100 : 0;
     const withTax = noTax * (1 + tax / 100);
 
-    const nextU = [...pUtils] as [string, string, string, string];
-    const nextN = [...pPricesNoTax] as [string, string, string, string];
-    const nextW = [...pPricesWithTax] as [string, string, string, string];
+    const nextU = [...pUtils];
+    const nextN = [...pPricesNoTax];
+    const nextW = [...pPricesWithTax];
     nextN[tierIdx] = noTaxStr;
     nextU[tierIdx] = util.toFixed(1);
     nextW[tierIdx] = withTax.toFixed(2);
@@ -885,9 +921,9 @@ export const PosModule: React.FC<PosModuleProps> = ({
     const noTax = tax > -100 ? withTax / (1 + tax / 100) : withTax;
     const util = cost > 0 ? ((noTax - cost) / cost) * 100 : 0;
 
-    const nextU = [...pUtils] as [string, string, string, string];
-    const nextN = [...pPricesNoTax] as [string, string, string, string];
-    const nextW = [...pPricesWithTax] as [string, string, string, string];
+    const nextU = [...pUtils];
+    const nextN = [...pPricesNoTax];
+    const nextW = [...pPricesWithTax];
     nextW[tierIdx] = withTaxStr;
     nextN[tierIdx] = noTax.toFixed(2);
     nextU[tierIdx] = util.toFixed(1);
@@ -901,19 +937,18 @@ export const PosModule: React.FC<PosModuleProps> = ({
     setPTaxPct(newTax);
     const cost = Number(newCost || 0);
     const tax = Number(newTax || 0);
-    const nextN = [...pPricesNoTax] as [string, string, string, string];
-    const nextW = [...pPricesWithTax] as [string, string, string, string];
-    for (let i = 0; i < 4; i++) {
-      const util = Number(pUtils[i] || 0);
-      const noTax = cost * (1 + util / 100);
-      nextN[i] = noTax.toFixed(2);
-      nextW[i] = (noTax * (1 + tax / 100)).toFixed(2);
-    }
+    const tierCount = Math.max(activeTiers.length, pUtils.length);
+    const nextN = Array.from({ length: tierCount }, (_, i) => {
+      const util = Number(pUtils[i] ?? activeTiers[i]?.utilidadPct ?? 0);
+      return (cost * (1 + util / 100)).toFixed(2);
+    });
+    const nextW = nextN.map((n) => (Number(n) * (1 + tax / 100)).toFixed(2));
     setPPricesNoTax(nextN);
     setPPricesWithTax(nextW);
   };
 
-  const openNewProduct = () => {
+  const openNewProduct = (fromPurchases = false) => {
+    setPendingPurchaseAfterCreate(fromPurchases);
     setPCode('');
     setPAltCodes([]);
     setPPhotos([]);
@@ -924,16 +959,17 @@ export const PosModule: React.FC<PosModuleProps> = ({
     setPUnit('PZA');
     setPTrackStock(true);
     setPStock('0');
-    setPTaxPct('16');
+    setPTaxPct(String(catalogConfig.ivaDefault ?? 16));
     setPCostNet('0');
     setPSupCosts([]);
-    setPUtils(['30', '25', '20', '15']);
-    setPPricesNoTax(['0', '0', '0', '0']);
-    setPPricesWithTax(['0', '0', '0', '0']);
+    setPUtils(activeTiers.map((t) => String(t.utilidadPct ?? 0)));
+    setPPricesNoTax(activeTiers.map(() => '0'));
+    setPPricesWithTax(activeTiers.map(() => '0'));
     setCatFormOpen(true);
   };
 
   const openEditProduct = (p: ProductItem) => {
+    setPendingPurchaseAfterCreate(false);
     setPCode(p.codigo);
     setPAltCodes(p.codigos || []);
     setPPhotos(p.fotos || []);
@@ -944,27 +980,16 @@ export const PosModule: React.FC<PosModuleProps> = ({
     setPUnit(p.unidad || 'PZA');
     setPTrackStock(p.control_inventario !== false);
     setPStock(String(p.stock || 0));
-    setPTaxPct(String(p.impuestos ?? 16));
+    setPTaxPct(String(p.impuestos ?? catalogConfig.ivaDefault ?? 16));
     setPCostNet(String(p.costo_neto || 0));
     setPSupCosts(p.proveedores_costos || []);
-    setPUtils([
-      String(p.utilidades?.[0] ?? 30),
-      String(p.utilidades?.[1] ?? 25),
-      String(p.utilidades?.[2] ?? 20),
-      String(p.utilidades?.[3] ?? 15),
-    ]);
-    setPPricesNoTax([
-      String(p.precios?.[0] ?? 0),
-      String(p.precios?.[1] ?? 0),
-      String(p.precios?.[2] ?? 0),
-      String(p.precios?.[3] ?? 0),
-    ]);
-    setPPricesWithTax([
-      String(p.precios_con_impuesto?.[0] ?? p.precio_1 ?? 0),
-      String(p.precios_con_impuesto?.[1] ?? 0),
-      String(p.precios_con_impuesto?.[2] ?? 0),
-      String(p.precios_con_impuesto?.[3] ?? 0),
-    ]);
+    setPUtils(
+      activeTiers.map((t, i) => String(p.utilidades?.[i] ?? t.utilidadPct ?? 0))
+    );
+    setPPricesNoTax(activeTiers.map((_, i) => String(p.precios?.[i] ?? 0)));
+    setPPricesWithTax(
+      activeTiers.map((_, i) => String(p.precios_con_impuesto?.[i] ?? (i === 0 ? p.precio_1 ?? 0 : 0)))
+    );
     setCatFormOpen(true);
   };
 
@@ -1010,7 +1035,23 @@ export const PosModule: React.FC<PosModuleProps> = ({
       });
       void syncCatalogProductToCloud(company.id, productPayload);
       setCatFormOpen(false);
-      notify('Catálogo Actualizado', 'El artículo fue guardado correctamente.');
+      onLocalBootstrapUpdate?.((prev) => {
+        const exists = prev.inventario.some((x) => x.codigo === productPayload.codigo);
+        return {
+          ...prev,
+          inventario: exists
+            ? prev.inventario.map((x) => (x.codigo === productPayload.codigo ? productPayload : x))
+            : [...prev.inventario, productPayload],
+        };
+      });
+      if (pendingPurchaseAfterCreate) {
+        setPendingPurchaseAfterCreate(false);
+        setPurchaseModalEditIdx(null);
+        setPurchaseModalProduct(productPayload);
+        notify('Producto Creado', 'Ahora captura cantidad, descuentos y precios de entrada para esta compra.');
+      } else {
+        notify('Catálogo Actualizado', 'El artículo fue guardado correctamente.');
+      }
     } catch (err) {
       notify('Error', (err as Error).message);
     }
@@ -1358,6 +1399,7 @@ export const PosModule: React.FC<PosModuleProps> = ({
     { key: 'cotizaciones', label: 'Cotizaciones', icon: FileText, allowed: canSell },
     { key: 'compras', label: 'Compras', icon: ShoppingBag, allowed: canInvPur },
     { key: 'estadisticas', label: 'Estadísticas', icon: BarChart3, allowed: isAdmin || canSell || canInvPur },
+    { key: 'configuracion', label: 'Configuración', icon: Settings, allowed: isAdmin || canInvPur },
   ];
   const tabDefs = allTabDefs.filter((t) => t.allowed);
 
@@ -1807,7 +1849,7 @@ export const PosModule: React.FC<PosModuleProps> = ({
               )}
               <button
                 type="button"
-                onClick={openNewProduct}
+                onClick={() => openNewProduct(false)}
                 className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-blue-600 px-4 text-sm font-semibold text-white hover:bg-blue-700"
               >
                 <Plus className="h-4 w-4" />
@@ -2721,142 +2763,169 @@ export const PosModule: React.FC<PosModuleProps> = ({
               </select>
             </div>
 
-            <input
-              type="text"
-              placeholder="Buscar producto existente para reabastecer..."
-              value={purSearch}
-              onChange={(e) => setPurSearch(e.target.value)}
-              className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm dark:border-slate-700 dark:bg-slate-950"
-            />
-            <div className="max-h-40 space-y-1.5 overflow-y-auto">
-              {inventario
-                .filter(
-                  (p) =>
-                    !purSearch.trim() ||
-                    p.descripcion.toLowerCase().includes(purSearch.toLowerCase()) ||
-                    p.codigo.toLowerCase().includes(purSearch.toLowerCase())
-                )
-                .slice(0, 10)
-                .map((p) => (
-                  <button
-                    key={p.codigo}
-                    type="button"
-                    onClick={() =>
-                      setPurItems((prev) => [
-                        ...prev,
-                        {
-                          codigo: p.codigo,
-                          descripcion: p.descripcion,
-                          cantidad: 1,
-                          precio_compra: p.costo_neto || 0,
-                        },
-                      ])
-                    }
-                    className="flex min-h-[40px] w-full items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs hover:border-blue-500 dark:border-slate-800 dark:bg-slate-950"
-                  >
-                    <span>{p.descripcion}</span>
-                    <span className="font-mono text-slate-500">${(p.costo_neto || 0).toFixed(2)}</span>
-                  </button>
-                ))}
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                placeholder="Buscar por código, código proveedor o descripción..."
+                value={purSearch}
+                onChange={(e) => setPurSearch(e.target.value)}
+                className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 pl-9 pr-3 text-sm dark:border-slate-700 dark:bg-slate-950"
+              />
             </div>
 
-            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-slate-950">
-              <div className="mb-2 text-xs font-semibold">O dar de alta artículo nuevo en la compra:</div>
-              <div className="grid grid-cols-2 gap-2">
-                <input
-                  type="text"
-                  placeholder="Código"
-                  value={purNewCode}
-                  onChange={(e) => setPurNewCode(e.target.value)}
-                  className="min-h-[38px] rounded-lg border border-slate-200 bg-white px-2.5 text-xs dark:border-slate-700 dark:bg-slate-900"
-                />
-                <input
-                  type="text"
-                  placeholder="Descripción"
-                  value={purNewDesc}
-                  onChange={(e) => setPurNewDesc(e.target.value)}
-                  className="min-h-[38px] rounded-lg border border-slate-200 bg-white px-2.5 text-xs dark:border-slate-700 dark:bg-slate-900"
-                />
-                <input
-                  type="number"
-                  placeholder="Cant."
-                  value={purNewQty}
-                  onChange={(e) => setPurNewQty(e.target.value)}
-                  className="min-h-[38px] rounded-lg border border-slate-200 bg-white px-2.5 font-mono text-xs dark:border-slate-700 dark:bg-slate-900"
-                />
-                <input
-                  type="number"
-                  step="any"
-                  placeholder="Costo Unit."
-                  value={purNewCost}
-                  onChange={(e) => setPurNewCost(e.target.value)}
-                  className="min-h-[38px] rounded-lg border border-slate-200 bg-white px-2.5 font-mono text-xs dark:border-slate-700 dark:bg-slate-900"
-                />
+            {!purSearch.trim() ? (
+              <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50/70 px-4 py-5 text-center text-xs text-slate-500 dark:border-slate-700 dark:bg-slate-950/60">
+                Escribe un código o nombre de producto para buscarlo y agregarlo con costos, descuentos y precios.
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  if (!purNewCode.trim() || !purNewDesc.trim()) return;
-                  setPurItems((prev) => [
-                    ...prev,
-                    {
-                      codigo: purNewCode.trim(),
-                      descripcion: purNewDesc.trim(),
-                      cantidad: Number(purNewQty || 1),
-                      precio_compra: Number(purNewCost || 0),
-                    },
-                  ]);
-                  setPurNewCode('');
-                  setPurNewDesc('');
-                }}
-                className="mt-2 min-h-[38px] w-full rounded-lg bg-slate-800 text-xs font-semibold text-white dark:bg-slate-700"
-              >
-                + Añadir a Compra
-              </button>
-            </div>
+            ) : (
+              <div className="max-h-52 space-y-1.5 overflow-y-auto">
+                {(() => {
+                  const q = purSearch.trim().toLowerCase();
+                  const matches = inventario
+                    .filter(
+                      (p) =>
+                        p.descripcion.toLowerCase().includes(q) ||
+                        p.codigo.toLowerCase().includes(q) ||
+                        (p.codigos || []).some((c) => c.toLowerCase().includes(q))
+                    )
+                    .slice(0, 8);
+                  if (matches.length === 0) {
+                    return (
+                      <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-4 text-center text-xs text-slate-500 dark:border-slate-800 dark:bg-slate-950">
+                        No se encontró ningún producto para &quot;{purSearch}&quot;. Puedes crearlo abajo con la ficha completa.
+                      </div>
+                    );
+                  }
+                  return matches.map((p) => (
+                    <button
+                      key={p.codigo}
+                      type="button"
+                      onClick={() => {
+                        setPurchaseModalEditIdx(null);
+                        setPurchaseModalProduct(p);
+                      }}
+                      className="flex min-h-[44px] w-full items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-left text-xs transition-colors hover:border-blue-500 hover:bg-blue-50/60 dark:border-slate-800 dark:bg-slate-950 dark:hover:bg-blue-950/30"
+                    >
+                      <div className="min-w-0">
+                        <div className="truncate font-semibold text-slate-900 dark:text-white">
+                          {p.descripcion}
+                        </div>
+                        <div className="font-mono text-[10px] text-slate-500">
+                          {p.codigo} · Stock: {p.stock} {p.unidad || 'PZA'}
+                        </div>
+                      </div>
+                      <div className="shrink-0 text-right">
+                        <div className="font-mono font-bold text-blue-600 dark:text-blue-400">
+                          ${(p.costo_neto || 0).toFixed(2)}
+                        </div>
+                        <div className="text-[10px] text-slate-400">Configurar entrada</div>
+                      </div>
+                    </button>
+                  ));
+                })()}
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={() => openNewProduct(true)}
+              className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl border border-blue-500/40 bg-blue-600/10 px-4 text-xs font-bold text-blue-700 transition-colors hover:bg-blue-600/20 dark:text-blue-300"
+            >
+              <Plus className="h-4 w-4" />
+              <span>Crear Producto Nuevo (Ficha Completa del Catálogo)</span>
+            </button>
           </div>
 
           <div className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900 lg:col-span-6">
-            <h2 className="text-base font-bold text-slate-900 dark:text-white">Partidas de Entrada</h2>
-            <div className="max-h-56 space-y-2 overflow-y-auto">
-              {purItems.map((it, idx) => (
-                <div
-                  key={idx}
-                  className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 p-2.5 text-xs dark:border-slate-800 dark:bg-slate-950"
-                >
-                  <span className="flex-1 truncate font-medium">{it.descripcion}</span>
-                  <input
-                    type="number"
-                    min="0.01"
-                    step="any"
-                    value={it.cantidad}
-                    onChange={(e) =>
-                      setPurItems((prev) =>
-                        prev.map((x, i) => (i === idx ? { ...x, cantidad: Number(e.target.value || 1) } : x))
-                      )
-                    }
-                    className="h-8 w-14 rounded-lg border border-slate-200 bg-white text-center font-mono dark:border-slate-700 dark:bg-slate-900"
-                  />
-                  <input
-                    type="number"
-                    step="any"
-                    value={it.precio_compra}
-                    onChange={(e) =>
-                      setPurItems((prev) =>
-                        prev.map((x, i) => (i === idx ? { ...x, precio_compra: Number(e.target.value || 0) } : x))
-                      )
-                    }
-                    className="h-8 w-20 rounded-lg border border-slate-200 bg-white text-center font-mono dark:border-slate-700 dark:bg-slate-900"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setPurItems((p) => p.filter((_, i) => i !== idx))}
-                    className="text-red-500"
-                  >
-                    <Trash2 className="h-4 w-4" />
-                  </button>
+            <div className="flex items-center justify-between">
+              <h2 className="text-base font-bold text-slate-900 dark:text-white">Partidas de Entrada</h2>
+              <span className="font-mono text-xs text-slate-500">{purItems.length} partida(s)</span>
+            </div>
+            <div className="max-h-72 space-y-2 overflow-y-auto">
+              {purItems.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-slate-300 py-8 text-center text-xs text-slate-400 dark:border-slate-700">
+                  Aún no agregas productos a esta compra.
                 </div>
-              ))}
+              ) : (
+                purItems.map((it, idx) => (
+                  <div
+                    key={idx}
+                    className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs dark:border-slate-800 dark:bg-slate-950"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate font-bold text-slate-900 dark:text-white">
+                          {it.descripcion}
+                        </div>
+                        <div className="mt-0.5 flex flex-wrap items-center gap-2 font-mono text-[10px] text-slate-500">
+                          <span>Cód: {it.codigo}</span>
+                          {it.clave_proveedor && (
+                            <span className="rounded bg-blue-600/10 px-1.5 py-0.5 font-semibold text-blue-700 dark:text-blue-300">
+                              Prov: {it.clave_proveedor}
+                            </span>
+                          )}
+                          <span>
+                            {it.cantidad} {it.unidad || 'PZA'} × ${Number(it.precio_compra || 0).toFixed(2)}
+                          </span>
+                          {it.descuentos && it.descuentos.length > 0 && (
+                            <span className="rounded bg-emerald-600/10 px-1.5 py-0.5 font-semibold text-emerald-700 dark:text-emerald-300">
+                              {it.descuentos.length} desc. ({Number(it.descuento_pct_total || 0).toFixed(1)}%)
+                            </span>
+                          )}
+                        </div>
+                        {it.comentario && (
+                          <div className="mt-1 text-[10px] italic text-slate-500">
+                            Nota: {it.comentario}
+                          </div>
+                        )}
+                      </div>
+                      <div className="flex shrink-0 items-center gap-2">
+                        <span className="font-mono text-sm font-bold text-slate-900 dark:text-white">
+                          ${(it.cantidad * it.precio_compra).toFixed(2)}
+                        </span>
+                        <button
+                          type="button"
+                          title="Editar partida"
+                          onClick={() => {
+                            const matched: ProductItem = inventario.find((p) => p.codigo === it.codigo) || {
+                              codigo: it.codigo,
+                              codigos: it.clave_proveedor ? [it.codigo, it.clave_proveedor] : [it.codigo],
+                              fotos: [],
+                              descripcion: it.descripcion,
+                              departamento: 'General',
+                              categoria: 'General',
+                              unidad: it.unidad || 'PZA',
+                              control_inventario: true,
+                              costo_neto: it.costo_base ?? it.precio_compra,
+                              impuestos: it.impuestos ?? catalogConfig.ivaDefault ?? 16,
+                              proveedores_costos: [],
+                              precios: it.precios ?? [],
+                              precios_con_impuesto: it.precios_con_impuesto ?? [],
+                              utilidades: it.utilidades ?? [],
+                              precio_1: it.precios_con_impuesto?.[0] ?? 0,
+                              stock: 0,
+                            };
+                            setPurchaseModalEditIdx(idx);
+                            setPurchaseModalProduct(matched);
+                          }}
+                          className="rounded-lg p-1.5 text-blue-600 hover:bg-blue-500/10"
+                        >
+                          <Edit3 className="h-4 w-4" />
+                        </button>
+                        <button
+                          type="button"
+                          title="Eliminar partida"
+                          onClick={() => setPurItems((p) => p.filter((_, i) => i !== idx))}
+                          className="rounded-lg p-1.5 text-red-500 hover:bg-red-500/10"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ))
+              )}
             </div>
 
             <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-slate-950">
@@ -3190,6 +3259,18 @@ export const PosModule: React.FC<PosModuleProps> = ({
       )}
 
       {/* ==========================================
+          10. CONFIGURACIÓN DE PUNTO DE VENTA (CATÁLOGO)
+          ========================================== */}
+      {activeTab === 'configuracion' && (
+        <PosCatalogConfigPanel
+          config={catalogConfig}
+          canEdit={isAdmin || canInvPur}
+          onSaved={(next) => setCatalogConfig(next)}
+          notify={notify}
+        />
+      )}
+
+      {/* ==========================================
           MODALS
           ========================================== */}
       {quickItemOpen && (
@@ -3290,7 +3371,13 @@ export const PosModule: React.FC<PosModuleProps> = ({
           >
             <div className="mb-4 flex items-center justify-between">
               <h3 className="text-lg font-bold">Ficha de Producto</h3>
-              <button type="button" onClick={() => setCatFormOpen(false)}>
+              <button
+                type="button"
+                onClick={() => {
+                  setPendingPurchaseAfterCreate(false);
+                  setCatFormOpen(false);
+                }}
+              >
                 <X className="h-5 w-5" />
               </button>
             </div>
@@ -3491,16 +3578,21 @@ export const PosModule: React.FC<PosModuleProps> = ({
               ))}
             </div>
 
-            {/* 4 Bidirectional Price Lists */}
+            {/* Dynamic Bidirectional Price Lists */}
             <div className="mt-3 space-y-2 rounded-xl border border-slate-200 p-3 dark:border-slate-800">
-              <div className="text-xs font-semibold">4 Listas de Precios (Cálculo Bidireccional)</div>
-              {[0, 1, 2, 3].map((idx) => (
+              <div className="flex items-center justify-between text-xs font-semibold">
+                <span>{activeTiers.length} Listas de Precios (Cálculo Bidireccional)</span>
+                <span className="font-normal text-slate-400">Configurables en POS → Configuración</span>
+              </div>
+              {activeTiers.map((tier, idx) => (
                 <div key={idx} className="grid grid-cols-4 items-center gap-2 text-xs">
-                  <span className="font-semibold">Lista {idx + 1}</span>
+                  <span className="truncate font-semibold" title={tier.nombre}>
+                    {tier.nombre || `Lista ${idx + 1}`}
+                  </span>
                   <input
                     type="number"
                     step="any"
-                    value={pUtils[idx]}
+                    value={pUtils[idx] ?? String(tier.utilidadPct ?? 0)}
                     onChange={(e) => recalcFromUtil(idx, e.target.value)}
                     placeholder="Util %"
                     className="h-9 rounded-lg border border-slate-200 bg-slate-50 px-2 font-mono dark:border-slate-700 dark:bg-slate-950"
@@ -3509,7 +3601,7 @@ export const PosModule: React.FC<PosModuleProps> = ({
                   <input
                     type="number"
                     step="any"
-                    value={pPricesNoTax[idx]}
+                    value={pPricesNoTax[idx] ?? '0'}
                     onChange={(e) => recalcFromNoTax(idx, e.target.value)}
                     placeholder="S/Imp"
                     className="h-9 rounded-lg border border-slate-200 bg-slate-50 px-2 font-mono dark:border-slate-700 dark:bg-slate-950"
@@ -3518,7 +3610,7 @@ export const PosModule: React.FC<PosModuleProps> = ({
                   <input
                     type="number"
                     step="any"
-                    value={pPricesWithTax[idx]}
+                    value={pPricesWithTax[idx] ?? '0'}
                     onChange={(e) => recalcFromWithTax(idx, e.target.value)}
                     placeholder="C/Imp"
                     className="h-9 rounded-lg border border-emerald-500/40 bg-emerald-50 px-2 font-mono font-bold dark:bg-emerald-950/30"
@@ -3531,7 +3623,10 @@ export const PosModule: React.FC<PosModuleProps> = ({
             <div className="mt-5 flex gap-2">
               <button
                 type="button"
-                onClick={() => setCatFormOpen(false)}
+                onClick={() => {
+                  setPendingPurchaseAfterCreate(false);
+                  setCatFormOpen(false);
+                }}
                 className="min-h-[44px] flex-1 rounded-xl border border-slate-200 text-sm dark:border-slate-700"
               >
                 Cancelar
@@ -3996,76 +4091,31 @@ export const PosModule: React.FC<PosModuleProps> = ({
         </div>
       )}
 
-      {corteModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-xl dark:border-slate-800 dark:bg-slate-900">
-            <h3 className="mb-3 text-lg font-bold">Corte de Caja del Día</h3>
-            <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-4 font-mono text-xs dark:border-slate-800 dark:bg-slate-950">
-              <div className="flex justify-between">
-                <span>Efectivo Entradas:</span>
-                <span>${corteSummary.efectivoIn.toFixed(2)}</span>
-              </div>
-              <div className="flex justify-between text-red-600">
-                <span>Efectivo Salidas:</span>
-                <span>-${corteSummary.efectivoOut.toFixed(2)}</span>
-              </div>
-              <div className="flex justify-between font-bold text-emerald-600">
-                <span>Saldo Efectivo Esperado:</span>
-                <span>${(corteSummary.efectivoIn - corteSummary.efectivoOut).toFixed(2)}</span>
-              </div>
-              <div className="my-2 border-t border-slate-200 dark:border-slate-800" />
-              <div className="flex justify-between">
-                <span>Tarjeta:</span>
-                <span>${corteSummary.tarjeta.toFixed(2)}</span>
-              </div>
-              <div className="flex justify-between">
-                <span>Transferencia:</span>
-                <span>${corteSummary.transferencia.toFixed(2)}</span>
-              </div>
-              <div className="flex justify-between">
-                <span>Cheque / Otros:</span>
-                <span>${(corteSummary.cheque + corteSummary.otros).toFixed(2)}</span>
-              </div>
-            </div>
-            <div className="mt-4 flex gap-2 no-print">
-              <button
-                type="button"
-                onClick={() => window.print()}
-                className="min-h-[44px] flex-1 rounded-xl border border-slate-200 text-xs font-semibold dark:border-slate-700"
-              >
-                Imprimir Corte
-              </button>
-              <button
-                type="button"
-                onClick={async () => {
-                  const net = corteSummary.efectivoIn - corteSummary.efectivoOut;
-                  await apiRequest('/api/pos/cash', {
-                    method: 'POST',
-                    body: JSON.stringify({
-                      tipo: 'Corte',
-                      monto: net,
-                      concepto: `Corte de Caja (${username})`,
-                      metodo_pago: 'Efectivo',
-                    }),
-                  });
-                  setCorteModalOpen(false);
-                  notify('Corte Registrado', `Corte cerrado por $${net.toFixed(2)}`);
-                }}
-                className="min-h-[44px] flex-1 rounded-xl bg-amber-600 text-xs font-semibold text-white"
-              >
-                Cerrar Turno y Registrar
-              </button>
-            </div>
-            <button
-              type="button"
-              onClick={() => setCorteModalOpen(false)}
-              className="mt-2 min-h-[38px] w-full text-xs text-slate-500 no-print"
-            >
-              Cerrar Ventana
-            </button>
-          </div>
-        </div>
-      )}
+      <CashCutModal
+        open={corteModalOpen}
+        companyName={company.nombre}
+        username={username}
+        caja={caja}
+        ventas={ventas}
+        onClose={() => setCorteModalOpen(false)}
+        onConfirmCut={async (payload: { monto: number; concepto: string; corte_detalle: CashCutDetail }) => {
+          await apiRequest('/api/pos/cash', {
+            method: 'POST',
+            body: JSON.stringify({
+              tipo: 'Corte',
+              monto: payload.monto,
+              concepto: payload.concepto,
+              metodo_pago: 'Efectivo',
+              corte_detalle: payload.corte_detalle,
+            }),
+          });
+          setCorteModalOpen(false);
+          notify(
+            'Corte Registrado',
+            `Corte detallado cerrado por $${payload.monto.toFixed(2)} (Diferencia total: $${payload.corte_detalle.totalDiferencia.toFixed(2)})`
+          );
+        }}
+      />
 
       {printedSale && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
@@ -4230,6 +4280,30 @@ export const PosModule: React.FC<PosModuleProps> = ({
         onLoadOrder={handleLoadOrderToCart}
         scaleConfig={scaleConfig}
         onSaveScaleConfig={handleSaveScaleConfig}
+      />
+
+      <PurchaseLineEntryModal
+        open={Boolean(purchaseModalProduct)}
+        companyId={company.id}
+        product={purchaseModalProduct}
+        inventory={inventario}
+        catalogConfig={catalogConfig}
+        initialLine={purchaseModalEditIdx !== null ? purItems[purchaseModalEditIdx] || null : null}
+        onClose={() => {
+          setPurchaseModalProduct(null);
+          setPurchaseModalEditIdx(null);
+        }}
+        onConfirm={(line) => {
+          setPurItems((prev) => {
+            if (purchaseModalEditIdx !== null) {
+              return prev.map((x, i) => (i === purchaseModalEditIdx ? line : x));
+            }
+            return [...prev, line];
+          });
+          setPurchaseModalProduct(null);
+          setPurchaseModalEditIdx(null);
+          setPurSearch('');
+        }}
       />
     </div>
   );

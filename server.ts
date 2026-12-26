@@ -5004,14 +5004,35 @@ app.post('/api/pos/products', requireUserAuth, (req: AuthedRequest, res) => {
   }
   const p = getCompanyFile(companyId, 'config/inventario.json');
   const inv = loadJson<ProductItem[]>(p, []);
-  const idx = inv.findIndex((x) => x.codigo === item.codigo);
+  const normMain = item.codigo.trim().toLowerCase();
+  const itemCodes = Array.from(
+    new Set([item.codigo.trim(), ...(item.codigos || []).map((c) => String(c || '').trim())].filter(Boolean))
+  );
+  // Check that none of the alternate/provider codes collide with another product
+  for (const code of itemCodes) {
+    const low = code.toLowerCase();
+    const conflict = inv.find(
+      (x) =>
+        x.codigo.trim().toLowerCase() !== normMain &&
+        (x.codigo.trim().toLowerCase() === low ||
+          (x.codigos || []).some((c) => String(c || '').trim().toLowerCase() === low))
+    );
+    if (conflict) {
+      res.status(409).json({
+        error: `El código "${code}" ya pertenece a otro producto (${conflict.codigo} - ${conflict.descripcion}).`,
+      });
+      return;
+    }
+  }
+  const cleanItem: ProductItem = { ...item, codigo: item.codigo.trim(), codigos: itemCodes };
+  const idx = inv.findIndex((x) => x.codigo.trim().toLowerCase() === normMain);
   if (idx >= 0) {
-    inv[idx] = { ...inv[idx], ...item, stock: inv[idx].stock ?? 0 };
-    const audit = appendAudit(companyId, username, 'Modifica Producto', `${item.codigo} - ${item.descripcion}`);
+    inv[idx] = { ...inv[idx], ...cleanItem, stock: inv[idx].stock ?? 0 };
+    const audit = appendAudit(companyId, username, 'Modifica Producto', `${cleanItem.codigo} - ${cleanItem.descripcion}`);
     broadcastToCompany(companyId, 'actualizar_auditoria', audit);
   } else {
-    inv.push({ ...item, stock: item.stock ?? 0 });
-    const audit = appendAudit(companyId, username, 'Crea Producto', `${item.codigo} - ${item.descripcion}`);
+    inv.push({ ...cleanItem, stock: cleanItem.stock ?? 0 });
+    const audit = appendAudit(companyId, username, 'Crea Producto', `${cleanItem.codigo} - ${cleanItem.descripcion}`);
     broadcastToCompany(companyId, 'actualizar_auditoria', audit);
   }
   saveJson(p, inv);
@@ -5610,6 +5631,45 @@ app.post('/api/pos/purchases', requireUserAuth, (req: AuthedRequest, res) => {
     }
   }
 
+  const invPath = getCompanyFile(companyId, 'config/inventario.json');
+  const inv = loadJson<ProductItem[]>(invPath, []);
+
+  // Validate duplicate provider codes against other products BEFORE saving purchase or mutating inventory
+  for (const line of body.productos) {
+    const provCode = String(line.clave_proveedor || '').trim();
+    if (!provCode) continue;
+    const low = provCode.toLowerCase();
+    const conflict = inv.find(
+      (item) =>
+        item.codigo.trim().toLowerCase() !== String(line.codigo || '').trim().toLowerCase() &&
+        (item.codigo.trim().toLowerCase() === low ||
+          (item.codigos || []).some((c) => String(c || '').trim().toLowerCase() === low))
+    );
+    if (conflict) {
+      res.status(409).json({
+        error: `El código de proveedor "${provCode}" ya está asignado a ${conflict.codigo} - ${conflict.descripcion}.`,
+      });
+      return;
+    }
+  }
+
+  // Also prevent duplicate provider codes assigned to two different products within the same purchase
+  const batchCodeMap = new Map<string, string>();
+  for (const line of body.productos) {
+    const provCode = String(line.clave_proveedor || '').trim();
+    if (!provCode) continue;
+    const low = provCode.toLowerCase();
+    const prodCodeLow = String(line.codigo || '').trim().toLowerCase();
+    const prevOwner = batchCodeMap.get(low);
+    if (prevOwner && prevOwner !== prodCodeLow) {
+      res.status(409).json({
+        error: `El código de proveedor "${provCode}" está repetido en dos productos distintos dentro de la misma compra.`,
+      });
+      return;
+    }
+    batchCodeMap.set(low, prodCodeLow);
+  }
+
   const nowStr = formatDateTime12h(new Date());
   const nextId = purchases.length > 0 ? Math.max(...purchases.map((c) => c.id)) + 1 : 2001;
 
@@ -5631,37 +5691,87 @@ app.post('/api/pos/purchases', requireUserAuth, (req: AuthedRequest, res) => {
   purchases.push(rec);
   saveJson(p, purchases);
 
-  // Update inventory stock and cost
-  const invPath = getCompanyFile(companyId, 'config/inventario.json');
-  const inv = loadJson<ProductItem[]>(invPath, []);
+  const catCfgPath = getCompanyFile(companyId, 'config/pos_catalogo.json');
+  const catCfg = loadJson<{
+    ivaDefault?: number;
+    priceTiers?: Array<{ nombre: string; utilidadPct: number }>;
+  }>(catCfgPath, {});
+  const defaultIva = Number.isFinite(Number(catCfg.ivaDefault)) ? Number(catCfg.ivaDefault) : 16;
+  const defaultTiers =
+    Array.isArray(catCfg.priceTiers) && catCfg.priceTiers.length > 0
+      ? catCfg.priceTiers
+      : [
+          { nombre: 'Público', utilidadPct: 30 },
+          { nombre: 'Mayoreo', utilidadPct: 25 },
+          { nombre: 'Taller / Especial', utilidadPct: 20 },
+          { nombre: 'Distribuidor', utilidadPct: 15 },
+        ];
+
   for (const line of rec.productos) {
     const existing = inv.find((item) => item.codigo === line.codigo);
+    const netUnitCost = Number(line.precio_compra || 0);
+    const taxPct = Number.isFinite(Number(line.impuestos)) ? Number(line.impuestos) : defaultIva;
+    const provCode = String(line.clave_proveedor || '').trim();
+    const costWithTax = Number((netUnitCost * (1 + taxPct / 100)).toFixed(2));
     if (existing) {
       existing.stock = Number(((existing.stock || 0) + Number(line.cantidad)).toFixed(3));
-      existing.costo_neto = Number(line.precio_compra);
+      existing.costo_neto = netUnitCost;
+      if (line.unidad) existing.unidad = line.unidad;
+      if (Number.isFinite(Number(line.impuestos))) existing.impuestos = taxPct;
+      if (provCode) {
+        const merged = new Set([existing.codigo, ...(existing.codigos || []), provCode]);
+        existing.codigos = Array.from(merged).filter(Boolean);
+      }
+      if (rec.proveedor) {
+        const list = Array.isArray(existing.proveedores_costos) ? [...existing.proveedores_costos] : [];
+        const pIdx = list.findIndex((sc) => sc.prov === rec.proveedor);
+        const entry = { prov: rec.proveedor, costo_sin_impuesto: netUnitCost, costo_con_impuesto: costWithTax };
+        if (pIdx >= 0) list[pIdx] = entry;
+        else list.push(entry);
+        existing.proveedores_costos = list;
+      }
+      if (Array.isArray(line.precios) && line.precios.length > 0) {
+        existing.precios = line.precios.map((n) => Number(n || 0));
+      }
+      if (Array.isArray(line.precios_con_impuesto) && line.precios_con_impuesto.length > 0) {
+        existing.precios_con_impuesto = line.precios_con_impuesto.map((n) => Number(n || 0));
+        existing.precio_1 = Number(existing.precios_con_impuesto[0] || existing.precio_1 || 0);
+      }
+      if (Array.isArray(line.utilidades) && line.utilidades.length > 0) {
+        existing.utilidades = line.utilidades.map((n) => Number(n || 0));
+      }
     } else {
+      const utils = Array.isArray(line.utilidades) && line.utilidades.length > 0
+        ? line.utilidades.map((n) => Number(n || 0))
+        : defaultTiers.map((t) => Number(t.utilidadPct || 0));
+      const noTaxPrices = Array.isArray(line.precios) && line.precios.length > 0
+        ? line.precios.map((n) => Number(n || 0))
+        : utils.map((u) => Number((netUnitCost * (1 + u / 100)).toFixed(2)));
+      const withTaxPrices = Array.isArray(line.precios_con_impuesto) && line.precios_con_impuesto.length > 0
+        ? line.precios_con_impuesto.map((n) => Number(n || 0))
+        : noTaxPrices.map((np) => Number((np * (1 + taxPct / 100)).toFixed(2)));
       inv.push({
         codigo: line.codigo,
-        codigos: [line.codigo],
+        codigos: Array.from(new Set([line.codigo, provCode].filter(Boolean))),
         fotos: [],
         descripcion: line.descripcion,
         departamento: 'General',
         categoria: 'General',
-        unidad: 'PZA',
+        unidad: line.unidad || 'PZA',
         control_inventario: true,
-        impuestos: 16,
+        impuestos: taxPct,
         proveedores_costos: [
           {
             prov: rec.proveedor,
-            costo_sin_impuesto: Number(line.precio_compra),
-            costo_con_impuesto: Number((line.precio_compra * 1.16).toFixed(2)),
+            costo_sin_impuesto: netUnitCost,
+            costo_con_impuesto: costWithTax,
           },
         ],
-        costo_neto: Number(line.precio_compra),
-        precios: [Number((line.precio_compra * 1.3).toFixed(2))],
-        precios_con_impuesto: [Number((line.precio_compra * 1.3 * 1.16).toFixed(2))],
-        utilidades: [30],
-        precio_1: Number((line.precio_compra * 1.3 * 1.16).toFixed(2)),
+        costo_neto: netUnitCost,
+        precios: noTaxPrices,
+        precios_con_impuesto: withTaxPrices,
+        utilidades: utils,
+        precio_1: Number(withTaxPrices[0] || 0),
         stock: Number(line.cantidad),
       });
     }
@@ -5693,7 +5803,7 @@ app.post('/api/pos/purchases', requireUserAuth, (req: AuthedRequest, res) => {
 app.post('/api/pos/cash', requireUserAuth, (req: AuthedRequest, res) => {
   const companyId = req.auth!.companyId;
   const username = req.auth!.username!;
-  const { tipo, monto, concepto, metodo_pago, clientTxId } = req.body as Partial<CashMovement>;
+  const { tipo, monto, concepto, metodo_pago, clientTxId, corte_detalle } = req.body as Partial<CashMovement>;
   if (!tipo || monto === undefined || !concepto?.trim()) {
     res.status(400).json({ error: 'Datos de caja incompletos' });
     return;
@@ -5704,7 +5814,7 @@ app.post('/api/pos/cash', requireUserAuth, (req: AuthedRequest, res) => {
     res.json(caja);
     return;
   }
-  caja.push({
+  const entry: CashMovement = {
     id: `${Date.now()}`,
     clientTxId,
     fecha_hora: formatDateTime12h(new Date()),
@@ -5713,7 +5823,9 @@ app.post('/api/pos/cash', requireUserAuth, (req: AuthedRequest, res) => {
     concepto: concepto.trim(),
     metodo_pago: metodo_pago || 'Efectivo',
     usuario: username,
-  });
+    ...(tipo === 'Corte' && corte_detalle ? { corte_detalle } : {}),
+  };
+  caja.push(entry);
   saveJson(p, caja);
   broadcastToCompany(companyId, 'actualizar_caja', caja);
   res.json(caja);
@@ -5848,6 +5960,66 @@ app.post('/api/pos/scale-config', requireUserAuth, (req: AuthedRequest, res) => 
     unit: body.unit === 'g' ? 'g' : 'kg',
   };
   saveJson(getCompanyFile(companyId, 'config/bascula.json'), cfg);
+  res.json(cfg);
+});
+
+const DEFAULT_POS_CATALOG_CONFIG = {
+  ivaDefault: 16,
+  applyDefaultsOnPurchase: true,
+  priceTiers: [
+    { nombre: 'Público', utilidadPct: 30 },
+    { nombre: 'Mayoreo', utilidadPct: 25 },
+    { nombre: 'Taller / Especial', utilidadPct: 20 },
+    { nombre: 'Distribuidor', utilidadPct: 15 },
+  ],
+};
+
+app.get('/api/pos/catalog-config', requireUserAuth, (req: AuthedRequest, res) => {
+  const companyId = req.auth!.companyId;
+  const p = getCompanyFile(companyId, 'config/pos_catalogo.json');
+  const stored = loadJson<Partial<typeof DEFAULT_POS_CATALOG_CONFIG>>(p, {});
+  res.json({
+    ivaDefault: Number.isFinite(Number(stored.ivaDefault)) ? Number(stored.ivaDefault) : DEFAULT_POS_CATALOG_CONFIG.ivaDefault,
+    applyDefaultsOnPurchase:
+      typeof stored.applyDefaultsOnPurchase === 'boolean'
+        ? stored.applyDefaultsOnPurchase
+        : DEFAULT_POS_CATALOG_CONFIG.applyDefaultsOnPurchase,
+    priceTiers:
+      Array.isArray(stored.priceTiers) && stored.priceTiers.length > 0
+        ? stored.priceTiers.slice(0, 6).map((t, i) => ({
+            nombre: String(t?.nombre || `Lista ${i + 1}`).trim().slice(0, 32) || `Lista ${i + 1}`,
+            utilidadPct: Math.max(0, Math.min(1000, Number(t?.utilidadPct ?? 0))),
+          }))
+        : DEFAULT_POS_CATALOG_CONFIG.priceTiers,
+  });
+});
+
+app.post('/api/pos/catalog-config', requireUserAuth, (req: AuthedRequest, res) => {
+  const companyId = req.auth!.companyId;
+  const username = req.auth!.username!;
+  const actor = findUserByIdentifier(companyId, username);
+  const isAdm = actor?.role === 'admin' || actor?.role === 'creador';
+  const canCfg = isAdm || Boolean(actor?.modulos?.inventario_compras);
+  if (!canCfg) {
+    res.status(403).json({ error: 'No tienes permiso para configurar el catálogo del Punto de Venta' });
+    return;
+  }
+  const body = (req.body || {}) as Partial<typeof DEFAULT_POS_CATALOG_CONFIG>;
+  const rawTiers = Array.isArray(body.priceTiers) ? body.priceTiers.slice(0, 6) : DEFAULT_POS_CATALOG_CONFIG.priceTiers;
+  const cfg = {
+    ivaDefault: Math.max(0, Math.min(100, Number.isFinite(Number(body.ivaDefault)) ? Number(body.ivaDefault) : 16)),
+    applyDefaultsOnPurchase: body.applyDefaultsOnPurchase !== false,
+    priceTiers:
+      rawTiers.length > 0
+        ? rawTiers.map((t, i) => ({
+            nombre: String(t?.nombre || `Lista ${i + 1}`).trim().slice(0, 32) || `Lista ${i + 1}`,
+            utilidadPct: Math.max(0, Math.min(1000, Number.isFinite(Number(t?.utilidadPct)) ? Number(t?.utilidadPct) : 0)),
+          }))
+        : DEFAULT_POS_CATALOG_CONFIG.priceTiers,
+  };
+  saveJson(getCompanyFile(companyId, 'config/pos_catalogo.json'), cfg);
+  const audit = appendAudit(companyId, username, 'Config POS Catálogo', `${cfg.priceTiers.length} precios · IVA ${cfg.ivaDefault}%`);
+  broadcastToCompany(companyId, 'actualizar_auditoria', audit);
   res.json(cfg);
 });
 

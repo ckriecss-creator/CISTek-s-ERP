@@ -471,11 +471,58 @@ export interface QuoteRecord {
   registrado_por: string;
 }
 
+export interface PurchaseDiscountEntry {
+  tipo: 'pct' | 'amount';
+  valor: number;
+}
+
 export interface PurchaseLineItem {
   codigo: string;
   descripcion: string;
   cantidad: number;
   precio_compra: number;
+  costo_base?: number;
+  clave_proveedor?: string;
+  unidad?: string;
+  impuestos?: number;
+  descuentos?: PurchaseDiscountEntry[];
+  descuento_pct_total?: number;
+  descuento_monto_total?: number;
+  comentario?: string;
+  precios?: number[];
+  precios_con_impuesto?: number[];
+  utilidades?: number[];
+}
+
+export interface PosPriceTierConfig {
+  nombre: string;
+  utilidadPct: number;
+}
+
+export interface PosCatalogConfig {
+  ivaDefault: number;
+  priceTiers: PosPriceTierConfig[];
+  applyDefaultsOnPurchase: boolean;
+}
+
+export interface CashCutMethodSummary {
+  metodo: string;
+  calculado: number;
+  contado: number;
+  diferencia: number;
+}
+
+export interface CashCutDetail {
+  periodo: string;
+  notas?: string;
+  denominaciones?: Record<string, number>;
+  metodos: CashCutMethodSummary[];
+  totalCalculado: number;
+  totalContado: number;
+  totalDiferencia: number;
+  efectivoEntradas: number;
+  efectivoSalidas: number;
+  numVentas: number;
 }
 
 export interface PurchaseRecord {
@@ -503,6 +550,7 @@ export interface CashMovement {
   concepto: string;
   metodo_pago: string;
   usuario: string;
+  corte_detalle?: CashCutDetail;
 }
 
 export interface AccountLedgerEntry {

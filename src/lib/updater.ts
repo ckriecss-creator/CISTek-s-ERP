@@ -233,9 +233,9 @@ function getDesktopBridge(): CistekDesktopBridge | null {
 
 export function getBundledAppVersion(): string {
   try {
-    return typeof __APP_VERSION__ === 'string' && __APP_VERSION__ ? __APP_VERSION__ : '3.7.0';
+    return typeof __APP_VERSION__ === 'string' && __APP_VERSION__ ? __APP_VERSION__ : '3.8.0';
   } catch {
-    return '3.7.0';
+    return '3.8.0';
   }
 }
 

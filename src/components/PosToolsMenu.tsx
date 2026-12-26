@@ -299,6 +299,7 @@ export const PosExtrasModals: React.FC<PosExtrasModalsProps> = ({
 }) => {
   // Hold ticket
   const [holdLabel, setHoldLabel] = useState('');
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   // Multiservicios
   const [svcType, setSvcType] = useState('Recarga telefónica');
@@ -337,6 +338,7 @@ export const PosExtrasModals: React.FC<PosExtrasModalsProps> = ({
   const [scaleDraft, setScaleDraft] = useState<ScaleConfig>(scaleConfig);
 
   useEffect(() => {
+    setConfirmDeleteId(null);
     if (activeModal === 'scale') {
       setScaleDraft(scaleConfig);
     }
@@ -405,36 +407,66 @@ export const PosExtrasModals: React.FC<PosExtrasModalsProps> = ({
               heldTickets.map((t) => (
                 <div
                   key={t.id}
-                  className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 p-3 text-xs dark:border-slate-800"
+                  className="space-y-2 rounded-xl border border-slate-200 p-3 text-xs dark:border-slate-800"
                 >
-                  <div className="min-w-0">
-                    <div className="truncate font-bold">{t.label}</div>
-                    <div className="text-[11px] text-slate-500">
-                      {t.savedAt} · {t.items.length} línea(s) · {t.cliente}
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="truncate font-bold">{t.label}</div>
+                      <div className="text-[11px] text-slate-500">
+                        {t.savedAt} · {t.items.length} línea(s) · {t.cliente}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <span className="font-mono font-bold text-emerald-600 dark:text-emerald-400">
+                        ${t.total.toFixed(2)}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onResumeHeld(t.id);
+                          setConfirmDeleteId(null);
+                          onClose();
+                        }}
+                        className="rounded-lg bg-emerald-600 px-2.5 py-1.5 text-[11px] font-semibold text-white"
+                      >
+                        Retomar
+                      </button>
+                      <button
+                        type="button"
+                        title="Eliminar venta en espera"
+                        onClick={() => setConfirmDeleteId((cur) => (cur === t.id ? null : t.id))}
+                        className="rounded-lg p-1.5 text-red-500 hover:bg-red-50 dark:hover:bg-red-950/30"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
                     </div>
                   </div>
-                  <div className="flex items-center gap-1.5">
-                    <span className="font-mono font-bold text-emerald-600 dark:text-emerald-400">
-                      ${t.total.toFixed(2)}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onResumeHeld(t.id);
-                        onClose();
-                      }}
-                      className="rounded-lg bg-emerald-600 px-2.5 py-1.5 text-[11px] font-semibold text-white"
-                    >
-                      Retomar
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onDeleteHeld(t.id)}
-                      className="rounded-lg p-1.5 text-red-500 hover:bg-red-50 dark:hover:bg-red-950/30"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
+                  {confirmDeleteId === t.id && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-red-500/40 bg-red-500/10 px-2.5 py-2 text-[11px]">
+                      <span className="font-semibold text-red-700 dark:text-red-300">
+                        ¿Seguro que deseas eliminar &quot;{t.label}&quot; (${t.total.toFixed(2)})?
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteId(null)}
+                          className="rounded-md border border-slate-300 bg-white px-2 py-1 font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200"
+                        >
+                          Cancelar
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onDeleteHeld(t.id);
+                            setConfirmDeleteId(null);
+                          }}
+                          className="rounded-md bg-red-600 px-2.5 py-1 font-bold text-white hover:bg-red-700"
+                        >
+                          Sí, eliminar
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
               ))
             )}
