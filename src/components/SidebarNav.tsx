@@ -13,6 +13,7 @@ import {
   Headset,
   Layers,
   LayoutDashboard,
+  Lock,
   LogOut,
   Maximize2,
   Menu,
@@ -24,6 +25,7 @@ import {
   ShoppingCart,
   ShieldCheck,
   Sparkles,
+  Unlock,
   UserCircle,
   Utensils,
   Wrench,
@@ -70,6 +72,8 @@ interface SidebarNavProps {
   onOpenBreak: () => void;
   onOpenHelpdesk: () => void;
   onLogout: () => void;
+  kioskLocked?: boolean;
+  onToggleKioskLock?: () => void;
   canManageUpdates?: boolean;
 }
 
@@ -99,6 +103,8 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
   onOpenBreak,
   onOpenHelpdesk,
   onLogout,
+  kioskLocked = false,
+  onToggleKioskLock,
   canManageUpdates = false,
 }) => {
   const [collapsed, setCollapsed] = useState(false);
@@ -527,6 +533,27 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
                 <span className="text-[11px] font-bold">{isFullscreen ? 'ON' : 'OFF'}</span>
               </button>
 
+              {onToggleKioskLock && (isAdmin || kioskLocked) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileDrawerOpen(false);
+                    onToggleKioskLock();
+                  }}
+                  className={`flex min-h-[44px] w-full items-center justify-between gap-2 rounded-xl px-3.5 text-sm font-medium ${
+                    kioskLocked
+                      ? 'text-emerald-600 hover:bg-emerald-50 dark:text-emerald-400 dark:hover:bg-emerald-950/30'
+                      : 'text-indigo-600 hover:bg-indigo-50 dark:text-indigo-400 dark:hover:bg-indigo-950/30'
+                  }`}
+                >
+                  <span className="flex items-center gap-3">
+                    {kioskLocked ? <Unlock className="h-5 w-5 shrink-0" /> : <Lock className="h-5 w-5 shrink-0" />}
+                    <span>{kioskLocked ? 'Desbloquear Kiosco' : 'Bloquear Kiosco POS'}</span>
+                  </span>
+                  <span className="text-[11px] font-bold">{kioskLocked ? 'LOCK' : 'OFF'}</span>
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={() => {
@@ -684,6 +711,20 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
               >
                 {isFullscreen ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
               </button>
+              {onToggleKioskLock && (isAdmin || kioskLocked) && (
+                <button
+                  type="button"
+                  onClick={onToggleKioskLock}
+                  title={kioskLocked ? 'Desbloquear Pantalla (Modo Kiosco)' : 'Bloquear Pantalla (Modo Kiosco)'}
+                  className={`flex h-9 w-9 items-center justify-center rounded-xl transition-colors ${
+                    kioskLocked
+                      ? 'bg-emerald-500/20 text-emerald-600 dark:text-emerald-400'
+                      : 'text-indigo-500 hover:bg-indigo-500/10 dark:text-indigo-400'
+                  }`}
+                >
+                  {kioskLocked ? <Lock className="h-4 w-4" /> : <Unlock className="h-4 w-4" />}
+                </button>
+              )}
               <button
                 type="button"
                 onClick={onOpenPreferences}
@@ -973,6 +1014,29 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
                 <span className="truncate">{isFullscreen ? 'Salir Pantalla' : 'Pantalla Completa'}</span>
               )}
             </button>
+            {onToggleKioskLock && (isAdmin || kioskLocked) && (
+              <button
+                type="button"
+                title={kioskLocked ? 'Desbloquear Pantalla (Modo Kiosco)' : 'Bloquear Pantalla (Modo Kiosco)'}
+                onClick={onToggleKioskLock}
+                className={`flex min-h-[40px] w-full items-center gap-3 px-3 text-[13px] font-bold transition-colors ${
+                  kioskLocked
+                    ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                    : 'text-indigo-500 hover:bg-indigo-500/10 dark:text-indigo-400'
+                } ${isFloatingBento ? 'rounded-2xl' : 'rounded-lg'} ${
+                  isCompactRail ? 'justify-center' : ''
+                }`}
+              >
+                {kioskLocked ? (
+                  <Lock className="h-4 w-4 shrink-0" />
+                ) : (
+                  <Unlock className="h-4 w-4 shrink-0" />
+                )}
+                {!isCompactRail && (
+                  <span className="truncate">{kioskLocked ? 'Kiosco Activo' : 'Bloquear Kiosco'}</span>
+                )}
+              </button>
+            )}
             <button
               type="button"
               title="Tomar Break"

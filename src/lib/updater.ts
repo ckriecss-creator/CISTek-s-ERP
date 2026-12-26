@@ -169,6 +169,9 @@ interface CistekDesktopBridge {
   }) => Promise<{ ok: boolean }>;
   onUpdateProgress?: (cb: (payload: UpdateProgressEvent) => void) => () => void;
   relaunchApp?: () => Promise<boolean>;
+  getKioskState?: () => Promise<{ locked: boolean; platform: string; supported: boolean }>;
+  setKioskLock?: (locked: boolean) => Promise<{ ok: boolean; locked: boolean }>;
+  shutdownSystem?: () => Promise<{ ok: boolean; error?: string }>;
 }
 
 interface CistekUpdaterPlugin {
@@ -230,9 +233,9 @@ function getDesktopBridge(): CistekDesktopBridge | null {
 
 export function getBundledAppVersion(): string {
   try {
-    return typeof __APP_VERSION__ === 'string' && __APP_VERSION__ ? __APP_VERSION__ : '3.6.0';
+    return typeof __APP_VERSION__ === 'string' && __APP_VERSION__ ? __APP_VERSION__ : '3.7.0';
   } catch {
-    return '3.6.0';
+    return '3.7.0';
   }
 }
 

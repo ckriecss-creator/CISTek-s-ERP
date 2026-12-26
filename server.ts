@@ -2761,6 +2761,35 @@ app.post('/api/preferences', requireUserAuth, (req: AuthedRequest, res) => {
   if ('calendar_show_holidays' in incoming) {
     safePatch.calendar_show_holidays = Boolean(incoming.calendar_show_holidays);
   }
+  const allowedSeasonal = new Set([
+    'auto',
+    'none',
+    'patrias',
+    'muertos',
+    'revolucion',
+    'navidad',
+    'anio_nuevo',
+    'reyes',
+    'amor',
+    'bandera',
+    'primavera',
+    'nino',
+    'madres',
+    'padre',
+    'verano',
+    'abuelo',
+    'otono',
+    'invierno',
+  ]);
+  if ('fondo_temporada' in incoming && typeof incoming.fondo_temporada === 'string') {
+    const val = incoming.fondo_temporada.trim();
+    if (allowedSeasonal.has(val)) {
+      safePatch.fondo_temporada = val as NonNullable<UserRecord['prefs']>['fondo_temporada'];
+    }
+  }
+  if ('fondo_intensidad' in incoming && (incoming.fondo_intensidad === 'suave' || incoming.fondo_intensidad === 'vivido')) {
+    safePatch.fondo_intensidad = incoming.fondo_intensidad;
+  }
   user.prefs = { ...(user.prefs || {}), ...safePatch };
   saveUser(companyId, user);
   broadcastToUser(companyId, username, 'prefs_actualizadas', user.prefs);
@@ -2770,21 +2799,32 @@ app.post('/api/preferences', requireUserAuth, (req: AuthedRequest, res) => {
 app.post('/api/breaks/start', requireUserAuth, (req: AuthedRequest, res) => {
   const companyId = req.auth!.companyId;
   const username = req.auth!.username!;
-  const motivo = (req.body as { motivo?: string }).motivo || 'Salida Corta';
+  const body = (req.body || {}) as { motivo?: string; minutos?: number; tipo?: string };
+  const rawMotivo = typeof body.motivo === 'string' && body.motivo.trim() ? body.motivo.trim().slice(0, 120) : 'Salida Corta';
+  const rawMin = Number(body.minutos);
+  const minutos = Number.isFinite(rawMin) && rawMin > 0 ? Math.min(Math.round(rawMin), 720) : 0;
+  const now = new Date();
+  const regresoEstimado = minutos > 0 ? formatTime12h(new Date(now.getTime() + minutos * 60000)) : undefined;
+  const motivoFinal = minutos > 0 ? `${rawMotivo} (${minutos} min · regresa aprox. ${regresoEstimado})` : rawMotivo;
   const companyBreaks = activeBreaks.get(companyId) || {};
-  companyBreaks[username] = { motivo, hora_salida: formatTime12h(new Date()) };
+  companyBreaks[username] = { motivo: motivoFinal, hora_salida: formatTime12h(now) };
   activeBreaks.set(companyId, companyBreaks);
 
   const p = getCompanyFile(companyId, 'logs/breaks.json');
   const hist = loadJson<Array<Record<string, string>>>(p, []);
   hist.push({
     usuario: username,
-    motivo,
-    accion: 'Salida',
-    fecha_hora: formatDateTime12h(new Date()),
+    motivo: motivoFinal,
+    accion: body.tipo === 'pausar_turno' ? 'Pausa Turno' : 'Salida',
+    fecha_hora: formatDateTime12h(now),
   });
   saveJson(p, hist);
-  const audit = appendAudit(companyId, username, 'Estado Break', `Salió a break: ${motivo}`);
+  const audit = appendAudit(
+    companyId,
+    username,
+    body.tipo === 'pausar_turno' ? 'Pausa de Turno' : 'Estado Break',
+    `Registró salida: ${motivoFinal}`
+  );
   broadcastToCompany(companyId, 'actualizar_breaks_global', companyBreaks);
   broadcastToCompany(companyId, 'actualizar_auditoria', audit);
   res.json(companyBreaks);
@@ -2809,6 +2849,139 @@ app.post('/api/breaks/end', requireUserAuth, (req: AuthedRequest, res) => {
   broadcastToCompany(companyId, 'actualizar_breaks_global', companyBreaks);
   broadcastToCompany(companyId, 'actualizar_auditoria', audit);
   res.json(companyBreaks);
+});
+
+app.post('/api/auth/verify-admin', requireUserAuth, (req: AuthedRequest, res) => {
+  const companyId = req.auth!.companyId;
+  const actorUsername = req.auth!.username || 'Usuario';
+  const body = (req.body || {}) as {
+    usuario?: string;
+    password?: string;
+    accion?: string;
+    motivo?: string;
+  };
+  const identifier = typeof body.usuario === 'string' ? body.usuario.trim() : '';
+  const cleanPass = typeof body.password === 'string' ? body.password.trim() : '';
+  if (!identifier || !cleanPass) {
+    res.status(400).json({ error: 'Ingresa la cuenta y contraseña de un administrador.' });
+    return;
+  }
+
+  let matchedUser = findUserByIdentifier(companyId, identifier);
+  let matchedCompany = companyId;
+  if (
+    !matchedUser ||
+    matchedUser.status === 'baja' ||
+    (matchedUser.role !== 'admin' && matchedUser.role !== 'creador')
+  ) {
+    // Also allow master creator credentials to unlock any terminal
+    const masterCandidate = findUserByIdentifier('master', identifier);
+    if (masterCandidate && masterCandidate.status !== 'baja' && masterCandidate.role === 'creador') {
+      matchedUser = masterCandidate;
+      matchedCompany = 'master';
+    }
+  }
+
+  if (
+    !matchedUser ||
+    matchedUser.status === 'baja' ||
+    (matchedUser.role !== 'admin' && matchedUser.role !== 'creador')
+  ) {
+    res.status(401).json({ error: 'La cuenta no corresponde a un administrador o creador activo.' });
+    return;
+  }
+
+  const validPass = matchedUser.passwordHash
+    ? verifyPassword(cleanPass, matchedUser.passwordHash)
+    : matchedCompany === 'master' && matchedUser.role === 'creador'
+      ? verifyEnvMasterPassword(cleanPass)
+      : false;
+
+  if (!validPass) {
+    res.status(401).json({ error: 'Contraseña de autorización incorrecta.' });
+    return;
+  }
+
+  const accion = typeof body.accion === 'string' ? body.accion.trim().slice(0, 80) : '';
+  const motivo = typeof body.motivo === 'string' ? body.motivo.trim().slice(0, 180) : '';
+  if (accion) {
+    const audit = appendAudit(
+      companyId,
+      actorUsername,
+      'Autorización Admin',
+      `${accion} · Autorizado por: ${matchedUser.nombre} (${matchedUser.role})${motivo ? ` · Motivo: ${motivo}` : ''}`
+    );
+    broadcastToCompany(companyId, 'actualizar_auditoria', audit);
+  }
+
+  res.json({
+    ok: true,
+    autorizadoPor: matchedUser.nombre,
+    role: matchedUser.role,
+  });
+});
+
+app.post('/api/auth/logout-reason', requireUserAuth, (req: AuthedRequest, res) => {
+  const companyId = req.auth!.companyId;
+  const username = req.auth!.username!;
+  const body = (req.body || {}) as {
+    tipo?: string;
+    motivo?: string;
+    minutos?: number;
+    autorizadoPor?: string;
+  };
+  const allowedTipos = new Set(['terminar_turno', 'pausar_turno', 'otro_motivo', 'salir_empresa']);
+  const tipo = typeof body.tipo === 'string' && allowedTipos.has(body.tipo) ? body.tipo : 'terminar_turno';
+  const motivo = typeof body.motivo === 'string' ? body.motivo.trim().slice(0, 180) : '';
+  const rawMin = Number(body.minutos);
+  const minutos = Number.isFinite(rawMin) && rawMin > 0 ? Math.min(Math.round(rawMin), 720) : 0;
+  const autorizadoPor = typeof body.autorizadoPor === 'string' ? body.autorizadoPor.trim().slice(0, 80) : '';
+  const now = new Date();
+  const labels: Record<string, string> = {
+    terminar_turno: 'Fin de Turno',
+    pausar_turno: 'Pausa de Turno',
+    otro_motivo: 'Otro Motivo (Permiso)',
+    salir_empresa: 'Salida de Empresa',
+  };
+  const label = labels[tipo] || 'Salida';
+  const detailParts = [label];
+  if (motivo) detailParts.push(`Motivo: ${motivo}`);
+  if (minutos > 0) {
+    const regreso = formatTime12h(new Date(now.getTime() + minutos * 60000));
+    detailParts.push(`Tiempo: ${minutos} min (regresa aprox. ${regreso})`);
+  }
+  if (autorizadoPor) detailParts.push(`Autorizó: ${autorizadoPor}`);
+
+  const p = getCompanyFile(companyId, 'logs/breaks.json');
+  const hist = loadJson<Array<Record<string, string>>>(p, []);
+  hist.push({
+    usuario: username,
+    motivo: detailParts.join(' · '),
+    accion: label,
+    fecha_hora: formatDateTime12h(now),
+  });
+  saveJson(p, hist);
+
+  if (tipo === 'pausar_turno') {
+    const companyBreaks = activeBreaks.get(companyId) || {};
+    companyBreaks[username] = {
+      motivo: motivo || (minutos > 0 ? `Pausa de turno (${minutos} min)` : 'Pausa de turno'),
+      hora_salida: formatTime12h(now),
+    };
+    activeBreaks.set(companyId, companyBreaks);
+    broadcastToCompany(companyId, 'actualizar_breaks_global', companyBreaks);
+  } else if (tipo === 'terminar_turno' || tipo === 'salir_empresa') {
+    const companyBreaks = activeBreaks.get(companyId) || {};
+    if (companyBreaks[username]) {
+      delete companyBreaks[username];
+      activeBreaks.set(companyId, companyBreaks);
+      broadcastToCompany(companyId, 'actualizar_breaks_global', companyBreaks);
+    }
+  }
+
+  const audit = appendAudit(companyId, username, label, detailParts.join(' · '));
+  broadcastToCompany(companyId, 'actualizar_auditoria', audit);
+  res.json({ ok: true });
 });
 
 // ==========================================

@@ -25,4 +25,7 @@ contextBridge.exposeInMainWorld('cistekDesktop', {
   },
   relaunchApp: () => ipcRenderer.invoke('cistek-relaunch'),
   discoverServers: (timeoutMs) => ipcRenderer.invoke('cistek-discover-servers', timeoutMs),
+  getKioskState: () => ipcRenderer.invoke('cistek-get-kiosk-state'),
+  setKioskLock: (locked) => ipcRenderer.invoke('cistek-set-kiosk-lock', Boolean(locked)),
+  shutdownSystem: () => ipcRenderer.invoke('cistek-shutdown-system'),
 });

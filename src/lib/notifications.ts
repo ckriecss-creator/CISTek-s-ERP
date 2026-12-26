@@ -49,6 +49,9 @@ declare global {
       quitApp?: (opts?: { skipBackup?: boolean }) => Promise<{ ok: boolean }>;
       onBeforeQuitBackup?: (callback: () => void) => () => void;
       notifyBeforeQuitDone?: () => void;
+      getKioskState?: () => Promise<{ locked: boolean; platform: string; supported: boolean }>;
+      setKioskLock?: (locked: boolean) => Promise<{ ok: boolean; locked: boolean }>;
+      shutdownSystem?: () => Promise<{ ok: boolean; error?: string }>;
     };
   }
 }

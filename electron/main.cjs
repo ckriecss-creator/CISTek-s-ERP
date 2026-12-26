@@ -1,5 +1,5 @@
 const { app, BrowserWindow, Notification, ipcMain, session, shell } = require('electron');
-const { spawn } = require('child_process');
+const { spawn, execFile } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const http = require('http');
@@ -18,6 +18,7 @@ let isQuitting = false;
 let activeServerUrl = 'http://127.0.0.1:3000';
 let serverExitInfo = null;
 let recentStderr = '';
+let kioskLocked = false;
 
 const gotTheLock = app.requestSingleInstanceLock();
 if (!gotTheLock) {
@@ -1046,6 +1047,117 @@ ipcMain.handle('cistek-relaunch', () => {
   return true;
 });
 
+function getKioskStatePath() {
+  const dir = app.getPath('userData');
+  fs.mkdirSync(dir, { recursive: true });
+  return path.join(dir, 'cistek-kiosk-state.json');
+}
+
+function loadKioskState() {
+  try {
+    const raw = fs.readFileSync(getKioskStatePath(), 'utf8');
+    const parsed = JSON.parse(raw);
+    return Boolean(parsed && parsed.locked);
+  } catch {
+    return false;
+  }
+}
+
+function saveKioskState(locked) {
+  try {
+    fs.writeFileSync(
+      getKioskStatePath(),
+      JSON.stringify({ locked: Boolean(locked), updatedAt: new Date().toISOString() }, null, 2),
+      'utf8'
+    );
+  } catch (err) {
+    appendLog(`[KIOSK SAVE ERROR] ${err.message}\n`);
+  }
+}
+
+function applyKioskLock(win, locked) {
+  kioskLocked = Boolean(locked);
+  if (!win || win.isDestroyed()) return;
+  try {
+    if (kioskLocked) {
+      win.setFullScreen(true);
+      win.setKiosk(true);
+      win.setAlwaysOnTop(true, 'screen-saver');
+      win.setMenuBarVisibility(false);
+    } else {
+      win.setAlwaysOnTop(false);
+      win.setKiosk(false);
+      win.setFullScreen(false);
+    }
+  } catch (err) {
+    appendLog(`[KIOSK APPLY ERROR] ${err.message}\n`);
+  }
+}
+
+kioskLocked = loadKioskState();
+
+ipcMain.handle('cistek-get-kiosk-state', () => ({
+  locked: kioskLocked,
+  platform: process.platform,
+  supported: true,
+}));
+
+ipcMain.handle('cistek-set-kiosk-lock', (_event, locked) => {
+  const next = Boolean(locked);
+  saveKioskState(next);
+  applyKioskLock(mainWindow, next);
+  return { ok: true, locked: kioskLocked };
+});
+
+ipcMain.handle('cistek-shutdown-system', async () => {
+  isQuitting = true;
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    try {
+      mainWindow.setAlwaysOnTop(false);
+      mainWindow.setKiosk(false);
+    } catch {
+      // Ignore
+    }
+  }
+  stopEmbeddedServer();
+
+  const tryPowerOff = (cmd, args) =>
+    new Promise((resolve) => {
+      try {
+        const proc = execFile(cmd, args, { windowsHide: true }, (err) => {
+          resolve(!err);
+        });
+        proc.on('error', () => resolve(false));
+      } catch {
+        resolve(false);
+      }
+    });
+
+  let ok = false;
+  if (process.platform === 'win32') {
+    ok = await tryPowerOff('shutdown', ['/s', '/t', '3']);
+  } else if (process.platform === 'linux') {
+    ok = await tryPowerOff('shutdown', ['-h', 'now']);
+    if (!ok) {
+      ok = await tryPowerOff('systemctl', ['poweroff']);
+    }
+  } else if (process.platform === 'darwin') {
+    ok = await tryPowerOff('osascript', ['-e', 'tell app "System Events" to shut down']);
+  }
+
+  if (ok) {
+    setTimeout(() => {
+      app.exit(0);
+    }, 600);
+    return { ok: true };
+  }
+  isQuitting = false;
+  return {
+    ok: false,
+    error: 'No se pudo apagar el equipo automáticamente (requiere permisos de administrador del sistema).',
+  };
+});
+
 function getLocalIpv4Broadcasts() {
   const selfIps = new Set(['127.0.0.1']);
   const broadcasts = new Set(['255.255.255.255']);
@@ -1245,6 +1357,34 @@ async function createWindow() {
   });
 
   mainWindow.setMenuBarVisibility(false);
+
+  if (kioskLocked) {
+    applyKioskLock(mainWindow, true);
+  }
+
+  mainWindow.on('close', (e) => {
+    if (kioskLocked && !isQuitting) {
+      e.preventDefault();
+      try {
+        mainWindow.focus();
+      } catch {
+        // Ignore focus error
+      }
+    }
+  });
+
+  mainWindow.webContents.on('before-input-event', (event, input) => {
+    if (!kioskLocked) return;
+    const key = String(input.key || '').toLowerCase();
+    const isAltF4 = input.alt && key === 'f4';
+    const isCtrlClose = (input.control || input.meta) && (key === 'w' || key === 'q');
+    const isF11 = key === 'f11';
+    const isEsc = key === 'escape';
+    const isAltTab = input.alt && key === 'tab';
+    if (isAltF4 || isCtrlClose || isF11 || isEsc || isAltTab) {
+      event.preventDefault();
+    }
+  });
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     if (isAllowedPopupUrl(url)) {

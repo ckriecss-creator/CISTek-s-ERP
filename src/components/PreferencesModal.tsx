@@ -50,6 +50,7 @@ import {
 } from '../lib/soundCatalog';
 import {
   COLOR_THEMES,
+  SEASONAL_THEMES,
   resolveEffectiveSeasonalTheme,
 } from '../lib/themes';
 import {
@@ -65,6 +66,7 @@ import type {
   CustomThemePalette,
   GlobalUiConfig,
   PublicCompany,
+  SeasonalThemeId,
   UserPreferences,
   UserRole,
 } from '../types/erp';
@@ -115,6 +117,12 @@ export const PreferencesModal: React.FC<PreferencesModalProps> = ({
   const [useSeasonalColors, setUseSeasonalColors] = useState<boolean>(
     Boolean(prefs.usar_colores_festivos)
   );
+  const [fondoTemporada, setFondoTemporada] = useState<SeasonalThemeId>(
+    prefs.fondo_temporada || 'auto'
+  );
+  const [fondoIntensidad, setFondoIntensidad] = useState<'suave' | 'vivido'>(
+    prefs.fondo_intensidad || 'vivido'
+  );
   const [chatDocked, setChatDocked] = useState<boolean>(Boolean(prefs.chat_docked));
   const [chatStyle, setChatStyle] = useState<'clasico' | 'moderno' | 'burbujas' | 'compacto'>(
     prefs.chat_style || 'moderno'
@@ -126,7 +134,7 @@ export const PreferencesModal: React.FC<PreferencesModalProps> = ({
   const [chatSize, setChatSize] = useState<number>(prefs.chat_size || 13);
   const [formatoHora, setFormatoHora] = useState<'12' | '24'>(prefs.formato_hora || '12');
 
-  const activeSeasonal = resolveEffectiveSeasonalTheme(globalUi);
+  const activeSeasonal = resolveEffectiveSeasonalTheme(globalUi, new Date(), fondoTemporada);
   const colorLockedByCreator = Boolean(globalUi?.forceGlobalColorTheme && globalUi.globalColorTheme);
 
   const [notifDuration, setNotifDuration] = useState<number>(
@@ -196,6 +204,8 @@ export const PreferencesModal: React.FC<PreferencesModalProps> = ({
     setColorTheme(prefs.color_theme || 'corporativo');
     setCustomTheme(prefs.custom_theme || DEFAULT_CUSTOM_THEME_DARK);
     setUseSeasonalColors(Boolean(prefs.usar_colores_festivos));
+    setFondoTemporada(prefs.fondo_temporada || 'auto');
+    setFondoIntensidad(prefs.fondo_intensidad || 'vivido');
     setChatDocked(Boolean(prefs.chat_docked));
     setChatStyle(prefs.chat_style || 'moderno');
     try {
@@ -572,6 +582,8 @@ export const PreferencesModal: React.FC<PreferencesModalProps> = ({
       color_theme: colorTheme,
       custom_theme: customTheme,
       usar_colores_festivos: useSeasonalColors,
+      fondo_temporada: fondoTemporada,
+      fondo_intensidad: fondoIntensidad,
       chat_docked: chatDocked,
       chat_style: chatStyle,
       layout,
@@ -599,6 +611,8 @@ export const PreferencesModal: React.FC<PreferencesModalProps> = ({
         color_theme: colorTheme,
         custom_theme: customTheme,
         usar_colores_festivos: useSeasonalColors,
+        fondo_temporada: fondoTemporada,
+        fondo_intensidad: fondoIntensidad,
         chat_docked: chatDocked,
         chat_style: chatStyle,
         layout,
@@ -752,6 +766,103 @@ export const PreferencesModal: React.FC<PreferencesModalProps> = ({
                     />
                   </label>
                 )}
+
+                {/* Full-dashboard Mexico holidays & seasons background selector */}
+                <div className="space-y-2.5 rounded-lg border border-slate-200 bg-white/80 p-3 dark:border-slate-800 dark:bg-slate-900/70">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <div className="text-[11px] font-bold text-slate-800 dark:text-slate-100">
+                        Fondos Conmemorativos de México y Estaciones
+                      </div>
+                      <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                        Aplica un fondo llamativo en todo el dashboard y todos sus apartados.
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1 rounded-lg border border-slate-200 p-0.5 dark:border-slate-700">
+                      {([
+                        { id: 'suave', label: 'Suave' },
+                        { id: 'vivido', label: 'Vívido' },
+                      ] as const).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => {
+                            setFondoIntensidad(opt.id);
+                            emitPreview({ fondo_intensidad: opt.id });
+                          }}
+                          className={`rounded-md px-2 py-1 text-[10px] font-bold transition ${
+                            fondoIntensidad === opt.id
+                              ? 'bg-blue-600 text-white'
+                              : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFondoTemporada('auto');
+                        emitPreview({ fondo_temporada: 'auto' });
+                      }}
+                      className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-2 text-left text-[10px] font-bold transition ${
+                        fondoTemporada === 'auto'
+                          ? 'border-blue-500 bg-blue-500/10 text-blue-700 ring-1 ring-blue-500/40 dark:text-blue-300'
+                          : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200'
+                      }`}
+                    >
+                      <span>🗓️</span>
+                      <span className="truncate">Automático (Fecha)</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFondoTemporada('none');
+                        emitPreview({ fondo_temporada: 'none' });
+                      }}
+                      className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-2 text-left text-[10px] font-bold transition ${
+                        fondoTemporada === 'none'
+                          ? 'border-blue-500 bg-blue-500/10 text-blue-700 ring-1 ring-blue-500/40 dark:text-blue-300'
+                          : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200'
+                      }`}
+                    >
+                      <span>⬜</span>
+                      <span className="truncate">Sin fondo especial</span>
+                    </button>
+                    {SEASONAL_THEMES.map((s) => {
+                      const active = fondoTemporada === s.id;
+                      return (
+                        <button
+                          key={s.id}
+                          type="button"
+                          onClick={() => {
+                            setFondoTemporada(s.id);
+                            emitPreview({ fondo_temporada: s.id });
+                          }}
+                          title={`${s.nombre} (${s.fechas})`}
+                          className={`group overflow-hidden rounded-lg border text-left transition ${
+                            active
+                              ? 'border-blue-500 ring-2 ring-blue-500/40'
+                              : 'border-slate-200 hover:border-slate-400 dark:border-slate-700'
+                          }`}
+                        >
+                          <div
+                            className="h-5 w-full"
+                            style={{ background: s.backdropDark }}
+                          />
+                          <div className="flex items-center gap-1 bg-white/95 px-2 py-1 text-[10px] font-semibold text-slate-800 dark:bg-slate-900 dark:text-slate-100">
+                            <span className="shrink-0">{s.emoji}</span>
+                            <span className="truncate">{s.nombre}</span>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
 
                 {/* Per-user custom palette builder */}
                 <div className="space-y-2.5 rounded-lg border border-slate-200 bg-white/80 p-3 dark:border-slate-800 dark:bg-slate-900/70">

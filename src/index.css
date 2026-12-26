@@ -151,6 +151,45 @@ html[data-color-theme="custom"] .cistek-main-canvas .rounded-3xl {
   border-radius: var(--cistek-radius);
 }
 
+/* =====================================================================
+   Full-Dashboard Mexico Holiday & Seasonal Backdrops
+   Applies across every section/dashboard with readable glass panels
+   ===================================================================== */
+html[data-seasonal-bg="on"] .cistek-app-shell {
+  background-image: var(--cistek-canvas-bg);
+  background-size: cover;
+  background-position: center;
+  background-attachment: fixed;
+}
+
+html[data-seasonal-bg="on"][data-seasonal-intensity="vivido"] .cistek-panel-menu,
+html[data-seasonal-bg="on"][data-seasonal-intensity="vivido"] .cistek-chat-panel {
+  background-color: color-mix(in srgb, var(--cistek-panel) 84%, transparent);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+html[data-seasonal-bg="on"][data-seasonal-intensity="vivido"] .cistek-main-canvas .bg-white,
+html[data-seasonal-bg="on"][data-seasonal-intensity="vivido"].dark .cistek-main-canvas .dark\:bg-slate-900 {
+  background-color: color-mix(in srgb, var(--cistek-card) 86%, transparent);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+html[data-seasonal-bg="on"][data-seasonal-intensity="suave"] .cistek-app-shell::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  background-color: color-mix(in srgb, var(--cistek-bg) 52%, transparent);
+}
+
+html[data-seasonal-bg="on"][data-seasonal-intensity="suave"] .cistek-app-shell > * {
+  position: relative;
+  z-index: 1;
+}
+
 @media print {
   .no-print {
     display: none !important;

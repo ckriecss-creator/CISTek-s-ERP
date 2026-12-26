@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BellRing, Calculator, CalendarClock, CloudUpload, Coffee, MessageSquare, RefreshCw, Utensils, WifiOff, X } from 'lucide-react';
+import { BellRing, Calculator, CalendarClock, CloudUpload, Coffee, Lock, MessageSquare, RefreshCw, ShieldCheck, Utensils, WifiOff, X } from 'lucide-react';
 import { apiRequest, buildUploadUrl, getAuthToken, setAuthToken, setCompanyToken } from './lib/api';
 import { getSignedInGoogleEmail, uploadCompanyBackupToCloud } from './lib/cloudBackup';
 import { hasConfiguredFirestore } from './lib/firebase';
@@ -41,6 +41,7 @@ import { fetchLatestUpdates } from './lib/updater';
 import type { LatestUpdatesResponse } from './lib/updater';
 import { CalculatorModal } from './components/CalculatorModal';
 import { ChatPanel } from './components/ChatPanel';
+import { ExitMenuModal } from './components/ExitMenuModal';
 import { FirstRunTailscaleModal } from './components/FirstRunTailscaleModal';
 import { HelpdeskModal } from './components/HelpdeskModal';
 import { LoginScreen } from './components/LoginScreen';
@@ -118,6 +119,13 @@ export default function App() {
   const [helpdeskOpen, setHelpdeskOpen] = useState(false);
   const [breakModalOpen, setBreakModalOpen] = useState(false);
   const [breakReason, setBreakReason] = useState('Salida a Comer');
+  const [exitModalOpen, setExitModalOpen] = useState(false);
+  const [kioskLocked, setKioskLocked] = useState(false);
+  const [kioskUnlockOpen, setKioskUnlockOpen] = useState(false);
+  const [kioskAdminUser, setKioskAdminUser] = useState('');
+  const [kioskAdminPass, setKioskAdminPass] = useState('');
+  const [kioskUnlockBusy, setKioskUnlockBusy] = useState(false);
+  const [kioskUnlockError, setKioskUnlockError] = useState('');
   const [notifPermission, setNotifPermission] = useState<NotificationPermission | 'unsupported'>(() =>
     getNotificationPermissionState()
   );
@@ -199,6 +207,24 @@ export default function App() {
     };
   }, []);
 
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if (window.cistekDesktop?.getKioskState) {
+      void window.cistekDesktop
+        .getKioskState()
+        .then((res) => {
+          if (res && typeof res.locked === 'boolean') setKioskLocked(res.locked);
+        })
+        .catch(() => {});
+    } else {
+      try {
+        setKioskLocked(localStorage.getItem('cistek_kiosk_locked') === '1');
+      } catch {
+        // Ignore storage error
+      }
+    }
+  }, []);
+
   const effectivePrefs = previewPrefs || state?.me?.prefs || {};
   const themeModePref: 'dark' | 'light' | 'auto' = effectivePrefs.tema || 'auto';
   const currentTheme = resolveEffectiveThemeMode(themeModePref, systemPrefersDark);
@@ -218,8 +244,8 @@ export default function App() {
     [effectivePrefs.color_theme, effectiveGlobalUi]
   );
   const effectiveSeasonalTheme = useMemo(
-    () => resolveEffectiveSeasonalTheme(effectiveGlobalUi),
-    [effectiveGlobalUi]
+    () => resolveEffectiveSeasonalTheme(effectiveGlobalUi, new Date(), effectivePrefs.fondo_temporada),
+    [effectiveGlobalUi, effectivePrefs.fondo_temporada]
   );
 
   useEffect(() => {
@@ -227,7 +253,10 @@ export default function App() {
       customTheme: effectivePrefs.custom_theme,
       forceGlobalColor: Boolean(effectiveGlobalUi.forceGlobalColorTheme && effectiveGlobalUi.globalColorTheme),
       useSeasonalColors: Boolean(effectivePrefs.usar_colores_festivos),
-      seasonalMode: effectiveGlobalUi.seasonalMode,
+      seasonalMode: effectivePrefs.fondo_temporada && effectivePrefs.fondo_temporada !== 'auto'
+        ? effectivePrefs.fondo_temporada
+        : effectiveGlobalUi.seasonalMode,
+      seasonalIntensity: effectivePrefs.fondo_intensidad || 'vivido',
       modePref: themeModePref,
     });
   }, [
@@ -237,6 +266,8 @@ export default function App() {
     effectiveSeasonalTheme,
     effectivePrefs.custom_theme,
     effectivePrefs.usar_colores_festivos,
+    effectivePrefs.fondo_temporada,
+    effectivePrefs.fondo_intensidad,
     effectiveGlobalUi.forceGlobalColorTheme,
     effectiveGlobalUi.globalColorTheme,
     effectiveGlobalUi.seasonalMode,
@@ -841,14 +872,113 @@ export default function App() {
     setToken(newToken);
   };
 
+  const handleUserOnlyLogout = () => {
+    wsRef.current?.close();
+    setAuthToken(null);
+    setToken(null);
+    setState(null);
+    setActiveModule('inicio');
+  };
+
   const handleLogout = () => {
     wsRef.current?.close();
     void logoutGoogle();
+    try {
+      localStorage.removeItem('cistek_remembered_company');
+    } catch {
+      // Ignore storage error
+    }
     setAuthToken(null);
     setCompanyToken(null);
     setToken(null);
     setState(null);
     setActiveModule('inicio');
+  };
+
+  const handleToggleKioskLock = async () => {
+    if (kioskLocked) {
+      setKioskAdminUser('');
+      setKioskAdminPass('');
+      setKioskUnlockError('');
+      setKioskUnlockOpen(true);
+      return;
+    }
+    try {
+      if (window.cistekDesktop?.setKioskLock) {
+        const res = await window.cistekDesktop.setKioskLock(true);
+        setKioskLocked(Boolean(res?.locked));
+      } else {
+        setKioskLocked(true);
+        try {
+          localStorage.setItem('cistek_kiosk_locked', '1');
+        } catch {
+          // Ignore
+        }
+        const docEl = document.documentElement as HTMLElement & {
+          webkitRequestFullscreen?: () => Promise<void> | void;
+        };
+        if (typeof docEl.requestFullscreen === 'function') {
+          await docEl.requestFullscreen().catch(() => {});
+        } else if (typeof docEl.webkitRequestFullscreen === 'function') {
+          await docEl.webkitRequestFullscreen();
+        }
+      }
+      notify(
+        'Modo Kiosco Activado',
+        'Pantalla bloqueada. Para salir o cambiar de ventana se requerirá clave de Administrador.'
+      );
+    } catch (err) {
+      notify('Kiosco', (err as Error).message || 'No se pudo activar el bloqueo.');
+    }
+  };
+
+  const handleUnlockKioskSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!kioskAdminUser.trim() || !kioskAdminPass.trim()) {
+      setKioskUnlockError('Ingresa usuario/correo y contraseña de un Administrador.');
+      return;
+    }
+    setKioskUnlockBusy(true);
+    setKioskUnlockError('');
+    try {
+      const res = await apiRequest<{ ok: boolean; autorizadoPor: string }>(
+        '/api/auth/verify-admin',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            usuario: kioskAdminUser.trim(),
+            password: kioskAdminPass,
+            accion: 'Desbloquear Modo Kiosco',
+          }),
+        }
+      );
+      if (window.cistekDesktop?.setKioskLock) {
+        await window.cistekDesktop.setKioskLock(false);
+      } else {
+        try {
+          localStorage.removeItem('cistek_kiosk_locked');
+        } catch {
+          // Ignore
+        }
+        const doc = document as Document & {
+          webkitExitFullscreen?: () => Promise<void> | void;
+        };
+        if (document.fullscreenElement && typeof document.exitFullscreen === 'function') {
+          await document.exitFullscreen().catch(() => {});
+        } else if (doc.webkitExitFullscreen) {
+          await doc.webkitExitFullscreen();
+        }
+      }
+      setKioskLocked(false);
+      setKioskUnlockOpen(false);
+      setKioskAdminUser('');
+      setKioskAdminPass('');
+      notify('Kiosco Desbloqueado', `Autorizó: ${res.autorizadoPor}`);
+    } catch (err) {
+      setKioskUnlockError((err as Error).message || 'Credenciales inválidas.');
+    } finally {
+      setKioskUnlockBusy(false);
+    }
   };
 
   const unreadTotal = useMemo(() => {
@@ -1067,7 +1197,9 @@ export default function App() {
         onOpenPreferences={() => setPrefsOpen(true)}
         onOpenBreak={() => setBreakModalOpen(true)}
         onOpenHelpdesk={() => setHelpdeskOpen(true)}
-        onLogout={handleLogout}
+        onLogout={() => setExitModalOpen(true)}
+        kioskLocked={kioskLocked}
+        onToggleKioskLock={() => void handleToggleKioskLock()}
         canManageUpdates={canManageUpdates}
       />
 
@@ -1581,6 +1713,85 @@ export default function App() {
               </div>
             )}
           </div>
+        </div>
+      )}
+      <ExitMenuModal
+        open={exitModalOpen}
+        userName={me.nombre}
+        userRole={me.role}
+        companyName={company.nombre}
+        myBreak={myBreak}
+        kioskLocked={kioskLocked}
+        onClose={() => setExitModalOpen(false)}
+        onUserLogout={handleUserOnlyLogout}
+        onCompanyLogout={handleLogout}
+        onRequestToggleKiosk={() => void handleToggleKioskLock()}
+        notify={(title, msg) => notify(title, msg)}
+      />
+
+      {kioskUnlockOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
+          <form
+            onSubmit={(e) => void handleUnlockKioskSubmit(e)}
+            className="w-full max-w-sm space-y-3 rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-slate-800 dark:bg-slate-900"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-2 text-indigo-600 dark:text-indigo-400">
+                <Lock className="h-5 w-5" />
+                <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                  Desbloquear Modo Kiosco
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setKioskUnlockOpen(false)}
+                className="rounded-lg p-1 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="flex items-center gap-2 rounded-xl border border-indigo-500/30 bg-indigo-500/10 px-3 py-2 text-[11px] text-indigo-800 dark:text-indigo-200">
+              <ShieldCheck className="h-4 w-4 shrink-0" />
+              <span>Ingresa cuenta y contraseña de un Administrador o Creador para liberar la pantalla.</span>
+            </div>
+            {kioskUnlockError && (
+              <div className="rounded-xl border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs font-medium text-red-700 dark:text-red-300">
+                {kioskUnlockError}
+              </div>
+            )}
+            <input
+              type="text"
+              autoComplete="off"
+              value={kioskAdminUser}
+              onChange={(e) => setKioskAdminUser(e.target.value)}
+              placeholder="Usuario o correo de Administrador"
+              className="min-h-[42px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm dark:border-slate-700 dark:bg-slate-950"
+            />
+            <input
+              type="password"
+              autoComplete="new-password"
+              value={kioskAdminPass}
+              onChange={(e) => setKioskAdminPass(e.target.value)}
+              placeholder="Contraseña de Administrador"
+              className="min-h-[42px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm dark:border-slate-700 dark:bg-slate-950"
+            />
+            <div className="flex gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setKioskUnlockOpen(false)}
+                className="min-h-[42px] flex-1 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                disabled={kioskUnlockBusy}
+                className="min-h-[42px] flex-1 rounded-xl bg-indigo-600 text-xs font-bold text-white hover:bg-indigo-700 disabled:opacity-60"
+              >
+                {kioskUnlockBusy ? 'Verificando...' : 'Desbloquear'}
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </div>

@@ -31,9 +31,15 @@ export type SeasonalThemeId =
   | 'anio_nuevo'
   | 'reyes'
   | 'amor'
+  | 'bandera'
   | 'primavera'
   | 'nino'
-  | 'madres';
+  | 'madres'
+  | 'padre'
+  | 'verano'
+  | 'abuelo'
+  | 'otono'
+  | 'invierno';
 
 export interface GlobalUiConfig {
   dashboardLayout: DashboardLayoutId;
@@ -117,6 +123,8 @@ export interface UserPreferences {
   color_theme?: ColorThemeId;
   custom_theme?: CustomThemePalette;
   usar_colores_festivos?: boolean;
+  fondo_temporada?: SeasonalThemeId;
+  fondo_intensidad?: 'suave' | 'vivido';
   chat_docked?: boolean;
   chat_style?: 'clasico' | 'moderno' | 'burbujas' | 'compacto';
   layout?: 'layout-left' | 'layout-right' | 'layout-bottom';
