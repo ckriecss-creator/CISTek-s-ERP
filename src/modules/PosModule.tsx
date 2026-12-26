@@ -15,6 +15,7 @@ import {
   Plus,
   Printer,
   RotateCcw,
+  ScanLine,
   Search,
   Settings,
   ShoppingBag,
@@ -31,6 +32,7 @@ import { syncCatalogProductToCloud, syncTransactionToCloud } from '../lib/cloudM
 import { enqueueOfflineOp, isOfflineNetworkError, makeClientTxId } from '../lib/offlineSync';
 import { CashCutModal } from '../components/CashCutModal';
 import { InventoryAiAnalysisModal } from '../components/InventoryAiAnalysisModal';
+import { InvoiceScannerModal } from '../components/InvoiceScannerModal';
 import { PosReceiptModal } from '../components/PosReceiptModal';
 import { PosRegisterGateModal } from '../components/PosRegisterGateModal';
 import { PosRoutesPanel } from '../components/PosRoutesPanel';
@@ -82,6 +84,7 @@ interface PosModuleProps {
   cotizaciones: QuoteRecord[];
   compras: PurchaseRecord[];
   cuentasClientes: AccountLedgerEntry[];
+  cuentasEmp?: AccountLedgerEntry[];
   onLocalBootstrapUpdate?: (updater: (prev: BootstrapData) => BootstrapData) => void;
   notify: (title: string, msg: string) => void;
 }
@@ -136,6 +139,7 @@ export const PosModule: React.FC<PosModuleProps> = ({
   cotizaciones,
   compras,
   cuentasClientes,
+  cuentasEmp = [],
   onLocalBootstrapUpdate,
   notify,
 }) => {
@@ -143,6 +147,12 @@ export const PosModule: React.FC<PosModuleProps> = ({
   const canSell = isAdmin || modulos?.ventas !== false;
   const canInvPur = isAdmin || Boolean(modulos?.inventario_compras);
   const canRoute = isAdmin || role === 'repartidor' || Boolean(modulos?.repartidor) || canInvPur;
+  const canAbono =
+    isAdmin ||
+    role === 'usuario/ventas' ||
+    Boolean(modulos?.contabilidad) ||
+    Boolean(modulos?.ventas) ||
+    Boolean(modulos?.punto_venta);
   const [activeTab, setActiveTab] = useState<PosTab>(() => {
     if (role === 'repartidor' && !isAdmin && !modulos?.ventas) return 'rutas';
     return canSell ? 'ventas' : canInvPur ? 'catalogo' : 'rutas';
@@ -266,6 +276,14 @@ export const PosModule: React.FC<PosModuleProps> = ({
           const matched = (cfg.registers || []).find((r) => r.id === savedId && r.activa !== false);
           if (matched) {
             setActiveRegister(matched);
+            try {
+              const savedPetty = Number(
+                localStorage.getItem(`cistek_pos_petty_${company.id}_${matched.id}`) || 0
+              );
+              if (savedPetty > 0) setOpeningPettyCash(savedPetty);
+            } catch {
+              // ignore storage errors
+            }
           } else if (canSell && cfg.registers && cfg.registers.length > 0) {
             setRegisterGateOpen(true);
           }
@@ -418,6 +436,13 @@ export const PosModule: React.FC<PosModuleProps> = ({
   const [purchaseModalProduct, setPurchaseModalProduct] = useState<ProductItem | null>(null);
   const [purchaseModalEditIdx, setPurchaseModalEditIdx] = useState<number | null>(null);
   const [pendingPurchaseAfterCreate, setPendingPurchaseAfterCreate] = useState(false);
+  const [invoiceScannerOpen, setInvoiceScannerOpen] = useState(false);
+  const [purDoc, setPurDoc] = useState<{
+    filename: string;
+    originalName: string;
+    tipo: 'factura' | 'cotizacion';
+  } | null>(null);
+  const [purDocViewerOpen, setPurDocViewerOpen] = useState(false);
 
   // ==========================================
   // 10. POS SETTINGS, ACTIVE REGISTER, ROUTES & UX EXTRAS
@@ -466,9 +491,41 @@ export const PosModule: React.FC<PosModuleProps> = ({
   }));
   const [activeRegister, setActiveRegister] = useState<PosRegisterDef | null>(null);
   const [registerGateOpen, setRegisterGateOpen] = useState(false);
+  const [openingPettyCash, setOpeningPettyCash] = useState<number>(0);
+  const [empAbonoTarget, setEmpAbonoTarget] = useState<string | null>(null);
+  const [empAbonoMonto, setEmpAbonoMonto] = useState('');
+  const [empAbonoMetodo, setEmpAbonoMetodo] = useState('Efectivo');
+  const [empAbonoRef, setEmpAbonoRef] = useState('');
   const [routes, setRoutes] = useState<DeliveryRouteRecord[]>([]);
   const [saleCategoryFilter, setSaleCategoryFilter] = useState('Todos');
   const [cashReceivedInput, setCashReceivedInput] = useState('');
+
+  const lastRetainedByRegister = useMemo(() => {
+    const map: Record<string, number> = {};
+    for (const m of caja) {
+      if (m.tipo === 'Corte' && m.caja_id && m.corte_detalle) {
+        if (m.corte_detalle.caja_chica_accion === 'retirar') {
+          map[m.caja_id] = 0;
+        } else if (typeof m.corte_detalle.caja_chica_retenida === 'number') {
+          map[m.caja_id] = m.corte_detalle.caja_chica_retenida;
+        }
+      }
+    }
+    return map;
+  }, [caja]);
+
+  const employeeBalancesMap = useMemo(() => {
+    const map: Record<string, number> = {};
+    for (const u of usuarios) {
+      map[u.nombre] = 0;
+    }
+    for (const entry of cuentasEmp) {
+      if (!entry.empleado) continue;
+      map[entry.empleado] =
+        (map[entry.empleado] || 0) + (entry.tipo === 'Cargo' ? entry.monto : -entry.monto);
+    }
+    return map;
+  }, [usuarios, cuentasEmp]);
 
   // ==========================================
   // 9. ESTADÍSTICAS STATE
@@ -599,9 +656,12 @@ export const PosModule: React.FC<PosModuleProps> = ({
     const formattedCustomDate = customSaleDate
       ? customSaleDate.replace('T', ' ')
       : undefined;
+    const isEmpCredit = saleClient.startsWith('__emp__:');
+    const resolvedEmpName = isEmpCredit ? saleClient.slice(8) : undefined;
+    const resolvedClientLabel = isEmpCredit ? resolvedEmpName || saleClient : saleClient;
     const salePayload = {
       clientTxId,
-      cliente: saleClient,
+      cliente: resolvedClientLabel,
       vendedor: activeSeller || username,
       fecha_registro: formattedCustomDate,
       metodo_pago: salePayment,
@@ -611,6 +671,7 @@ export const PosModule: React.FC<PosModuleProps> = ({
       comentario: saleComment,
       productos: cart,
       total: saleGrandTotal,
+      ...(resolvedEmpName ? { empleado_credito: resolvedEmpName } : {}),
       ...(activeRegister
         ? {
             caja_id: activeRegister.id,
@@ -1592,7 +1653,7 @@ export const PosModule: React.FC<PosModuleProps> = ({
             <Monitor className="h-4 w-4" />
             <span>
               {activeRegister
-                ? `Caja #${activeRegister.numero} · ${activeRegister.nombre}`
+                ? `Caja #${activeRegister.numero} · ${activeRegister.nombre} · Chica: $${openingPettyCash.toFixed(2)}`
                 : 'Seleccionar Caja'}
             </span>
           </button>
@@ -1914,11 +1975,24 @@ export const PosModule: React.FC<PosModuleProps> = ({
                     className={`min-h-[42px] w-full rounded-xl border px-3 text-xs ${isTerminalDark ? 'border-slate-700 bg-slate-900 text-white' : 'border-slate-200 bg-slate-50 dark:border-slate-700 dark:bg-slate-950'}`}
                   >
                     <option value="Mostrador">Mostrador (Público General)</option>
-                    {clientes.map((c) => (
-                      <option key={c.clave} value={c.nombre}>
-                        {c.nombre} (Lista {c.num_precio})
-                      </option>
-                    ))}
+                    {clientes.length > 0 && (
+                      <optgroup label="Clientes Registrados">
+                        {clientes.map((c) => (
+                          <option key={c.clave} value={c.nombre}>
+                            {c.nombre} (Lista {c.num_precio})
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                    {usuarios.length > 0 && (
+                      <optgroup label="Usuarios / Empleados (Cargo a Contabilidad)">
+                        {usuarios.map((u) => (
+                          <option key={`emp_${u.nombre}`} value={`__emp__:${u.nombre}`}>
+                            Empleado: {u.nombre}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
                   </select>
                 </div>
                 <div>
@@ -2394,6 +2468,65 @@ export const PosModule: React.FC<PosModuleProps> = ({
                 );
               })}
           </div>
+
+          {/* Créditos y Abonos de Usuarios / Empleados (Sincronizado con Contabilidad) */}
+          {usuarios.length > 0 && (
+            <div className="rounded-2xl border border-amber-500/30 bg-white p-5 dark:border-amber-500/20 dark:bg-slate-900">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                    Créditos y Abonos de Usuarios / Empleados (Contabilidad)
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    Las notas a crédito asignadas a un empleado aparecen aquí y en su contabilidad. Los abonos recibidos entran a Caja y descuentan su adeudo.
+                  </p>
+                </div>
+                <span className="rounded-lg bg-amber-500/10 px-2 py-0.5 text-[10px] font-bold text-amber-700 dark:text-amber-300">
+                  Préstamos: solo Admin · Abonos: Caja / Contabilidad
+                </span>
+              </div>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                {usuarios.map((u) => {
+                  const bal = employeeBalancesMap[u.nombre] || 0;
+                  return (
+                    <div
+                      key={u.nombre}
+                      className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5 dark:border-slate-800 dark:bg-slate-950"
+                    >
+                      <div className="min-w-0">
+                        <div className="truncate text-sm font-bold text-slate-900 dark:text-white">
+                          {u.nombre}
+                        </div>
+                        <div
+                          className={`font-mono text-xs font-bold tabular-nums ${
+                            bal > 0
+                              ? 'text-red-600 dark:text-red-400'
+                              : 'text-emerald-600 dark:text-emerald-400'
+                          }`}
+                        >
+                          Saldo pendiente: ${Math.max(0, bal).toFixed(2)}
+                        </div>
+                      </div>
+                      {canAbono && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEmpAbonoTarget(u.nombre);
+                            setEmpAbonoMonto('');
+                            setEmpAbonoMetodo('Efectivo');
+                            setEmpAbonoRef('');
+                          }}
+                          className="min-h-[38px] shrink-0 rounded-xl bg-emerald-600 px-3 text-xs font-semibold text-white hover:bg-emerald-700"
+                        >
+                          Abonar
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -2672,9 +2805,25 @@ export const PosModule: React.FC<PosModuleProps> = ({
                   className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 dark:border-slate-800 dark:bg-slate-950"
                 >
                   <div>
-                    <div className="text-sm font-semibold text-slate-900 dark:text-white">{m.concepto}</div>
+                    <div className="flex flex-wrap items-center gap-2 text-sm font-semibold text-slate-900 dark:text-white">
+                      <span>{m.concepto}</span>
+                      {m.tipo === 'Corte' && m.corte_detalle?.caja_chica_accion && (
+                        <span
+                          className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-bold ${
+                            m.corte_detalle.caja_chica_accion === 'dejar'
+                              ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                              : 'bg-red-500/15 text-red-700 dark:text-red-300'
+                          }`}
+                        >
+                          {m.corte_detalle.caja_chica_accion === 'dejar'
+                            ? `Caja chica retenida: $${Number(m.corte_detalle.caja_chica_retenida || 0).toFixed(2)}`
+                            : 'Retiró caja chica ($0.00)'}
+                        </span>
+                      )}
+                    </div>
                     <div className="font-mono text-[11px] text-slate-500 tabular-nums">
                       {m.fecha_hora} · {m.metodo_pago} · {m.usuario}
+                      {m.caja_nombre ? ` · ${m.caja_nombre}` : ''}
                     </div>
                   </div>
                   <span
@@ -2863,10 +3012,21 @@ export const PosModule: React.FC<PosModuleProps> = ({
                         Factura: {c.folio_factura || 'S/N'} · {c.fecha_registro}
                       </div>
                     </div>
-                    <div className="flex items-center gap-3">
+                    <div className="flex flex-wrap items-center gap-2">
                       <span className="font-mono text-base font-bold text-amber-600 tabular-nums dark:text-amber-400">
                         ${c.total.toFixed(2)}
                       </span>
+                      {c.documento_adjunto && (
+                        <a
+                          href={buildUploadUrl(company.id, c.documento_adjunto)}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 text-xs font-semibold text-amber-700 hover:bg-amber-500/20 dark:text-amber-300"
+                        >
+                          <FileText className="h-3.5 w-3.5" />
+                          <span>{c.documento_tipo === 'cotizacion' ? 'Cotización' : 'PDF'}</span>
+                        </a>
+                      )}
                       <button
                         type="button"
                         onClick={() => setDetailPurchase(c)}
@@ -3092,7 +3252,81 @@ export const PosModule: React.FC<PosModuleProps> = ({
       {activeTab === 'compras' && (
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
           <div className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900 lg:col-span-6">
-            <h2 className="text-base font-bold text-slate-900 dark:text-white">Datos de Factura / Entrada</h2>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-base font-bold text-slate-900 dark:text-white">
+                Datos de Factura / Entrada
+              </h2>
+              <button
+                type="button"
+                onClick={() => setInvoiceScannerOpen(true)}
+                className="inline-flex min-h-[40px] items-center gap-2 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 px-3.5 text-xs font-bold text-white shadow-xs transition-opacity hover:opacity-95"
+              >
+                <ScanLine className="h-4 w-4" />
+                <span>Escanear / Subir PDF</span>
+              </button>
+            </div>
+            {purDoc && (
+              <div className="space-y-2 rounded-xl border border-amber-500/40 bg-amber-50/70 p-3 dark:bg-amber-950/30">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <FileText className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                    <div className="min-w-0">
+                      <div className="truncate text-xs font-bold text-slate-900 dark:text-white">
+                        {purDoc.originalName}
+                      </div>
+                      <div className="text-[10px] font-semibold text-amber-700 dark:text-amber-300">
+                        {purDoc.tipo === 'cotizacion' ? 'PDF Cotización adjunta' : 'PDF Factura adjunta'} — se guardará con la compra
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setPurDocViewerOpen((v) => !v)}
+                      className="min-h-[32px] rounded-lg bg-amber-600 px-2.5 text-[11px] font-bold text-white hover:bg-amber-700"
+                    >
+                      {purDocViewerOpen ? 'Ocultar visor' : 'Ver aquí'}
+                    </button>
+                    <a
+                      href={buildUploadUrl(company.id, purDoc.filename)}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex min-h-[32px] items-center rounded-lg border border-amber-500/40 bg-white px-2.5 text-[11px] font-semibold text-amber-700 hover:bg-amber-50 dark:bg-slate-900 dark:text-amber-300"
+                    >
+                      Abrir
+                    </a>
+                    <button
+                      type="button"
+                      title="Quitar documento"
+                      onClick={() => {
+                        setPurDoc(null);
+                        setPurDocViewerOpen(false);
+                      }}
+                      className="flex h-8 w-8 items-center justify-center rounded-lg text-red-600 hover:bg-red-500/10"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
+                </div>
+                {purDocViewerOpen && (
+                  <div className="overflow-hidden rounded-lg border border-slate-300 bg-white dark:border-slate-700 dark:bg-slate-900">
+                    {/\.(jpg|jpeg|png|webp|gif)$/i.test(purDoc.originalName) ? (
+                      <img
+                        src={buildUploadUrl(company.id, purDoc.filename)}
+                        alt={purDoc.originalName}
+                        className="max-h-96 w-full object-contain"
+                      />
+                    ) : (
+                      <iframe
+                        src={buildUploadUrl(company.id, purDoc.filename)}
+                        title={purDoc.originalName}
+                        className="h-96 w-full"
+                      />
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <select
                 value={purSupplier}
@@ -3363,6 +3597,9 @@ export const PosModule: React.FC<PosModuleProps> = ({
                   metodo_pago: purPayMethod,
                   productos: purItems,
                   total,
+                  documento_adjunto: purDoc?.filename,
+                  documento_nombre: purDoc?.originalName,
+                  documento_tipo: purDoc?.tipo,
                 };
                 const applyOfflinePurchase = () => {
                   const nowD = new Date();
@@ -3379,6 +3616,9 @@ export const PosModule: React.FC<PosModuleProps> = ({
                     productos: purItems,
                     total,
                     registrado_por: username,
+                    documento_adjunto: purDoc?.filename,
+                    documento_nombre: purDoc?.originalName,
+                    documento_tipo: purDoc?.tipo,
                   };
                   enqueueOfflineOp({
                     clientTxId,
@@ -3409,6 +3649,8 @@ export const PosModule: React.FC<PosModuleProps> = ({
                   setPurItems([]);
                   setPurExtraTaxes([]);
                   setPurFolio('');
+                  setPurDoc(null);
+                  setPurDocViewerOpen(false);
                   notify('Compra Guardada Offline', 'Stock actualizado localmente; se sincronizará al volver la señal.');
                 };
 
@@ -3437,6 +3679,8 @@ export const PosModule: React.FC<PosModuleProps> = ({
                   setPurItems([]);
                   setPurExtraTaxes([]);
                   setPurFolio('');
+                  setPurDoc(null);
+                  setPurDocViewerOpen(false);
                   notify('Compra Registrada', 'Inventario actualizado.');
                 } catch (err) {
                   if (isOfflineNetworkError(err)) {
@@ -4492,6 +4736,10 @@ export const PosModule: React.FC<PosModuleProps> = ({
         username={username}
         caja={caja}
         ventas={ventas}
+        openingPettyCash={openingPettyCash}
+        registerLabel={
+          activeRegister ? `Caja #${activeRegister.numero} · ${activeRegister.nombre}` : undefined
+        }
         onClose={() => setCorteModalOpen(false)}
         onConfirmCut={async (payload: { monto: number; concepto: string; corte_detalle: CashCutDetail }) => {
           await apiRequest('/api/pos/cash', {
@@ -4502,12 +4750,37 @@ export const PosModule: React.FC<PosModuleProps> = ({
               concepto: payload.concepto,
               metodo_pago: 'Efectivo',
               corte_detalle: payload.corte_detalle,
+              ...(activeRegister
+                ? {
+                    caja_id: activeRegister.id,
+                    caja_nombre: `Caja #${activeRegister.numero} · ${activeRegister.nombre}`,
+                  }
+                : {}),
             }),
           });
+          const nextRetained =
+            payload.corte_detalle.caja_chica_accion === 'dejar'
+              ? Number(payload.corte_detalle.caja_chica_retenida || 0)
+              : 0;
+          setOpeningPettyCash(nextRetained);
+          if (activeRegister) {
+            try {
+              localStorage.setItem(
+                `cistek_pos_petty_${company.id}_${activeRegister.id}`,
+                String(nextRetained)
+              );
+            } catch {
+              // ignore storage errors
+            }
+          }
           setCorteModalOpen(false);
           notify(
             'Corte Registrado',
-            `Corte detallado cerrado por $${payload.monto.toFixed(2)} (Diferencia total: $${payload.corte_detalle.totalDiferencia.toFixed(2)})`
+            `Corte cerrado ($${payload.monto.toFixed(2)}) · ${
+              payload.corte_detalle.caja_chica_accion === 'dejar'
+                ? `Caja chica dejada: $${nextRetained.toFixed(2)}`
+                : 'Caja chica retirada (queda en $0.00)'
+            }`
           );
         }}
       />
@@ -4551,6 +4824,22 @@ export const PosModule: React.FC<PosModuleProps> = ({
                 </div>
               ))}
             </div>
+            {detailPurchase.documento_adjunto && (
+              <div className="mt-4 border-t border-slate-200 pt-3 dark:border-slate-800">
+                <a
+                  href={buildUploadUrl(company.id, detailPurchase.documento_adjunto)}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex min-h-[40px] w-full items-center justify-center gap-2 rounded-xl bg-amber-600 px-3 text-xs font-bold text-white hover:bg-amber-700"
+                >
+                  <FileText className="h-4 w-4" />
+                  <span>
+                    Ver {detailPurchase.documento_tipo === 'cotizacion' ? 'Cotización' : 'Factura'}:{' '}
+                    {detailPurchase.documento_nombre || 'Documento'}
+                  </span>
+                </a>
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -4628,23 +4917,209 @@ export const PosModule: React.FC<PosModuleProps> = ({
         }}
       />
 
+      <InvoiceScannerModal
+        open={invoiceScannerOpen}
+        inventory={inventario}
+        suppliers={proveedores}
+        catalogConfig={catalogConfig}
+        onClose={() => setInvoiceScannerOpen(false)}
+        notify={notify}
+        onApply={({
+          proveedor,
+          folio_factura,
+          fecha_factura,
+          metodo_pago,
+          extraIva,
+          appendMode,
+          lines,
+          newSupplierSuggestion,
+          document,
+        }) => {
+          if (proveedor) setPurSupplier(proveedor);
+          if (folio_factura) setPurFolio(folio_factura);
+          if (fecha_factura) setPurInvoiceDate(fecha_factura);
+          if (metodo_pago) setPurPayMethod(metodo_pago);
+          if (document) setPurDoc(document);
+          setPurItems((prev) => (appendMode ? [...prev, ...lines] : lines));
+          if (extraIva > 0) {
+            setPurExtraTaxes((prev) => {
+              const filtered = appendMode ? prev : [];
+              const hasIva = filtered.some((t) => t.concepto.toLowerCase().includes('iva'));
+              if (hasIva) return filtered;
+              return [...filtered, { concepto: 'IVA Factura', monto: extraIva }];
+            });
+          }
+          notify(
+            'Factura Importada',
+            newSupplierSuggestion
+              ? `Se agregaron ${lines.length} partida(s). Revisa el proveedor sugerido: ${newSupplierSuggestion}.`
+              : `Se agregaron ${lines.length} partida(s) listas para revisar y guardar.`
+          );
+        }}
+        onAttachManualDocument={(doc) => {
+          setPurDoc({
+            filename: doc.filename,
+            originalName: doc.originalName,
+            tipo: doc.tipo,
+          });
+          setPurDocViewerOpen(true);
+          if (doc.folio) setPurFolio(doc.folio);
+          if (doc.proveedor) setPurSupplier(doc.proveedor);
+        }}
+      />
+
+      {empAbonoTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-xl dark:border-slate-800 dark:bg-slate-900">
+            <div className="mb-3 flex items-center justify-between">
+              <div>
+                <h3 className="font-bold text-slate-900 dark:text-white">
+                  Abono a Empleado: {empAbonoTarget}
+                </h3>
+                <p className="font-mono text-xs text-slate-500">
+                  Saldo pendiente actual: ${Math.max(0, employeeBalancesMap[empAbonoTarget] || 0).toFixed(2)}
+                </p>
+              </div>
+              <button type="button" onClick={() => setEmpAbonoTarget(null)}>
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                const amt = Number(empAbonoMonto);
+                if (!amt || amt <= 0) return;
+                try {
+                  await apiRequest('/api/pos/employees/payment', {
+                    method: 'POST',
+                    body: JSON.stringify({
+                      empleado: empAbonoTarget,
+                      monto: amt,
+                      metodo: empAbonoMetodo,
+                      referencia: empAbonoRef,
+                      ...(activeRegister
+                        ? {
+                            caja_id: activeRegister.id,
+                            caja_nombre: `Caja #${activeRegister.numero} · ${activeRegister.nombre}`,
+                          }
+                        : {}),
+                    }),
+                  });
+                  setEmpAbonoMonto('');
+                  setEmpAbonoRef('');
+                  notify(
+                    'Abono Registrado',
+                    `Se abonaron $${amt.toFixed(2)} a ${empAbonoTarget} y se registró la entrada en Caja.`
+                  );
+                } catch (err) {
+                  notify('Error', (err as Error).message);
+                }
+              }}
+              className="mb-4 space-y-2.5"
+            >
+              <div className="flex flex-wrap gap-2">
+                <input
+                  type="number"
+                  step="any"
+                  min="0.01"
+                  required
+                  placeholder="Monto Abono"
+                  value={empAbonoMonto}
+                  onChange={(e) => setEmpAbonoMonto(e.target.value)}
+                  className="min-h-[42px] w-32 rounded-xl border border-slate-200 bg-slate-50 px-3 font-mono text-sm dark:border-slate-700 dark:bg-slate-950"
+                />
+                <select
+                  value={empAbonoMetodo}
+                  onChange={(e) => setEmpAbonoMetodo(e.target.value)}
+                  className="min-h-[42px] rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs dark:border-slate-700 dark:bg-slate-950"
+                >
+                  <option value="Efectivo">Efectivo</option>
+                  <option value="Transferencia">Transferencia</option>
+                  <option value="Tarjeta">Tarjeta</option>
+                </select>
+                <input
+                  type="text"
+                  placeholder="Referencia (opcional)"
+                  value={empAbonoRef}
+                  onChange={(e) => setEmpAbonoRef(e.target.value)}
+                  className="min-h-[42px] min-w-[120px] flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs dark:border-slate-700 dark:bg-slate-950"
+                />
+              </div>
+              <button
+                type="submit"
+                className="min-h-[42px] w-full rounded-xl bg-emerald-600 text-xs font-bold text-white hover:bg-emerald-700"
+              >
+                Registrar Abono en Contabilidad y Caja
+              </button>
+            </form>
+            <div className="max-h-56 space-y-2 overflow-y-auto">
+              {cuentasEmp
+                .filter((c) => c.empleado === empAbonoTarget)
+                .reverse()
+                .map((m) => (
+                  <div
+                    key={m.id}
+                    className="flex justify-between rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs dark:border-slate-800 dark:bg-slate-950"
+                  >
+                    <div>
+                      <div className="font-semibold">{m.concepto}</div>
+                      <div className="text-[11px] text-slate-500">{m.fecha_hora}</div>
+                    </div>
+                    <span
+                      className={`font-mono font-bold ${
+                        m.tipo === 'Cargo' ? 'text-red-600' : 'text-emerald-600'
+                      }`}
+                    >
+                      {m.tipo === 'Cargo' ? '+' : '-'}${m.monto.toFixed(2)}
+                    </span>
+                  </div>
+                ))}
+            </div>
+          </div>
+        </div>
+      )}
+
       <PosRegisterGateModal
         open={registerGateOpen}
         registers={posSettings.registers}
         currentRegisterId={activeRegister?.id}
         username={username}
         canDismiss={Boolean(activeRegister)}
-        onSelect={(reg, remember) => {
+        lastRetainedByRegister={lastRetainedByRegister}
+        initialPettyCash={openingPettyCash}
+        onSelect={async (reg, remember, pettyCash, recordOpeningEntry) => {
           setActiveRegister(reg);
+          setOpeningPettyCash(pettyCash);
           setRegisterGateOpen(false);
-          if (remember) {
-            try {
+          try {
+            if (remember) {
               localStorage.setItem(`cistek_pos_reg_${company.id}_${username}`, reg.id);
-            } catch {
-              // ignore storage errors
+            }
+            localStorage.setItem(`cistek_pos_petty_${company.id}_${reg.id}`, String(pettyCash));
+          } catch {
+            // ignore storage errors
+          }
+          if (recordOpeningEntry && pettyCash > 0) {
+            try {
+              await apiRequest('/api/pos/cash', {
+                method: 'POST',
+                body: JSON.stringify({
+                  tipo: 'Entrada',
+                  monto: pettyCash,
+                  concepto: `Fondo de Caja Chica · Apertura Caja #${reg.numero} (${reg.nombre})`,
+                  metodo_pago: 'Efectivo',
+                  caja_id: reg.id,
+                  caja_nombre: `Caja #${reg.numero} · ${reg.nombre}`,
+                }),
+              });
+            } catch (err) {
+              notify('Aviso Caja Chica', (err as Error).message);
             }
           }
-          notify('Caja Activa Asignada', `Trabajarás en Caja #${reg.numero} · ${reg.nombre}`);
+          notify(
+            'Caja Activa Asignada',
+            `Caja #${reg.numero} · ${reg.nombre} · Caja chica: $${pettyCash.toFixed(2)}`
+          );
         }}
         onClose={() => setRegisterGateOpen(false)}
       />

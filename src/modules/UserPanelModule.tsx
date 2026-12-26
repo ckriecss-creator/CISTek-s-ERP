@@ -141,19 +141,57 @@ export const UserPanelModule: React.FC<UserPanelModuleProps> = ({
             {myTasks.length === 0 ? (
               <p className="py-8 text-center text-xs text-slate-500">Sin tareas en esta categoría.</p>
             ) : (
-              myTasks.map((t) => (
-                <div
-                  key={t.id}
-                  className="rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-slate-950"
-                >
-                  <div className="text-sm font-semibold text-slate-900 dark:text-white">
-                    {t.asunto}
+              myTasks.map((t) => {
+                const isWorking = !t.atendido && (t.estado_trabajo === 'trabajando' || Boolean(t.aceptado_por));
+                const pct = t.atendido ? 100 : Math.max(0, Math.min(100, t.progreso_pct ?? 0));
+                const showPct = (typeof t.progreso_pct === 'number' && t.progreso_pct > 0) || t.permite_progreso === true;
+                return (
+                  <div
+                    key={t.id}
+                    className="rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-slate-950"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="text-sm font-semibold text-slate-900 dark:text-white">
+                        {t.asunto}
+                      </div>
+                      <span
+                        className={`shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-bold ${
+                          t.atendido
+                            ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                            : isWorking
+                            ? 'bg-blue-500/15 text-blue-700 dark:text-blue-300'
+                            : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                        }`}
+                      >
+                        {t.atendido ? 'Finalizada' : isWorking ? 'Trabajando' : 'Pendiente'}
+                      </span>
+                    </div>
+                    {showPct && (
+                      <div className="mt-2 flex items-center gap-2">
+                        <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
+                          <div
+                            className={`h-full rounded-full transition-all ${
+                              t.atendido ? 'bg-emerald-500' : 'bg-blue-500'
+                            }`}
+                            style={{ width: `${pct}%` }}
+                          />
+                        </div>
+                        <span className="font-mono text-[10px] font-bold text-slate-600 tabular-nums dark:text-slate-300">
+                          {pct}%
+                        </span>
+                      </div>
+                    )}
+                    <div className="mt-1 text-xs text-slate-500">
+                      {t.atendido
+                        ? `Finalizada (${t.fecha_fin || t.fecha_creacion} ${t.hora_fin || ''})`
+                        : isWorking
+                        ? `Trabajando (${t.actualizado_por || t.aceptado_por || username})`
+                        : 'Pendiente'}{' '}
+                      · De: {t.emisor} · {t.fecha_creacion}
+                    </div>
                   </div>
-                  <div className="mt-1 text-xs text-slate-500">
-                    {t.atendido ? `Finalizada (${t.hora_fin || ''})` : 'Pendiente'} · {t.fecha_creacion}
-                  </div>
-                </div>
-              ))
+                );
+              })
             )}
           </div>
         </section>
@@ -288,25 +326,58 @@ export const UserPanelModule: React.FC<UserPanelModuleProps> = ({
                   No has asignado tareas recientemente.
                 </p>
               ) : (
-                adminAssigned.map((a) => (
-                  <div
-                    key={a.id}
-                    className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs dark:border-slate-800 dark:bg-slate-950"
-                  >
-                    <div className="font-semibold text-slate-900 dark:text-white">{a.asunto}</div>
-                    <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-                      Para: {(a.destinatarios || []).join(', ')}
-                      {a.fecha_limite ? ` · Vence: ${a.fecha_limite}` : ''}
+                adminAssigned.map((a) => {
+                  const isWorking = !a.atendido && (a.estado_trabajo === 'trabajando' || Boolean(a.aceptado_por));
+                  const pct = a.atendido ? 100 : Math.max(0, Math.min(100, a.progreso_pct ?? 0));
+                  const showPct = (typeof a.progreso_pct === 'number' && a.progreso_pct > 0) || a.permite_progreso === true;
+                  return (
+                    <div
+                      key={a.id}
+                      className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs dark:border-slate-800 dark:bg-slate-950"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="font-semibold text-slate-900 dark:text-white">{a.asunto}</div>
+                        <span
+                          className={`shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-bold ${
+                            a.atendido
+                              ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                              : isWorking
+                              ? 'bg-blue-500/15 text-blue-700 dark:text-blue-300'
+                              : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                          }`}
+                        >
+                          {a.atendido ? 'Finalizada' : isWorking ? 'Trabajando' : 'Pendiente'}
+                        </span>
+                      </div>
+                      <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                        Para: {(a.destinatarios || []).join(', ')}
+                        {a.fecha_limite ? ` · Vence: ${a.fecha_limite}` : ''}
+                      </div>
+                      {showPct && (
+                        <div className="mt-1.5 flex items-center gap-2">
+                          <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
+                            <div
+                              className={`h-full rounded-full transition-all ${
+                                a.atendido ? 'bg-emerald-500' : 'bg-blue-500'
+                              }`}
+                              style={{ width: `${pct}%` }}
+                            />
+                          </div>
+                          <span className="font-mono text-[10px] font-bold text-slate-600 tabular-nums dark:text-slate-300">
+                            {pct}%
+                          </span>
+                        </div>
+                      )}
+                      <div className="mt-1 text-slate-500">
+                        {a.atendido
+                          ? `Finalizada · ${a.fecha_fin || a.fecha_creacion} ${a.hora_fin || ''}`
+                          : isWorking
+                          ? `Trabajando: ${a.actualizado_por || a.aceptado_por || ''}${a.actualizado_hora ? ` · ${a.actualizado_hora}` : ''}`
+                          : 'Pendiente'}
+                      </div>
                     </div>
-                    <div className="mt-1 text-slate-500">
-                      {a.atendido
-                        ? 'Finalizada'
-                        : a.aceptado_por
-                        ? `En proceso por ${a.aceptado_por}`
-                        : 'Pendiente'}
-                    </div>
-                  </div>
-                ))
+                  );
+                })
               )}
             </div>
           </section>

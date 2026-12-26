@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeftRight,
   Banknote,
@@ -18,6 +18,8 @@ interface CashCutModalProps {
   username: string;
   caja: CashMovement[];
   ventas: SaleRecord[];
+  openingPettyCash?: number;
+  registerLabel?: string;
   onClose: () => void;
   onConfirmCut: (payload: { monto: number; concepto: string; corte_detalle: CashCutDetail }) => Promise<void>;
 }
@@ -45,6 +47,8 @@ export const CashCutModal: React.FC<CashCutModalProps> = ({
   username,
   caja,
   ventas,
+  openingPettyCash = 0,
+  registerLabel,
   onClose,
   onConfirmCut,
 }) => {
@@ -59,7 +63,19 @@ export const CashCutModal: React.FC<CashCutModalProps> = ({
   const [contadoOtros, setContadoOtros] = useState<string>('0');
   const [notes, setNotes] = useState('');
   const [showNotes, setShowNotes] = useState(false);
+  const [pettyAction, setPettyAction] = useState<'dejar' | 'retirar'>(
+    openingPettyCash > 0 ? 'dejar' : 'retirar'
+  );
+  const [pettyLeaveAmt, setPettyLeaveAmt] = useState<string>(
+    openingPettyCash > 0 ? String(openingPettyCash) : '0'
+  );
   const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    setPettyAction(openingPettyCash > 0 ? 'dejar' : 'retirar');
+    setPettyLeaveAmt(openingPettyCash > 0 ? String(openingPettyCash) : '0');
+  }, [open, openingPettyCash]);
 
   const summary = useMemo(() => {
     const lastCutIdx = (() => {
@@ -188,6 +204,19 @@ export const CashCutModal: React.FC<CashCutModalProps> = ({
   const handleConfirm = async () => {
     setSaving(true);
     try {
+      const retained =
+        pettyAction === 'dejar'
+          ? Number(Math.max(0, Number(pettyLeaveAmt || 0)).toFixed(2))
+          : 0;
+      const withdrawn =
+        pettyAction === 'retirar'
+          ? Number(Math.max(0, openingPettyCash || efectivoContado).toFixed(2))
+          : 0;
+      const pettySummaryText =
+        pettyAction === 'dejar'
+          ? `Caja chica retenida: $${retained.toFixed(2)}`
+          : 'Caja chica retirada (queda en $0.00)';
+
       const detail: CashCutDetail = {
         periodo: summary.periodoLabel,
         notas: notes.trim() || undefined,
@@ -204,10 +233,14 @@ export const CashCutModal: React.FC<CashCutModalProps> = ({
         efectivoEntradas: Number(summary.efectivoIn.toFixed(2)),
         efectivoSalidas: Number(summary.efectivoOut.toFixed(2)),
         numVentas: summary.numVentas,
+        fondo_apertura: Number(openingPettyCash.toFixed(2)),
+        caja_chica_accion: pettyAction,
+        caja_chica_retenida: retained,
+        caja_chica_retirada: withdrawn,
       };
       await onConfirmCut({
         monto: Number(efectivoContado.toFixed(2)),
-        concepto: `Corte de Caja (${username}) · ${summary.periodoLabel}`,
+        concepto: `Corte de Caja (${username}${registerLabel ? ` · ${registerLabel}` : ''}) · ${pettySummaryText}`,
         corte_detalle: detail,
       });
       setDenomCounts({});
@@ -232,6 +265,7 @@ export const CashCutModal: React.FC<CashCutModalProps> = ({
             <h3 className="text-base font-bold">Corte de caja</h3>
             <div className="text-[11px] text-blue-100">
               {companyName} · {username}
+              {registerLabel ? ` · ${registerLabel}` : ''}
             </div>
           </div>
           <div className="flex items-center gap-1.5">
@@ -465,6 +499,73 @@ export const CashCutModal: React.FC<CashCutModalProps> = ({
               </div>
             );
           })}
+
+          {/* Petty Cash (Caja Chica) Closing Decision */}
+          <div className="space-y-2.5 rounded-xl border border-amber-500/40 bg-amber-50/70 p-4 dark:border-amber-500/25 dark:bg-amber-950/20">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs font-bold text-amber-900 dark:text-amber-300">
+                Estado de Caja Chica al Cerrar
+              </div>
+              <span className="font-mono text-[11px] font-semibold text-amber-800 dark:text-amber-400">
+                Fondo de apertura: ${openingPettyCash.toFixed(2)}
+              </span>
+            </div>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <button
+                type="button"
+                onClick={() => setPettyAction('dejar')}
+                className={`rounded-xl border px-3 py-2.5 text-left text-xs transition ${
+                  pettyAction === 'dejar'
+                    ? 'border-emerald-600 bg-emerald-600/15 font-bold text-emerald-900 dark:text-emerald-200'
+                    : 'border-slate-200 bg-white text-slate-600 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300'
+                }`}
+              >
+                <div>Dejar caja chica en caja</div>
+                <div className="mt-0.5 text-[10px] font-normal opacity-80">
+                  Se conserva fondo para el siguiente turno
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={() => setPettyAction('retirar')}
+                className={`rounded-xl border px-3 py-2.5 text-left text-xs transition ${
+                  pettyAction === 'retirar'
+                    ? 'border-red-600 bg-red-600/15 font-bold text-red-900 dark:text-red-200'
+                    : 'border-slate-200 bg-white text-slate-600 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300'
+                }`}
+              >
+                <div>Retirar todo (Caja queda en $0.00)</div>
+                <div className="mt-0.5 text-[10px] font-normal opacity-80">
+                  No queda fondo en caja al cerrar
+                </div>
+              </button>
+            </div>
+            {pettyAction === 'dejar' && (
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <label className="text-xs font-medium text-amber-900 dark:text-amber-200">
+                  Monto que queda en caja chica:
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  step="any"
+                  value={pettyLeaveAmt}
+                  onChange={(e) => setPettyLeaveAmt(e.target.value)}
+                  className="h-9 w-32 rounded-lg border border-amber-300 bg-white px-2.5 text-right font-mono text-sm font-bold outline-none focus:border-emerald-600 dark:border-amber-700 dark:bg-slate-950"
+                />
+              </div>
+            )}
+            <div className="flex items-center justify-between border-t border-amber-300/60 pt-2 text-[11px] font-bold dark:border-amber-700/40">
+              <span>Efectivo neto a retirar / entregar del corte:</span>
+              <span className="font-mono text-sm text-slate-900 dark:text-white">
+                $
+                {Math.max(
+                  0,
+                  efectivoContado - (pettyAction === 'dejar' ? Number(pettyLeaveAmt || 0) : 0)
+                ).toFixed(2)}
+              </span>
+            </div>
+          </div>
 
           {showNotes && (
             <textarea

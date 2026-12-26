@@ -29,6 +29,7 @@ import type {
   DashboardLayoutId,
   ModuleKey,
   PostItNote,
+  SystemConfig,
   UserPreferences,
   UserRole,
 } from '../types/erp';
@@ -44,6 +45,7 @@ interface DashboardModuleProps {
   notas: PostItNote[];
   tareasCal?: CalendarEvent[];
   prefs: UserPreferences;
+  sys?: SystemConfig;
   dashboardLayout?: DashboardLayoutId;
   onSelectModule?: (m: ModuleKey) => void;
   onLocalAlertAdd?: (al: AlertItem) => void;
@@ -68,6 +70,7 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
   notas,
   tareasCal = [],
   prefs,
+  sys,
   dashboardLayout = 'clasico',
   onSelectModule,
   onLocalAlertAdd,
@@ -75,6 +78,7 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
   notify,
 }) => {
   const isAdmin = role === 'admin' || role === 'creador';
+  const globalProgressEnabled = sys?.tasks_enable_progress_pct !== false;
   const [now, setNow] = useState(() => new Date());
   const [weatherTemp, setWeatherTemp] = useState<string>('-- °C');
 
@@ -91,9 +95,13 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
   // Personal & Admin tasks
   const [ownDesc, setOwnDesc] = useState('');
   const [ownPri, setOwnPri] = useState<'Baja' | 'Media' | 'Alta'>('Media');
+  const [ownAllowProgress, setOwnAllowProgress] = useState(true);
   const [adminDesc, setAdminDesc] = useState('');
   const [adminPri, setAdminPri] = useState<'Baja' | 'Media' | 'Alta'>('Media');
+  const [adminAllowProgress, setAdminAllowProgress] = useState(true);
   const [adminFile, setAdminFile] = useState<File | null>(null);
+  const [progressDrafts, setProgressDrafts] = useState<Record<string, number>>({});
+  const [savingProgressId, setSavingProgressId] = useState<string | null>(null);
 
   // Post-it
   const [noteTitle, setNoteTitle] = useState('');
@@ -136,6 +144,7 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
     destinatarios: string[];
     sonido?: string;
     adjunto?: string;
+    permite_progreso?: boolean;
   }) => {
     const resolvedSonido = payload.sonido || prefs.alert_sound || DEFAULT_ALERT_SOUND_ID;
     const payloadWithSound = { ...payload, sonido: resolvedSonido };
@@ -168,6 +177,9 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
         fecha_creacion: fecha,
         aceptado_por: null,
         atendido: false,
+        estado_trabajo: 'pendiente',
+        progreso_pct: 0,
+        permite_progreso: payload.permite_progreso,
       });
       notify('Alerta Guardada Offline', 'Se enviará al equipo automáticamente al volver la señal.');
     };
@@ -235,6 +247,7 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
       asunto: `TAREA: ${ownDesc.trim()}`,
       prioridad: ownPri,
       destinatarios: [username],
+      permite_progreso: globalProgressEnabled ? ownAllowProgress : false,
     });
     setOwnDesc('');
   };
@@ -252,9 +265,34 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
       prioridad: adminPri,
       destinatarios: adminDest,
       adjunto,
+      permite_progreso: globalProgressEnabled ? adminAllowProgress : false,
     });
     setAdminDesc('');
     setAdminFile(null);
+  };
+
+  const handleSaveTaskProgress = async (
+    alertId: string,
+    pct: number,
+    estado: 'pendiente' | 'trabajando' = 'trabajando'
+  ) => {
+    setSavingProgressId(alertId);
+    try {
+      await apiRequest(`/api/alerts/${alertId}/progress`, {
+        method: 'PATCH',
+        body: JSON.stringify({ progreso_pct: Math.max(0, Math.min(100, Math.round(pct))), estado_trabajo: estado }),
+      });
+      setProgressDrafts((prev) => {
+        const next = { ...prev };
+        delete next[alertId];
+        return next;
+      });
+      notify('Avance Actualizado', `Progreso guardado en ${Math.round(pct)}%.`);
+    } catch (err) {
+      notify('Error', (err as Error).message);
+    } finally {
+      setSavingProgressId(null);
+    }
   };
 
   const handleAddNote = async (e: React.FormEvent) => {
@@ -314,8 +352,37 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
     await apiRequest(`/api/notes/${id}`, { method: 'DELETE' });
   };
 
+  const retentionMinutes =
+    sys?.dashboard_finalized_retention_minutes !== undefined
+      ? sys.dashboard_finalized_retention_minutes
+      : 1440;
+
+  const isFinalizedExpired = (
+    finalizedTs?: number,
+    fallbackDate?: string,
+    fallbackTime?: string
+  ): boolean => {
+    if (retentionMinutes === -1) return false;
+    if (retentionMinutes === 0) return true;
+    let ts = finalizedTs && finalizedTs > 0 ? finalizedTs : 0;
+    if (!ts && fallbackDate) {
+      const normalized = fallbackTime
+        ? `${fallbackDate} ${fallbackTime}`
+        : /[\sT]/.test(fallbackDate)
+        ? fallbackDate
+        : `${fallbackDate}T23:59:59`;
+      const parsed = Date.parse(normalized);
+      if (Number.isFinite(parsed)) ts = parsed;
+    }
+    if (!ts) return false;
+    return now.getTime() - ts >= retentionMinutes * 60 * 1000;
+  };
+
   const visibleAlerts = [...alertas].reverse().filter((a) => {
     if (a.oculta_dashboard) return false;
+    if (a.atendido && isFinalizedExpired(a.finalizado_ts, a.fecha_fin || a.fecha_creacion, a.hora_fin)) {
+      return false;
+    }
     if (filterMode === 'pendientes' && a.atendido) return false;
     if (filterMode === 'finalizadas') {
       if (!a.atendido) return false;
@@ -326,6 +393,10 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
     const isEmisor = a.emisor.toLowerCase() === username.toLowerCase();
     return isDest || isEmisor;
   });
+
+  const visibleCalEvents = tareasCal.filter(
+    (ev) => !ev.completada || !isFinalizedExpired(ev.completado_ts, ev.fecha_hora)
+  );
 
   const is24h = prefs.formato_hora === '24';
   const rawHour = now.getHours();
@@ -355,11 +426,19 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
         ? 'bg-amber-500/5 border-amber-500/30'
         : 'bg-emerald-500/5 border-emerald-500/30';
 
+    const isInvolved = isDest || isEmisor;
+    const isWorking = !a.atendido && (a.estado_trabajo === 'trabajando' || Boolean(a.aceptado_por));
+    const allowProgress = globalProgressEnabled && a.permite_progreso !== false;
+    const currentPct = a.atendido
+      ? 100
+      : Math.max(0, Math.min(100, progressDrafts[a.id] ?? a.progreso_pct ?? 0));
+    const hasDraft = progressDrafts[a.id] !== undefined && progressDrafts[a.id] !== (a.progreso_pct ?? 0);
+
     return (
       <div
         key={a.id}
         className={`rounded-xl border p-3.5 ${
-          a.atendido ? 'border-slate-200 opacity-60 dark:border-slate-800' : bgTint
+          a.atendido ? 'border-slate-200 opacity-65 dark:border-slate-800' : bgTint
         }`}
       >
         <div className="flex items-start justify-between gap-2">
@@ -388,7 +467,20 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
           ) : (
             <p className="text-sm font-semibold text-slate-900 dark:text-white">{a.asunto}</p>
           )}
-          <span className={`shrink-0 text-xs font-semibold ${priColor}`}>{a.prioridad}</span>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <span
+              className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold ${
+                a.atendido
+                  ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                  : isWorking
+                  ? 'bg-blue-500/15 text-blue-700 dark:text-blue-300'
+                  : 'bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
+              }`}
+            >
+              {a.atendido ? 'Finalizada' : isWorking ? 'Trabajando' : 'Pendiente'}
+            </span>
+            <span className={`text-xs font-semibold ${priColor}`}>{a.prioridad}</span>
+          </div>
         </div>
 
         <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500 dark:text-slate-400">
@@ -415,16 +507,82 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
           )}
         </div>
 
+        {allowProgress && (
+          <div className="mt-2.5 rounded-lg border border-slate-200/80 bg-white/70 p-2.5 dark:border-slate-700/70 dark:bg-slate-900/60">
+            <div className="flex items-center justify-between gap-2 text-[11px]">
+              <span className="font-semibold text-slate-600 dark:text-slate-300">
+                Avance manual
+              </span>
+              <span className="font-mono font-bold text-blue-600 tabular-nums dark:text-blue-400">
+                {currentPct}%
+              </span>
+            </div>
+            <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
+              <div
+                className={`h-full rounded-full transition-all ${
+                  a.atendido ? 'bg-emerald-500' : 'bg-blue-600'
+                }`}
+                style={{ width: `${currentPct}%` }}
+              />
+            </div>
+            {!a.atendido && isInvolved && (
+              <div className="mt-2 space-y-2">
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  step={5}
+                  value={currentPct}
+                  onChange={(e) =>
+                    setProgressDrafts((prev) => ({
+                      ...prev,
+                      [a.id]: Number(e.target.value),
+                    }))
+                  }
+                  className="w-full cursor-pointer accent-blue-600"
+                />
+                <div className="flex flex-wrap items-center justify-between gap-1.5">
+                  <div className="flex items-center gap-1">
+                    {[25, 50, 75, 90].map((val) => (
+                      <button
+                        key={val}
+                        type="button"
+                        onClick={() =>
+                          setProgressDrafts((prev) => ({
+                            ...prev,
+                            [a.id]: val,
+                          }))
+                        }
+                        className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-700 hover:bg-blue-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                      >
+                        {val}%
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    disabled={savingProgressId === a.id || (!hasDraft && isWorking)}
+                    onClick={() => void handleSaveTaskProgress(a.id, currentPct, 'trabajando')}
+                    className="rounded-lg bg-blue-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
+                  >
+                    {savingProgressId === a.id ? 'Guardando...' : 'Guardar avance'}
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
         <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-          <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+          <div className="text-xs font-medium text-slate-700 dark:text-slate-300">
             {a.atendido
               ? `Finalizada por ${a.aceptado_por || 'Sistema'} · ${a.hora_fin || ''}`
-              : a.aceptado_por
-              ? `En proceso por ${a.aceptado_por} · ${a.hora_aceptado || ''}`
+              : isWorking
+              ? `Trabajando: ${a.actualizado_por || a.aceptado_por || username} · ${a.actualizado_hora || a.hora_aceptado || ''}`
               : 'Pendiente de atención'}
-          </span>
+          </div>
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
             {a.adjunto && (
               <a
                 href={buildUploadUrl(companyId, a.adjunto)}
@@ -436,17 +594,17 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
                 <span>Ver archivo</span>
               </a>
             )}
-            {isDest && !a.atendido && !a.aceptado_por && (
+            {isDest && !a.atendido && !isWorking && (
               <button
                 type="button"
                 onClick={() => apiRequest(`/api/alerts/${a.id}/accept`, { method: 'PATCH' })}
                 className="inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-blue-600 px-3 text-xs font-semibold text-white hover:bg-blue-700"
               >
                 <Check className="h-3.5 w-3.5" />
-                <span>Aceptar</span>
+                <span>Trabajando</span>
               </button>
             )}
-            {isDest && !a.atendido && a.aceptado_por === username && (
+            {isDest && !a.atendido && (a.aceptado_por === username || isWorking) && (
               <button
                 type="button"
                 onClick={() => apiRequest(`/api/alerts/${a.id}/finish`, { method: 'PATCH' })}
@@ -531,7 +689,7 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
           visibleAlerts={visibleAlerts}
           botones={botones}
           notas={notas}
-          tareasCal={tareasCal}
+          tareasCal={visibleCalEvents}
           prefs={prefs}
           timeStr={timeStr}
           ampm={ampm}
@@ -720,6 +878,17 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
                 <option value="Media">Media</option>
                 <option value="Alta">Alta</option>
               </select>
+              {globalProgressEnabled && (
+                <label className="flex cursor-pointer items-center gap-2 text-[11px] font-medium text-slate-600 dark:text-slate-300">
+                  <input
+                    type="checkbox"
+                    checked={ownAllowProgress}
+                    onChange={(e) => setOwnAllowProgress(e.target.checked)}
+                    className="h-3.5 w-3.5 accent-amber-500"
+                  />
+                  <span>Permitir % de avance manual</span>
+                </label>
+              )}
               <button
                 type="submit"
                 className="min-h-[40px] w-full rounded-lg bg-amber-500 text-xs font-bold text-slate-950 hover:bg-amber-400"
@@ -827,6 +996,17 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
                     onChange={(e) => setAdminFile(e.target.files?.[0] || null)}
                   />
                 </label>
+                {globalProgressEnabled && (
+                  <label className="flex cursor-pointer items-center gap-2 text-[11px] font-medium text-slate-600 dark:text-slate-300">
+                    <input
+                      type="checkbox"
+                      checked={adminAllowProgress}
+                      onChange={(e) => setAdminAllowProgress(e.target.checked)}
+                      className="h-3.5 w-3.5 accent-red-600"
+                    />
+                    <span>Permitir % de avance manual</span>
+                  </label>
+                )}
                 <button
                   type="submit"
                   className="min-h-[40px] w-full rounded-lg bg-red-600 text-xs font-bold text-white hover:bg-red-700"
@@ -1071,6 +1251,17 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
                 Crear
               </button>
             </div>
+            {globalProgressEnabled && (
+              <label className="flex cursor-pointer items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
+                <input
+                  type="checkbox"
+                  checked={ownAllowProgress}
+                  onChange={(e) => setOwnAllowProgress(e.target.checked)}
+                  className="h-4 w-4 accent-amber-600"
+                />
+                <span>Permitir % de avance manual</span>
+              </label>
+            )}
           </form>
 
           {/* Post-it Form */}
@@ -1162,6 +1353,17 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
                   />
                 </label>
               </div>
+              {globalProgressEnabled && (
+                <label className="flex cursor-pointer items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
+                  <input
+                    type="checkbox"
+                    checked={adminAllowProgress}
+                    onChange={(e) => setAdminAllowProgress(e.target.checked)}
+                    className="h-4 w-4 accent-red-600"
+                  />
+                  <span>Permitir % de avance manual</span>
+                </label>
+              )}
               <button
                 type="submit"
                 className="min-h-[44px] w-full rounded-xl bg-red-600 text-xs font-semibold text-white hover:bg-red-700"

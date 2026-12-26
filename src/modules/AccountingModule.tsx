@@ -1,9 +1,11 @@
 import React, { useMemo, useState } from 'react';
 import { BookOpen, DollarSign, Users } from 'lucide-react';
 import { apiRequest } from '../lib/api';
-import type { AccountLedgerEntry, AccountingExpense, UserRole } from '../types/erp';
+import type { AccountLedgerEntry, AccountingExpense, ModulePermissions, UserRole } from '../types/erp';
 
 interface AccountingModuleProps {
+  role: UserRole;
+  modulos?: ModulePermissions;
   users: Array<{ nombre: string; correo: string; role: UserRole }>;
   expenses: AccountingExpense[];
   cuentasEmp: AccountLedgerEntry[];
@@ -11,17 +13,26 @@ interface AccountingModuleProps {
 }
 
 export const AccountingModule: React.FC<AccountingModuleProps> = ({
+  role,
+  modulos,
   users,
   expenses,
   cuentasEmp,
   notify,
 }) => {
+  const isAdmin = role === 'admin' || role === 'creador';
+  const canAbono =
+    isAdmin ||
+    role === 'usuario/ventas' ||
+    Boolean(modulos?.contabilidad) ||
+    Boolean(modulos?.ventas) ||
+    Boolean(modulos?.punto_venta);
   const [cat, setCat] = useState('Nómina');
   const [expAmount, setExpAmount] = useState('');
   const [expConcept, setExpConcept] = useState('');
 
   const [empName, setEmpName] = useState(users[0]?.nombre || '');
-  const [empType, setEmpType] = useState<'Cargo' | 'Abono'>('Cargo');
+  const [empType, setEmpType] = useState<'Cargo' | 'Abono'>(isAdmin ? 'Cargo' : 'Abono');
   const [empAmount, setEmpAmount] = useState('');
   const [empConcept, setEmpConcept] = useState('');
 
@@ -164,61 +175,75 @@ export const AccountingModule: React.FC<AccountingModuleProps> = ({
 
       <section className="space-y-5 xl:col-span-6">
         <div className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
-          <div className="mb-4 flex items-center gap-2 text-amber-600 dark:text-amber-400">
-            <Users className="h-5 w-5" />
-            <h2 className="text-base font-bold text-slate-900 dark:text-white">
-              Préstamos y Deducciones a Empleados
-            </h2>
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-amber-600 dark:text-amber-400">
+              <Users className="h-5 w-5" />
+              <h2 className="text-base font-bold text-slate-900 dark:text-white">
+                Créditos, Préstamos y Abonos a Empleados
+              </h2>
+            </div>
+            <span className="rounded-lg bg-amber-500/10 px-2 py-0.5 text-[10px] font-bold text-amber-700 dark:text-amber-300">
+              Préstamos: solo Admin · Abonos: Admin / Caja / Contabilidad
+            </span>
           </div>
 
-          <form onSubmit={submitEmployeeMovement} className="space-y-3">
-            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-              <select
-                value={empName}
-                onChange={(e) => setEmpName(e.target.value)}
-                required
-                className="min-h-[44px] rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm dark:border-slate-700 dark:bg-slate-950"
-              >
-                {users.map((u) => (
-                  <option key={u.nombre} value={u.nombre}>
-                    {u.nombre}
-                  </option>
-                ))}
-              </select>
-              <select
-                value={empType}
-                onChange={(e) => setEmpType(e.target.value as 'Cargo' | 'Abono')}
-                className="min-h-[44px] rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm dark:border-slate-700 dark:bg-slate-950"
-              >
-                <option value="Cargo">Cargo / Préstamo (+)</option>
-                <option value="Abono">Abono / Descuento (-)</option>
-              </select>
+          {canAbono ? (
+            <form onSubmit={submitEmployeeMovement} className="space-y-3">
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                <select
+                  value={empName}
+                  onChange={(e) => setEmpName(e.target.value)}
+                  required
+                  className="min-h-[44px] rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm dark:border-slate-700 dark:bg-slate-950"
+                >
+                  {users.map((u) => (
+                    <option key={u.nombre} value={u.nombre}>
+                      {u.nombre}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={isAdmin ? empType : 'Abono'}
+                  disabled={!isAdmin}
+                  onChange={(e) => setEmpType(e.target.value as 'Cargo' | 'Abono')}
+                  className="min-h-[44px] rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm disabled:opacity-75 dark:border-slate-700 dark:bg-slate-950"
+                >
+                  {isAdmin && <option value="Cargo">Cargo / Préstamo (+)</option>}
+                  <option value="Abono">Abono / Descuento (-)</option>
+                </select>
+                <input
+                  type="number"
+                  step="any"
+                  min="0.01"
+                  required
+                  placeholder="Monto ($)"
+                  value={empAmount}
+                  onChange={(e) => setEmpAmount(e.target.value)}
+                  className="min-h-[44px] rounded-xl border border-slate-200 bg-slate-50 px-3 font-mono text-sm dark:border-slate-700 dark:bg-slate-950"
+                />
+              </div>
               <input
-                type="number"
-                step="any"
-                min="0.01"
+                type="text"
                 required
-                placeholder="Monto ($)"
-                value={empAmount}
-                onChange={(e) => setEmpAmount(e.target.value)}
-                className="min-h-[44px] rounded-xl border border-slate-200 bg-slate-50 px-3 font-mono text-sm dark:border-slate-700 dark:bg-slate-950"
+                placeholder="Motivo (ej. Adelanto quincena, Abono recibido, Descuento faltante)"
+                value={empConcept}
+                onChange={(e) => setEmpConcept(e.target.value)}
+                className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm dark:border-slate-700 dark:bg-slate-950"
               />
+              <button
+                type="submit"
+                className="min-h-[44px] w-full rounded-xl bg-amber-600 text-sm font-semibold text-white hover:bg-amber-700"
+              >
+                {isAdmin && empType === 'Cargo'
+                  ? 'Registrar Préstamo / Cargo'
+                  : 'Registrar Abono a Empleado'}
+              </button>
+            </form>
+          ) : (
+            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs text-slate-500 dark:border-slate-800 dark:bg-slate-950">
+              Solo el administrador puede agregar préstamos. Los abonos pueden registrarlos administración, caja o usuarios con permiso de contabilidad.
             </div>
-            <input
-              type="text"
-              required
-              placeholder="Motivo (ej. Adelanto quincena, Descuento faltante)"
-              value={empConcept}
-              onChange={(e) => setEmpConcept(e.target.value)}
-              className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm dark:border-slate-700 dark:bg-slate-950"
-            />
-            <button
-              type="submit"
-              className="min-h-[44px] w-full rounded-xl bg-amber-600 text-sm font-semibold text-white hover:bg-amber-700"
-            >
-              Aplicar a Cuenta de Empleado
-            </button>
-          </form>
+          )}
 
           {employeeBalances.length > 0 && (
             <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3">

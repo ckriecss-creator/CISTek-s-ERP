@@ -616,6 +616,11 @@ export default function App() {
                 return { ...prev, pedidosRestaurante: payload as BootstrapData['pedidosRestaurante'] };
               case 'actualizar_menu_dia':
                 return { ...prev, menuDia: payload as BootstrapData['menuDia'] };
+              case 'actualizar_menu_restaurante':
+                return {
+                  ...prev,
+                  menuRestaurante: payload as BootstrapData['menuRestaurante'],
+                };
               case 'actualizar_contabilidad':
                 return { ...prev, contabilidad: payload as BootstrapData['contabilidad'] };
               case 'actualizar_cuentas_emp':
@@ -1272,6 +1277,7 @@ export default function App() {
             notas={me.notas || []}
             tareasCal={state.tareasCal}
             prefs={me.prefs || {}}
+            sys={sys}
             dashboardLayout={effectiveGlobalUi.dashboardLayout}
             onSelectModule={setActiveModule}
             onLocalAlertAdd={(al) =>
@@ -1341,6 +1347,7 @@ export default function App() {
             cotizaciones={state.cotizaciones}
             compras={state.compras}
             cuentasClientes={state.cuentasClientes}
+            cuentasEmp={state.cuentasEmp}
             onLocalBootstrapUpdate={(updater) =>
               setState((prev) => (prev ? updater(prev) : prev))
             }
@@ -1353,7 +1360,7 @@ export default function App() {
             company={company}
             role={me.role}
             modulos={me.modulos}
-            inventario={state.inventario}
+            menuItems={state.menuRestaurante || []}
             mesas={state.mesasRestaurante}
             pedidos={state.pedidosRestaurante}
             menuDia={state.menuDia}
@@ -1386,6 +1393,8 @@ export default function App() {
 
         {activeModule === 'contabilidad' && (
           <AccountingModule
+            role={me.role}
+            modulos={me.modulos}
             users={state.usuarios}
             expenses={state.contabilidad}
             cuentasEmp={state.cuentasEmp}

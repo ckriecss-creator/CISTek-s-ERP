@@ -172,7 +172,25 @@ export const AdminModule: React.FC<AdminModuleProps> = ({
   const [customSounds, setCustomSounds] = useState<Record<string, CustomSoundEntry>>(
     user.prefs?.custom_sounds || {}
   );
+  const [dashboardFinalizedMode, setDashboardFinalizedMode] = useState<'auto' | 'manual'>(
+    sys.dashboard_finalized_mode || 'auto'
+  );
+  const [dashboardFinalizedRetentionMinutes, setDashboardFinalizedRetentionMinutes] =
+    useState<number>(sys.dashboard_finalized_retention_minutes ?? 1440);
+  const [tasksEnableProgressPct, setTasksEnableProgressPct] = useState<boolean>(
+    sys.tasks_enable_progress_pct !== false
+  );
   const [savingSounds, setSavingSounds] = useState(false);
+
+  useEffect(() => {
+    setDashboardFinalizedMode(sys.dashboard_finalized_mode || 'auto');
+    setDashboardFinalizedRetentionMinutes(sys.dashboard_finalized_retention_minutes ?? 1440);
+    setTasksEnableProgressPct(sys.tasks_enable_progress_pct !== false);
+  }, [
+    sys.dashboard_finalized_mode,
+    sys.dashboard_finalized_retention_minutes,
+    sys.tasks_enable_progress_pct,
+  ]);
 
   // Branding & Sys Config
   const [colorBg, setColorBg] = useState(sys.color_bg || '#0f172a');
@@ -606,6 +624,9 @@ export const AdminModule: React.FC<AdminModuleProps> = ({
           default_alert_sound: alertSound,
           default_calendar_sound: calendarSound,
           default_chat_sound: chatSound,
+          dashboard_finalized_mode: dashboardFinalizedMode,
+          dashboard_finalized_retention_minutes: dashboardFinalizedRetentionMinutes,
+          tasks_enable_progress_pct: tasksEnableProgressPct,
         }),
       });
     } catch (err) {
@@ -1565,13 +1586,112 @@ export const AdminModule: React.FC<AdminModuleProps> = ({
             </div>
           ))}
 
+          {/* Retención de avisos finalizados en Dashboard Principal */}
+          <div className="rounded-xl border border-indigo-200 bg-indigo-50/50 p-3.5 dark:border-indigo-900/50 dark:bg-indigo-950/20">
+            <label className="mb-1.5 block text-xs font-semibold text-slate-800 dark:text-slate-100">
+              Tiempo Activo de Avisos Finalizados en Dashboard Principal
+            </label>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <select
+                value={dashboardFinalizedMode}
+                onChange={(e) => {
+                  const nextMode = e.target.value as 'auto' | 'manual';
+                  setDashboardFinalizedMode(nextMode);
+                  if (nextMode === 'auto' && dashboardFinalizedRetentionMinutes === -1) {
+                    setDashboardFinalizedRetentionMinutes(1440);
+                  }
+                }}
+                className="min-h-[42px] w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs dark:border-slate-700 dark:bg-slate-900"
+              >
+                <option value="auto">Automático (por tiempo)</option>
+                <option value="manual">Manual (personalizado)</option>
+              </select>
+              <select
+                value={
+                  [0, 15, 30, 60, 360, 720, 1440, 2880, 10080, -1].includes(
+                    dashboardFinalizedRetentionMinutes
+                  )
+                    ? String(dashboardFinalizedRetentionMinutes)
+                    : 'custom'
+                }
+                onChange={(e) => {
+                  const v = e.target.value;
+                  if (v !== 'custom') setDashboardFinalizedRetentionMinutes(Number(v));
+                }}
+                className="min-h-[42px] w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs dark:border-slate-700 dark:bg-slate-900"
+              >
+                <option value="0">Ocultar de inmediato al finalizar</option>
+                <option value="15">15 minutos</option>
+                <option value="30">30 minutos</option>
+                <option value="60">1 hora</option>
+                <option value="360">6 horas</option>
+                <option value="720">12 horas</option>
+                <option value="1440">24 horas (Default)</option>
+                <option value="2880">48 horas (2 días)</option>
+                <option value="10080">7 días</option>
+                <option value="-1">Mantener siempre visibles</option>
+                {![0, 15, 30, 60, 360, 720, 1440, 2880, 10080, -1].includes(
+                  dashboardFinalizedRetentionMinutes
+                ) && <option value="custom">Personalizado ({dashboardFinalizedRetentionMinutes} min)</option>}
+              </select>
+            </div>
+            {dashboardFinalizedMode === 'manual' && dashboardFinalizedRetentionMinutes !== -1 && (
+              <div className="mt-2 flex items-center gap-2">
+                <label className="text-[11px] font-medium text-slate-600 dark:text-slate-300">
+                  Minutos exactos:
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={43200}
+                  value={Math.max(0, dashboardFinalizedRetentionMinutes)}
+                  onChange={(e) =>
+                    setDashboardFinalizedRetentionMinutes(
+                      Math.max(0, Math.min(43200, Number(e.target.value) || 0))
+                    )
+                  }
+                  className="h-9 w-28 rounded-lg border border-slate-200 bg-white px-2.5 font-mono text-xs tabular-nums dark:border-slate-700 dark:bg-slate-900"
+                />
+                <span className="text-[11px] text-slate-500">min</span>
+              </div>
+            )}
+            <p className="mt-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+              Aplica a Alertas, Actividades, Agendas y Tareas finalizadas. Al vencer solo se ocultan
+              del dashboard principal; permanecen intactas en el historial de los usuarios
+              involucrados (propio, emisor y asignado).
+            </p>
+          </div>
+
+          {/* Porcentaje de avance opcional en Tareas */}
+          <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-3.5 dark:border-emerald-900/50 dark:bg-emerald-950/20">
+            <label className="mb-1.5 block text-xs font-semibold text-slate-800 dark:text-slate-100">
+              Seguimiento de Avance en Tareas (Propias y Asignadas)
+            </label>
+            <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-emerald-200 bg-white p-2.5 text-xs dark:border-emerald-900/50 dark:bg-slate-900">
+              <input
+                type="checkbox"
+                checked={tasksEnableProgressPct}
+                onChange={(e) => setTasksEnableProgressPct(e.target.checked)}
+                className="mt-0.5 h-4 w-4 accent-emerald-600"
+              />
+              <span className="font-medium text-slate-700 dark:text-slate-200">
+                Permitir porcentaje de avance manual (0% – 100%)
+              </span>
+            </label>
+            <p className="mt-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+              {tasksEnableProgressPct
+                ? 'Activado: los usuarios pueden registrar avance porcentual o marcar "Trabajando", y concluir manualmente con "Finalizar".'
+                : 'Desactivado: las tareas solo mostrarán el estado "Trabajando" hasta que el usuario aplique manualmente "Finalizar".'}
+            </p>
+          </div>
+
           <div className="md:col-span-2">
             <button
               type="submit"
               disabled={savingSounds}
               className="min-h-[44px] w-full rounded-xl bg-blue-600 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-60"
             >
-              {savingSounds ? 'Guardando Configuración...' : 'Guardar Sonidos y Tiempo Visible'}
+              {savingSounds ? 'Guardando Configuración...' : 'Guardar Sonidos, Tareas y Dashboard'}
             </button>
           </div>
         </form>

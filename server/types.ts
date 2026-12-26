@@ -196,6 +196,9 @@ export interface SystemConfig {
   default_chat_sound?: string;
   default_notif_duration?: number;
   gym_apk_url?: string;
+  dashboard_finalized_mode?: 'auto' | 'manual';
+  dashboard_finalized_retention_minutes?: number;
+  tasks_enable_progress_pct?: boolean;
 }
 
 export interface LicenseKeyRecord {
@@ -236,7 +239,13 @@ export interface AlertItem {
   atendido: boolean;
   hora_fin?: string;
   fecha_fin?: string;
+  finalizado_ts?: number;
   oculta_dashboard?: boolean;
+  estado_trabajo?: 'pendiente' | 'trabajando' | 'finalizada';
+  progreso_pct?: number;
+  permite_progreso?: boolean;
+  actualizado_por?: string;
+  actualizado_hora?: string;
 }
 
 export interface CustomAlertButton {
@@ -297,6 +306,7 @@ export interface CalendarEvent {
   descripcion: string;
   usuarios_asignados: string[];
   completada: boolean;
+  completado_ts?: number;
   creado_por: string;
   sonido?: string;
   notificado?: boolean;
@@ -423,6 +433,7 @@ export interface SaleRecord {
   caja_id?: string;
   caja_nombre?: string;
   ruta_id?: string;
+  empleado_credito?: string;
 }
 
 export interface PosOrderRecord {
@@ -527,6 +538,10 @@ export interface CashCutDetail {
   efectivoEntradas: number;
   efectivoSalidas: number;
   numVentas: number;
+  fondo_apertura?: number;
+  caja_chica_accion?: 'dejar' | 'retirar';
+  caja_chica_retenida?: number;
+  caja_chica_retirada?: number;
 }
 
 export interface PurchaseRecord {
@@ -543,6 +558,9 @@ export interface PurchaseRecord {
   productos: PurchaseLineItem[];
   total: number;
   registrado_por: string;
+  documento_adjunto?: string;
+  documento_nombre?: string;
+  documento_tipo?: 'factura' | 'cotizacion';
 }
 
 export interface CashMovement {
@@ -615,6 +633,18 @@ export interface DayMenu {
   fuerte: string;
   bebida: string;
   postre: string;
+}
+
+export type RestaurantItemCategory = 'platillos' | 'postres' | 'otros';
+
+export interface RestaurantMenuItem {
+  id: string;
+  nombre: string;
+  categoria: RestaurantItemCategory;
+  precio: number;
+  descripcion?: string;
+  fotos?: string[];
+  disponible?: boolean;
 }
 
 export interface AuditEntry {

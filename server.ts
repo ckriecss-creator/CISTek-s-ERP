@@ -117,6 +117,8 @@ import type {
   PurchaseRecord,
   QuoteRecord,
   RentActivityMode,
+  RestaurantItemCategory,
+  RestaurantMenuItem,
   RestaurantOrder,
   RestaurantTable,
   SaleRecord,
@@ -134,6 +136,10 @@ import {
   analyzeExistingInventoryWithAi,
   analyzeProductsDocumentWithAi,
 } from './server/productAiImporter.ts';
+import {
+  parseCfdiXmlInvoice,
+  scanInvoiceWithAi,
+} from './server/invoiceScanner.ts';
 
 const GLOBAL_UI_FILE = path.resolve(DATA_DIR, 'global_ui_config.json');
 const VALID_DASHBOARD_LAYOUTS = new Set<DashboardLayoutId>([
@@ -958,6 +964,7 @@ const ALLOWED_UPLOAD_EXT = new Set([
   '.webp',
   '.gif',
   '.pdf',
+  '.xml',
   '.txt',
   '.csv',
   '.xlsx',
@@ -1011,7 +1018,11 @@ app.post('/api/upload', requireUserAuth, upload.single('file'), (req: AuthedRequ
 
 app.post('/api/upload-camera', requireUserAuth, (req: AuthedRequest, res) => {
   const companyId = req.auth!.companyId;
-  const { image, codigo } = req.body as { image?: string; codigo?: string };
+  const { image, codigo, menuItemId } = req.body as {
+    image?: string;
+    codigo?: string;
+    menuItemId?: string;
+  };
   if (!image || !image.startsWith('data:image/')) {
     res.status(400).json({ error: 'Imagen base64 inválida' });
     return;
@@ -1031,22 +1042,34 @@ app.post('/api/upload-camera', requireUserAuth, (req: AuthedRequest, res) => {
     return;
   }
 
-  const safeCode = sanitizeIdentifier(codigo || 'platillo');
-  const filename = `prod_${safeCode}_${Date.now()}.jpg`;
+  const safeCode = sanitizeIdentifier(menuItemId || codigo || 'platillo');
+  const filename = `${menuItemId ? 'dish' : 'prod'}_${safeCode}_${Date.now()}.jpg`;
   const targetPath = resolveInside(getCompanyUploadsDir(companyId), filename);
   fs.writeFileSync(targetPath, buffer);
 
-  const invPath = getCompanyFile(companyId, 'config/inventario.json');
-  const inv = loadJson<ProductItem[]>(invPath, []);
-  for (const p of inv) {
-    if (p.codigo === codigo) {
-      p.fotos = p.fotos || [];
-      p.fotos.push(filename);
-      break;
+  if (menuItemId) {
+    const menuPath = getCompanyFile(companyId, 'config/restaurante_menu.json');
+    const menuItems = loadJson<RestaurantMenuItem[]>(menuPath, []);
+    const dish = menuItems.find((d) => d.id === menuItemId);
+    if (dish) {
+      dish.fotos = dish.fotos || [];
+      dish.fotos.push(filename);
+      saveJson(menuPath, menuItems);
+      broadcastToCompany(companyId, 'actualizar_menu_restaurante', menuItems);
     }
+  } else {
+    const invPath = getCompanyFile(companyId, 'config/inventario.json');
+    const inv = loadJson<ProductItem[]>(invPath, []);
+    for (const p of inv) {
+      if (p.codigo === codigo) {
+        p.fotos = p.fotos || [];
+        p.fotos.push(filename);
+        break;
+      }
+    }
+    saveJson(invPath, inv);
+    broadcastToCompany(companyId, 'actualizar_inventario', inv);
   }
-  saveJson(invPath, inv);
-  broadcastToCompany(companyId, 'actualizar_inventario', inv);
 
   res.json({
     filename,
@@ -2486,6 +2509,10 @@ app.get('/api/bootstrap', requireUserAuth, (req: AuthedRequest, res) => {
       bebida: '',
       postre: '',
     }),
+    menuRestaurante: loadJson<RestaurantMenuItem[]>(
+      getCompanyFile(companyId, 'config/restaurante_menu.json'),
+      []
+    ),
     helpdesk,
     gymMembers,
     gymPromos: allGymPromos,
@@ -2502,7 +2529,7 @@ app.post('/api/alerts', requireUserAuth, (req: AuthedRequest, res) => {
   const companyId = req.auth!.companyId;
   const username = req.auth!.username!;
   const role = req.auth!.role!;
-  const { asunto, prioridad, destinatarios, sonido, adjunto, fecha_limite, clientTxId } =
+  const { asunto, prioridad, destinatarios, sonido, adjunto, fecha_limite, clientTxId, permite_progreso } =
     req.body as Partial<AlertItem>;
   if (!asunto?.trim()) {
     res.status(400).json({ error: 'Asunto requerido' });
@@ -2543,6 +2570,9 @@ app.post('/api/alerts', requireUserAuth, (req: AuthedRequest, res) => {
     fecha_limite: fecha_limite?.trim() || undefined,
     aceptado_por: null,
     atendido: false,
+    estado_trabajo: 'pendiente',
+    progreso_pct: 0,
+    ...(typeof permite_progreso === 'boolean' ? { permite_progreso } : {}),
   };
 
   alertas.push(alert);
@@ -2571,10 +2601,56 @@ app.patch('/api/alerts/:id/accept', requireUserAuth, (req: AuthedRequest, res) =
     target.aceptado_por = username;
     target.hora_aceptado = formatTime12h(now);
     target.fecha_aceptado = formatDate10(now);
+    target.estado_trabajo = 'trabajando';
+    target.actualizado_por = username;
+    target.actualizado_hora = formatTime12h(now);
     saveJson(p, alertas);
     broadcastAlertsFiltered(companyId, alertas);
   }
   res.json({ ok: true });
+});
+
+app.patch('/api/alerts/:id/progress', requireUserAuth, (req: AuthedRequest, res) => {
+  const companyId = req.auth!.companyId;
+  const username = req.auth!.username!;
+  const p = getCompanyFile(companyId, 'config/alertas.json');
+  const alertas = loadJson<AlertItem[]>(p, []);
+  const now = new Date();
+  const target = alertas.find((a) => a.id === req.params.id);
+  if (!target) {
+    res.status(404).json({ error: 'Tarea no encontrada' });
+    return;
+  }
+  if (!canUserSeeAlert(target, username)) {
+    res.status(403).json({ error: 'No tienes acceso a esta tarea privada' });
+    return;
+  }
+  if (target.atendido) {
+    res.status(400).json({ error: 'La tarea ya está finalizada' });
+    return;
+  }
+  const { progreso_pct, estado_trabajo } = req.body as {
+    progreso_pct?: number;
+    estado_trabajo?: 'pendiente' | 'trabajando';
+  };
+  if (!target.aceptado_por) {
+    target.aceptado_por = username;
+    target.hora_aceptado = formatTime12h(now);
+    target.fecha_aceptado = formatDate10(now);
+  }
+  if (typeof progreso_pct === 'number' && Number.isFinite(progreso_pct)) {
+    target.progreso_pct = Math.max(0, Math.min(100, Math.round(progreso_pct)));
+  }
+  if (estado_trabajo === 'trabajando' || estado_trabajo === 'pendiente') {
+    target.estado_trabajo = estado_trabajo;
+  } else {
+    target.estado_trabajo = 'trabajando';
+  }
+  target.actualizado_por = username;
+  target.actualizado_hora = formatTime12h(now);
+  saveJson(p, alertas);
+  broadcastAlertsFiltered(companyId, alertas);
+  res.json({ ok: true, alert: target });
 });
 
 app.patch('/api/alerts/:id/finish', requireUserAuth, (req: AuthedRequest, res) => {
@@ -2593,8 +2669,13 @@ app.patch('/api/alerts/:id/finish', requireUserAuth, (req: AuthedRequest, res) =
     return;
   }
   target.atendido = true;
+  target.estado_trabajo = 'finalizada';
+  target.progreso_pct = 100;
   target.hora_fin = formatTime12h(now);
   target.fecha_fin = formatDate10(now);
+  target.finalizado_ts = now.getTime();
+  target.actualizado_por = username;
+  target.actualizado_hora = formatTime12h(now);
   saveJson(p, alertas);
   broadcastAlertsFiltered(companyId, alertas);
   res.json({ ok: true });
@@ -4527,7 +4608,10 @@ app.patch('/api/calendar/:id', requireUserAuth, (req: AuthedRequest, res) => {
     target.notificado = false;
   }
   if (descripcion !== undefined) target.descripcion = descripcion.trim();
-  if (completada !== undefined) target.completada = completada;
+  if (completada !== undefined) {
+    target.completada = completada;
+    target.completado_ts = completada ? Date.now() : undefined;
+  }
   if (sonido !== undefined) target.sonido = sonido;
   if (usuarios_asignados !== undefined && usuarios_asignados.length > 0) {
     target.usuarios_asignados = usuarios_asignados;
@@ -5291,12 +5375,26 @@ app.delete('/api/pos/clients/:clave', requireUserAuth, (req: AuthedRequest, res)
 app.post('/api/pos/clients/:clave/payment', requireUserAuth, (req: AuthedRequest, res) => {
   const companyId = req.auth!.companyId;
   const username = req.auth!.username!;
-  const { cliente, monto, metodo, referencia, clientTxId } = req.body as {
+  const actor = findUserByIdentifier(companyId, username);
+  const canAbono =
+    actor?.role === 'admin' ||
+    actor?.role === 'creador' ||
+    actor?.role === 'usuario/ventas' ||
+    Boolean(actor?.modulos?.contabilidad) ||
+    Boolean(actor?.modulos?.ventas) ||
+    Boolean(actor?.modulos?.punto_venta);
+  if (!canAbono) {
+    res.status(403).json({ error: 'No tienes permiso para registrar abonos.' });
+    return;
+  }
+  const { cliente, monto, metodo, referencia, clientTxId, caja_id, caja_nombre } = req.body as {
     cliente: string;
     monto: number;
     metodo: string;
     referencia?: string;
     clientTxId?: string;
+    caja_id?: string;
+    caja_nombre?: string;
   };
   if (!cliente || !monto || monto <= 0) {
     res.status(400).json({ error: 'Monto inválido' });
@@ -5336,12 +5434,95 @@ app.post('/api/pos/clients/:clave/payment', requireUserAuth, (req: AuthedRequest
     concepto: `Abono Cliente: ${cliente}`,
     metodo_pago: metodo || 'Efectivo',
     usuario: username,
+    ...(caja_id ? { caja_id: String(caja_id).slice(0, 64) } : {}),
+    ...(caja_nombre ? { caja_nombre: String(caja_nombre).slice(0, 80) } : {}),
   });
   saveJson(cajaPath, caja);
 
   broadcastToCompany(companyId, 'actualizar_cuentas_clientes', cc);
   broadcastToCompany(companyId, 'actualizar_caja', caja);
   res.json({ cuentasClientes: cc, caja });
+});
+
+app.post('/api/pos/employees/payment', requireUserAuth, (req: AuthedRequest, res) => {
+  const companyId = req.auth!.companyId;
+  const username = req.auth!.username!;
+  const actor = findUserByIdentifier(companyId, username);
+  const canAbono =
+    actor?.role === 'admin' ||
+    actor?.role === 'creador' ||
+    actor?.role === 'usuario/ventas' ||
+    Boolean(actor?.modulos?.contabilidad) ||
+    Boolean(actor?.modulos?.ventas) ||
+    Boolean(actor?.modulos?.punto_venta);
+  if (!canAbono) {
+    res.status(403).json({
+      error: 'Solo administración, caja o usuarios con permiso de contabilidad pueden registrar abonos.',
+    });
+    return;
+  }
+  const { empleado, monto, metodo, referencia, concepto, clientTxId, caja_id, caja_nombre } =
+    req.body as {
+      empleado: string;
+      monto: number;
+      metodo?: string;
+      referencia?: string;
+      concepto?: string;
+      clientTxId?: string;
+      caja_id?: string;
+      caja_nombre?: string;
+    };
+  if (!empleado?.trim() || !monto || Number(monto) <= 0) {
+    res.status(400).json({ error: 'Empleado y monto válido requeridos.' });
+    return;
+  }
+  const nowStr = formatDateTime12h(new Date());
+  const cePath = getCompanyFile(companyId, 'logs/cuentas_empleados.json');
+  const ce = loadJson<AccountLedgerEntry[]>(cePath, []);
+  const cajaPath = getCompanyFile(companyId, 'logs/caja.json');
+  const caja = loadJson<CashMovement[]>(cajaPath, []);
+
+  if (clientTxId && ce.some((e) => e.clientTxId === clientTxId)) {
+    res.json({ cuentasEmp: ce, caja });
+    return;
+  }
+
+  const payMethod = metodo || 'Efectivo';
+  const noteConcept =
+    concepto?.trim() ||
+    `Abono desde Punto de Venta (${payMethod}${referencia ? ` Ref:${referencia}` : ''})`;
+
+  ce.push({
+    id: `${Date.now()}`,
+    clientTxId,
+    fecha_hora: nowStr,
+    empleado: empleado.trim(),
+    tipo: 'Abono',
+    monto: Number(monto),
+    concepto: noteConcept,
+    metodo: payMethod,
+    referencia,
+    usuario: username,
+  });
+  saveJson(cePath, ce);
+
+  caja.push({
+    id: `${Date.now()}_emp`,
+    clientTxId,
+    fecha_hora: nowStr,
+    tipo: 'Entrada',
+    monto: Number(monto),
+    concepto: `Abono Empleado/Usuario: ${empleado.trim()}`,
+    metodo_pago: payMethod,
+    usuario: username,
+    ...(caja_id ? { caja_id: String(caja_id).slice(0, 64) } : {}),
+    ...(caja_nombre ? { caja_nombre: String(caja_nombre).slice(0, 80) } : {}),
+  });
+  saveJson(cajaPath, caja);
+
+  broadcastToCompany(companyId, 'actualizar_cuentas_emp', ce);
+  broadcastToCompany(companyId, 'actualizar_caja', caja);
+  res.json({ cuentasEmp: ce, caja });
 });
 
 app.post('/api/pos/suppliers', requireUserAuth, (req: AuthedRequest, res) => {
@@ -5427,6 +5608,7 @@ app.post('/api/pos/sales', requireUserAuth, (req: AuthedRequest, res) => {
     ...(body.caja_id ? { caja_id: String(body.caja_id).slice(0, 64) } : {}),
     ...(body.caja_nombre ? { caja_nombre: String(body.caja_nombre).slice(0, 80) } : {}),
     ...(body.ruta_id ? { ruta_id: String(body.ruta_id).slice(0, 64) } : {}),
+    ...(body.empleado_credito ? { empleado_credito: String(body.empleado_credito).trim().slice(0, 80) } : {}),
   };
   ventas.push(sale);
   saveJson(ventasPath, ventas);
@@ -5443,20 +5625,45 @@ app.post('/api/pos/sales', requireUserAuth, (req: AuthedRequest, res) => {
   saveJson(invPath, inv);
 
   if (sale.metodo_pago === 'Crédito') {
-    const ccPath = getCompanyFile(companyId, 'logs/cuentas_clientes.json');
-    const cc = loadJson<AccountLedgerEntry[]>(ccPath, []);
-    cc.push({
-      id: `${Date.now()}`,
-      clientTxId: body.clientTxId,
-      fecha_hora: nowStr,
-      cliente: sale.cliente,
-      tipo: 'Cargo',
-      monto: sale.total,
-      concepto: `Venta Folio #${sale.id}`,
-      usuario: username,
-    });
-    saveJson(ccPath, cc);
-    broadcastToCompany(companyId, 'actualizar_cuentas_clientes', cc);
+    const companyUsers = loadCompanyUsers(companyId);
+    const matchedEmp =
+      (sale.empleado_credito
+        ? companyUsers.find((u) => u.nombre.toLowerCase() === sale.empleado_credito!.toLowerCase())
+        : undefined) ||
+      companyUsers.find((u) => u.nombre.toLowerCase() === sale.cliente.toLowerCase());
+
+    if (matchedEmp || sale.empleado_credito) {
+      const empNombre = matchedEmp?.nombre || sale.empleado_credito || sale.cliente;
+      const cePath = getCompanyFile(companyId, 'logs/cuentas_empleados.json');
+      const ce = loadJson<AccountLedgerEntry[]>(cePath, []);
+      ce.push({
+        id: `${Date.now()}`,
+        clientTxId: body.clientTxId,
+        fecha_hora: nowStr,
+        empleado: empNombre,
+        tipo: 'Cargo',
+        monto: sale.total,
+        concepto: `Nota a Crédito POS Folio #${sale.id}${sale.comentario ? ` · ${sale.comentario}` : ''}`,
+        usuario: username,
+      });
+      saveJson(cePath, ce);
+      broadcastToCompany(companyId, 'actualizar_cuentas_emp', ce);
+    } else {
+      const ccPath = getCompanyFile(companyId, 'logs/cuentas_clientes.json');
+      const cc = loadJson<AccountLedgerEntry[]>(ccPath, []);
+      cc.push({
+        id: `${Date.now()}`,
+        clientTxId: body.clientTxId,
+        fecha_hora: nowStr,
+        cliente: sale.cliente,
+        tipo: 'Cargo',
+        monto: sale.total,
+        concepto: `Venta Folio #${sale.id}`,
+        usuario: username,
+      });
+      saveJson(ccPath, cc);
+      broadcastToCompany(companyId, 'actualizar_cuentas_clientes', cc);
+    }
   } else {
     const cajaPath = getCompanyFile(companyId, 'logs/caja.json');
     const caja = loadJson<CashMovement[]>(cajaPath, []);
@@ -5469,6 +5676,8 @@ app.post('/api/pos/sales', requireUserAuth, (req: AuthedRequest, res) => {
       concepto: `Venta Folio #${sale.id}`,
       metodo_pago: sale.metodo_pago,
       usuario: username,
+      ...(sale.caja_id ? { caja_id: sale.caja_id } : {}),
+      ...(sale.caja_nombre ? { caja_nombre: sale.caja_nombre } : {}),
     });
     saveJson(cajaPath, caja);
     broadcastToCompany(companyId, 'actualizar_caja', caja);
@@ -5613,6 +5822,97 @@ app.patch('/api/pos/quotes/:id', requireUserAuth, (req: AuthedRequest, res) => {
   res.json(quotes);
 });
 
+const invoiceScanUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 20 * 1024 * 1024 },
+});
+
+app.post(
+  '/api/pos/purchases/scan-invoice',
+  requireUserAuth,
+  invoiceScanUpload.single('file'),
+  async (req: AuthedRequest, res) => {
+    const companyId = req.auth!.companyId;
+    const username = req.auth!.username!;
+    const actor = findUserByIdentifier(companyId, username);
+    const isAdm = actor?.role === 'admin' || actor?.role === 'creador';
+    const canPur =
+      isAdm || (actor?.modulos?.punto_venta !== false && actor?.modulos?.inventario_compras !== false);
+    if (!canPur) {
+      res.status(403).json({ error: 'No tienes permiso para escanear facturas de compra' });
+      return;
+    }
+
+    const file = req.file;
+    if (!file) {
+      res.status(400).json({
+        error: 'Captura una foto o adjunta una factura (JPG, PNG, WEBP, PDF o XML CFDI).',
+      });
+      return;
+    }
+
+    const inv = loadJson<ProductItem[]>(getCompanyFile(companyId, 'config/inventario.json'), []);
+    const suppliers = loadJson<SupplierItem[]>(getCompanyFile(companyId, 'config/proveedores.json'), []);
+    const catCfg = loadJson<{ ivaDefault?: number }>(
+      getCompanyFile(companyId, 'config/pos_catalogo.json'),
+      {}
+    );
+    const reqTax = Number((req.body as { defaultTaxPct?: string })?.defaultTaxPct);
+    const defaultTaxPct = Number.isFinite(reqTax)
+      ? reqTax
+      : Number.isFinite(Number(catCfg.ivaDefault))
+      ? Number(catCfg.ivaDefault)
+      : 16;
+    const notes = String((req.body as { notes?: string })?.notes ?? '');
+
+    const ext = path.extname(file.originalname || '').toLowerCase();
+    const mime = String(file.mimetype || '').toLowerCase();
+    const isXml =
+      ext === '.xml' ||
+      mime === 'text/xml' ||
+      mime === 'application/xml' ||
+      (file.buffer.slice(0, 120).toString('utf8').includes('<cfdi:Comprobante'));
+
+    try {
+      if (isXml) {
+        const result = parseCfdiXmlInvoice({
+          xmlText: file.buffer.toString('utf8'),
+          inventory: inv,
+          suppliers,
+          defaultTaxPct,
+        });
+        res.json(result);
+        return;
+      }
+
+      const ai = getServerGemini();
+      if (!ai) {
+        res.status(503).json({
+          error:
+            'El escáner visual con IA para fotos y PDF requiere configurar GEMINI_API_KEY en el servidor (Settings > Secrets en la nube, o archivo .env en tu PC servidor). Mientras tanto, puedes subir facturas XML (CFDI) directamente.',
+        });
+        return;
+      }
+
+      const result = await scanInvoiceWithAi({
+        ai,
+        fileName: file.originalname,
+        mimeType: file.mimetype || '',
+        buffer: file.buffer,
+        inventory: inv,
+        suppliers,
+        defaultTaxPct,
+        notes,
+      });
+      res.json(result);
+    } catch (err) {
+      res.status(502).json({
+        error: err instanceof Error ? err.message : 'No se pudo escanear la factura.',
+      });
+    }
+  }
+);
+
 app.post('/api/pos/purchases', requireUserAuth, (req: AuthedRequest, res) => {
   const companyId = req.auth!.companyId;
   const username = req.auth!.username!;
@@ -5695,6 +5995,12 @@ app.post('/api/pos/purchases', requireUserAuth, (req: AuthedRequest, res) => {
     productos: body.productos,
     total: Number(body.total || 0),
     registrado_por: username,
+    documento_adjunto: body.documento_adjunto || undefined,
+    documento_nombre: body.documento_nombre || undefined,
+    documento_tipo:
+      body.documento_tipo === 'cotizacion' || body.documento_tipo === 'factura'
+        ? body.documento_tipo
+        : undefined,
   };
   purchases.push(rec);
   saveJson(p, purchases);
@@ -6779,6 +7085,90 @@ app.post('/api/restaurant/day-menu', requireAdmin, (req: AuthedRequest, res) => 
   res.json(menu);
 });
 
+app.get('/api/restaurant/menu-items', requireUserAuth, (req: AuthedRequest, res) => {
+  const companyId = req.auth!.companyId;
+  const p = getCompanyFile(companyId, 'config/restaurante_menu.json');
+  res.json(loadJson<RestaurantMenuItem[]>(p, []));
+});
+
+app.post('/api/restaurant/menu-items', requireUserAuth, (req: AuthedRequest, res) => {
+  const companyId = req.auth!.companyId;
+  const username = req.auth!.username!;
+  const actor = findUserByIdentifier(companyId, username);
+  const canEdit =
+    actor?.role === 'admin' ||
+    actor?.role === 'creador' ||
+    Boolean(actor?.modulos?.restaurante);
+  if (!canEdit) {
+    res.status(403).json({ error: 'No tienes permiso para administrar el menú de cocina.' });
+    return;
+  }
+  const body = req.body as Partial<RestaurantMenuItem>;
+  if (!body.nombre?.trim()) {
+    res.status(400).json({ error: 'Nombre requerido' });
+    return;
+  }
+  const validCat: RestaurantItemCategory =
+    body.categoria === 'postres' || body.categoria === 'otros' ? body.categoria : 'platillos';
+  const p = getCompanyFile(companyId, 'config/restaurante_menu.json');
+  const items = loadJson<RestaurantMenuItem[]>(p, []);
+  if (body.id) {
+    const idx = items.findIndex((i) => i.id === body.id);
+    if (idx >= 0) {
+      items[idx] = {
+        ...items[idx],
+        nombre: body.nombre.trim(),
+        categoria: validCat,
+        precio: Math.max(0, Number(body.precio || 0)),
+        descripcion: body.descripcion?.trim() || '',
+        disponible: body.disponible !== false,
+      };
+    } else {
+      items.push({
+        id: body.id,
+        nombre: body.nombre.trim(),
+        categoria: validCat,
+        precio: Math.max(0, Number(body.precio || 0)),
+        descripcion: body.descripcion?.trim() || '',
+        fotos: [],
+        disponible: body.disponible !== false,
+      });
+    }
+  } else {
+    items.push({
+      id: `dish_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+      nombre: body.nombre.trim(),
+      categoria: validCat,
+      precio: Math.max(0, Number(body.precio || 0)),
+      descripcion: body.descripcion?.trim() || '',
+      fotos: [],
+      disponible: body.disponible !== false,
+    });
+  }
+  saveJson(p, items);
+  broadcastToCompany(companyId, 'actualizar_menu_restaurante', items);
+  res.json(items);
+});
+
+app.delete('/api/restaurant/menu-items/:id', requireUserAuth, (req: AuthedRequest, res) => {
+  const companyId = req.auth!.companyId;
+  const username = req.auth!.username!;
+  const actor = findUserByIdentifier(companyId, username);
+  const canEdit =
+    actor?.role === 'admin' ||
+    actor?.role === 'creador' ||
+    Boolean(actor?.modulos?.restaurante);
+  if (!canEdit) {
+    res.status(403).json({ error: 'No tienes permiso para eliminar elementos del menú.' });
+    return;
+  }
+  const p = getCompanyFile(companyId, 'config/restaurante_menu.json');
+  const items = loadJson<RestaurantMenuItem[]>(p, []).filter((i) => i.id !== req.params.id);
+  saveJson(p, items);
+  broadcastToCompany(companyId, 'actualizar_menu_restaurante', items);
+  res.json(items);
+});
+
 // ==========================================
 // GYM (GIMNASIO): MEMBERSHIPS, PROMOS, ROUTINES, AI VISUALS & VISITS
 // ==========================================
@@ -7402,17 +7792,39 @@ app.post('/api/accounting/expenses', requireAdmin, (req: AuthedRequest, res) => 
   res.json(expenses);
 });
 
-app.post('/api/accounting/employee-accounts', requireAdmin, (req: AuthedRequest, res) => {
+app.post('/api/accounting/employee-accounts', requireUserAuth, (req: AuthedRequest, res) => {
   const companyId = req.auth!.companyId;
   const username = req.auth!.username!;
-  const { empleado, monto, tipo, concepto } = req.body as {
+  const actor = findUserByIdentifier(companyId, username);
+  const isAdm = actor?.role === 'admin' || actor?.role === 'creador';
+  const canAbono =
+    isAdm ||
+    actor?.role === 'usuario/ventas' ||
+    Boolean(actor?.modulos?.contabilidad) ||
+    Boolean(actor?.modulos?.ventas) ||
+    Boolean(actor?.modulos?.punto_venta);
+
+  const { empleado, monto, tipo, concepto, metodo } = req.body as {
     empleado: string;
     monto: number;
     tipo: 'Cargo' | 'Abono';
     concepto: string;
+    metodo?: string;
   };
-  if (!empleado || !monto || !concepto?.trim()) {
+  if (!empleado || !monto || Number(monto) <= 0 || !concepto?.trim()) {
     res.status(400).json({ error: 'Datos incompletos' });
+    return;
+  }
+  if (tipo === 'Cargo' && !isAdm) {
+    res.status(403).json({
+      error: 'Solo un administrador puede agregar préstamos o cargos a empleados.',
+    });
+    return;
+  }
+  if (tipo === 'Abono' && !canAbono) {
+    res.status(403).json({
+      error: 'Solo administración, caja o usuarios con contabilidad pueden registrar abonos.',
+    });
     return;
   }
   const p = getCompanyFile(companyId, 'logs/cuentas_empleados.json');
@@ -7424,6 +7836,7 @@ app.post('/api/accounting/employee-accounts', requireAdmin, (req: AuthedRequest,
     monto: Number(monto),
     tipo,
     concepto: concepto.trim(),
+    ...(metodo ? { metodo } : {}),
     usuario: username,
   });
   saveJson(p, accounts);
