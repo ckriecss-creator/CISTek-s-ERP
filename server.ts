@@ -9775,6 +9775,24 @@ app.get('/api/updates/download/:id', (req, res) => {
     } catch {
       // Non-fatal download counter failure
     }
+    if (rec.status === 'active') {
+      const nowMs = Date.now();
+      const mapKey = `dl_bcast_${rec.id}`;
+      const g = globalThis as unknown as { __cistekLastDlBcast?: Record<string, number> };
+      if (!g.__cistekLastDlBcast) g.__cistekLastDlBcast = {};
+      if (!g.__cistekLastDlBcast[mapKey] || nowMs - g.__cistekLastDlBcast[mapKey] > 30_000) {
+        g.__cistekLastDlBcast[mapKey] = nowMs;
+        try {
+          broadcastToAll('sistema_actualizacion_disponible', {
+            ...buildPublicLatestPayload(),
+            triggeredPlatform: rec.platform,
+            triggeredRelease: toPublicRelease(rec),
+          });
+        } catch {
+          // Non-fatal broadcast failure
+        }
+      }
+    }
 
     res.setHeader('Content-Type', mime);
     res.setHeader('Content-Length', String(stat.size));

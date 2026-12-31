@@ -38,8 +38,7 @@ interface UpdateBannerProps {
   preLogin?: boolean;
 }
 
-const AUTO_COUNTDOWN_SEC = 10;
-const PRELOGIN_COUNTDOWN_SEC = 3;
+const AUTO_COUNTDOWN_SEC = 4;
 
 export const UpdateBanner: React.FC<UpdateBannerProps> = ({
   latestData,
@@ -117,7 +116,11 @@ export const UpdateBanner: React.FC<UpdateBannerProps> = ({
     const initialId = initialWebReleaseIdRef.current;
     if (initialId === undefined) return null;
     if (web && web.id !== initialId) {
-      return web;
+      const cmp = compareVersions(web.version, runtime.version);
+      if (cmp > 0 || (allowDowngrade && cmp !== 0)) {
+        return web;
+      }
+      return null;
     }
     if (!web && initialId !== null && latestData.triggeredPlatform === 'web') {
       return {
@@ -347,14 +350,22 @@ export const UpdateBanner: React.FC<UpdateBannerProps> = ({
     setLoopNotice(null);
   }, [candidate?.id]);
 
-  // Countdown timer when auto-update is enabled (faster before login)
+  // Auto-update timer:
+  // - On login screen (preLogin): immediately download & apply WITHOUT asking (strictly guarded against same/older version & loops)
+  // - While signed in: short 4s notice that an update is downloading and will restart automatically
   useEffect(() => {
     if (!keysLoaded || !candidate || !shouldAutoApply || applying || errorMsg) {
       setCountdown(null);
       return;
     }
     if (autoTriggeredRef.current === candidate.id) return;
-    setCountdown(preLogin ? PRELOGIN_COUNTDOWN_SEC : AUTO_COUNTDOWN_SEC);
+    if (preLogin) {
+      autoTriggeredRef.current = candidate.id;
+      setCountdown(0);
+      void handleApply(false);
+      return;
+    }
+    setCountdown(AUTO_COUNTDOWN_SEC);
     const interval = window.setInterval(() => {
       setCountdown((prev) => {
         if (prev === null) return null;
@@ -400,7 +411,7 @@ export const UpdateBanner: React.FC<UpdateBannerProps> = ({
   if (isSkipped && !applying) return null;
   if (!candidate.mandatory && dismissedId === candidate.id && !applying) return null;
 
-  const canDismiss = !candidate.mandatory || Boolean(effectiveLoopNotice);
+  const canDismiss = (!candidate.mandatory && !preLogin) || Boolean(effectiveLoopNotice);
 
   const PlatformIcon =
     candidate.platform === 'windows'
@@ -472,9 +483,12 @@ export const UpdateBanner: React.FC<UpdateBannerProps> = ({
               )}
               {countdown !== null && countdown > 0 && !applying && !effectiveLoopNotice && (
                 <p className="mt-1.5 text-xs font-semibold text-blue-600 tabular-nums dark:text-blue-400">
-                  {preLogin
-                    ? `Aplicando actualización al abrir en ${countdown}s. Se reiniciará automáticamente para aplicar las modificaciones...`
-                    : `Actualizando en ${countdown}s y se reiniciará para aplicar cambios...`}
+                  {`Nueva actualización detectada. Descargando automáticamente en ${countdown}s; el sistema se reiniciará para aplicar los cambios.`}
+                </p>
+              )}
+              {preLogin && applying && !errorMsg && (
+                <p className="mt-1.5 text-xs font-semibold text-blue-600 dark:text-blue-400">
+                  Actualizando automáticamente sin preguntar. El sistema se reiniciará al terminar...
                 </p>
               )}
               {restartReady && !applying && (

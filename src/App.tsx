@@ -37,7 +37,13 @@ import {
   installAudioUnlockListener,
 } from './lib/soundCatalog';
 import { useOnlineStatus, usePWAInstall } from './lib/usePWAInstall';
-import { fetchLatestUpdates } from './lib/updater';
+import {
+  compareVersions,
+  fetchLatestUpdates,
+  getClientRuntimeInfo,
+  getEffectiveUpdateKey,
+  loadInjectedUpdateKeys,
+} from './lib/updater';
 import type { LatestUpdatesResponse } from './lib/updater';
 import { CalculatorModal } from './components/CalculatorModal';
 import { ChatPanel } from './components/ChatPanel';
@@ -907,16 +913,24 @@ export default function App() {
                 canManage: prev?.canManage ?? upd.canManage,
               }));
               if (upd.triggeredRelease) {
-                notify(
-                  `Nueva actualización v${upd.triggeredRelease.version}`,
-                  `Se publicó una versión para ${
-                    upd.triggeredRelease.platform === 'windows'
-                      ? 'PC Windows'
-                      : upd.triggeredRelease.platform === 'android'
-                      ? 'Android'
-                      : 'Web'
-                  }.`,
-                  'info'
+                const rel = upd.triggeredRelease;
+                void Promise.all([getClientRuntimeInfo(), loadInjectedUpdateKeys()]).then(
+                  ([rt, keys]) => {
+                    const key = getEffectiveUpdateKey(rel);
+                    if (keys.has(key)) return;
+                    const samePlatform = rel.platform === rt.platform;
+                    if (!samePlatform) return;
+                    const cmp = compareVersions(rel.version, rt.version);
+                    const codeHigher =
+                      rel.platform === 'android' && rel.versionCode > rt.versionCode;
+                    const isNewer = cmp > 0 || (cmp === 0 && codeHigher);
+                    if (!isNewer) return;
+                    notify(
+                      `Actualización v${rel.version} disponible`,
+                      'Se descargará automáticamente y el sistema se reiniciará para aplicar los cambios.',
+                      'info'
+                    );
+                  }
                 );
               }
             }

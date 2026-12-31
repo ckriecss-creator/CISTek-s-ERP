@@ -34,9 +34,16 @@ export const BrandLogoBubbles: React.FC<BrandLogoBubblesProps> = ({
   const [systemImgError, setSystemImgError] = useState(false);
 
   const dims = SIZE_MAP[size];
-  const companySrc = companyLogo
-    ? buildUploadUrl(companyId, companyLogo)
-    : '/company-logo.png';
+  const trimmedLogo = (companyLogo || '').trim();
+  const isSameAsSystemLogo =
+    !trimmedLogo ||
+    /^(?:\/)?(?:cistek-logo|company-logo)\.png(?:\?.*)?$/i.test(trimmedLogo);
+  const hasDistinctCompanyLogo = Boolean(trimmedLogo) && !isSameAsSystemLogo;
+  const showCompanyBubble =
+    hasDistinctCompanyLogo || (companyId !== 'master' && isSameAsSystemLogo);
+  const companySrc = hasDistinctCompanyLogo
+    ? buildUploadUrl(companyId, trimmedLogo)
+    : '';
 
   const initials = (companyName || 'EM')
     .split(/\s+/)
@@ -61,31 +68,33 @@ export const BrandLogoBubbles: React.FC<BrandLogoBubblesProps> = ({
 
   const content = (
     <span className={`inline-flex shrink-0 ${layoutClass} ${className}`}>
-      {/* Bubble 1: Company Logo */}
-      <span
-        className={`${bubbleBase} z-10`}
-        title={companyName}
-      >
-        {!companyImgError ? (
-          <img
-            src={companySrc}
-            alt={companyName}
-            onError={() => setCompanyImgError(true)}
-            className="h-full w-full rounded-full object-contain"
-            referrerPolicy="no-referrer"
-          />
-        ) : (
-          <span
-            className={`flex h-full w-full items-center justify-center rounded-full font-extrabold text-white ${dims.text}`}
-            style={{
-              background:
-                'linear-gradient(135deg, var(--cistek-accent) 0%, var(--cistek-accent-hover) 100%)',
-            }}
-          >
-            {initials || 'EM'}
-          </span>
-        )}
-      </span>
+      {/* Bubble 1: Company Logo (hidden when identical to CISTek logo on master) */}
+      {showCompanyBubble && (
+        <span
+          className={`${bubbleBase} z-10`}
+          title={companyName}
+        >
+          {hasDistinctCompanyLogo && !companyImgError ? (
+            <img
+              src={companySrc}
+              alt={companyName}
+              onError={() => setCompanyImgError(true)}
+              className="h-full w-full rounded-full object-contain"
+              referrerPolicy="no-referrer"
+            />
+          ) : (
+            <span
+              className={`flex h-full w-full items-center justify-center rounded-full font-extrabold text-white ${dims.text}`}
+              style={{
+                background:
+                  'linear-gradient(135deg, var(--cistek-accent) 0%, var(--cistek-accent-hover) 100%)',
+              }}
+            >
+              {initials || 'EM'}
+            </span>
+          )}
+        </span>
+      )}
 
       {/* Bubble 2: System (CISTek) Logo */}
       <span

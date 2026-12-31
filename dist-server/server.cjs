@@ -121478,6 +121478,23 @@ app.get("/api/updates/download/:id", (req, res) => {
       saveReleasesManifest(manifest);
     } catch {
     }
+    if (rec.status === "active") {
+      const nowMs = Date.now();
+      const mapKey = `dl_bcast_${rec.id}`;
+      const g = globalThis;
+      if (!g.__cistekLastDlBcast) g.__cistekLastDlBcast = {};
+      if (!g.__cistekLastDlBcast[mapKey] || nowMs - g.__cistekLastDlBcast[mapKey] > 3e4) {
+        g.__cistekLastDlBcast[mapKey] = nowMs;
+        try {
+          broadcastToAll("sistema_actualizacion_disponible", {
+            ...buildPublicLatestPayload(),
+            triggeredPlatform: rec.platform,
+            triggeredRelease: toPublicRelease(rec)
+          });
+        } catch {
+        }
+      }
+    }
     res.setHeader("Content-Type", mime);
     res.setHeader("Content-Length", String(stat3.size));
     res.setHeader("Content-Disposition", `attachment; filename="${safeDownloadName}"`);
