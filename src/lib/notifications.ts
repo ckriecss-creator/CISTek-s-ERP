@@ -204,7 +204,17 @@ export async function setScreenWakeLock(enabled: boolean): Promise<boolean> {
 
 if (typeof document !== 'undefined') {
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible' && desiredWakeLock && !wakeLockSentinel) {
+    if (document.visibilityState === 'hidden' && isNativeAndroid() && wakeLockSentinel) {
+      void wakeLockSentinel.release().catch(() => {});
+      wakeLockSentinel = null;
+      return;
+    }
+    if (
+      document.visibilityState === 'visible' &&
+      desiredWakeLock &&
+      !isNativeAndroid() &&
+      !wakeLockSentinel
+    ) {
       void setScreenWakeLock(true);
     }
   });
@@ -236,11 +246,13 @@ export async function requestMobileNotificationAuthorization(
     } catch {
       displayPerm = cachedAndroidPermission;
     }
-    const wakeLockActive = keepScreenAwake ? await setScreenWakeLock(true) : false;
+    // On Android, let the phone sleep normally when locked — only notifications highlight.
+    const wakeLockActive = false;
+    await setScreenWakeLock(false);
     if (displayPerm === 'granted') {
       await dispatchSystemNotification({
         title: 'Alertas Móviles Activadas',
-        body: 'Verás mensajes, calendario y alertas en la pantalla de bloqueo.',
+        body: 'Las notificaciones resaltarán en la pantalla de bloqueo sin mantener la app abierta.',
         priority: 'Baja',
         tag: 'cistek-auth-ok',
         prefs,
@@ -305,9 +317,9 @@ export async function dispatchSystemNotification(opts: {
             body: opts.body,
             channelId,
             smallIcon: 'ic_stat_icon_config_sample',
-            autoCancel: priority !== 'Alta',
-            ongoing: priority === 'Alta',
-            foreground: true,
+            autoCancel: true,
+            ongoing: false,
+            foreground: false,
             isExactNotification: false,
             extra: { tag: opts.tag || 'cistek' },
           },

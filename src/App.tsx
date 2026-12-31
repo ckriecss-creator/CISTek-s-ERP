@@ -41,6 +41,7 @@ import { fetchLatestUpdates } from './lib/updater';
 import type { LatestUpdatesResponse } from './lib/updater';
 import { CalculatorModal } from './components/CalculatorModal';
 import { ChatPanel } from './components/ChatPanel';
+import { CyberTerminalView } from './components/CyberTerminalView';
 import { ExitMenuModal } from './components/ExitMenuModal';
 import { FirstRunTailscaleModal } from './components/FirstRunTailscaleModal';
 import { HelpdeskModal } from './components/HelpdeskModal';
@@ -51,6 +52,7 @@ import { UpdateBanner } from './components/UpdateBanner';
 import { AccountingModule } from './modules/AccountingModule';
 import { AdminModule } from './modules/AdminModule';
 import { CalendarModule } from './modules/CalendarModule';
+import { CyberModule } from './modules/CyberModule';
 import { DashboardModule } from './modules/DashboardModule';
 import { ExtraAreaModule } from './modules/ExtraAreaModule';
 import { FilesModule } from './modules/FilesModule';
@@ -72,6 +74,7 @@ import type {
   BootstrapData,
   CalendarEvent,
   ChatMessage,
+  CyberStatePayload,
   GlobalUiConfig,
   ModuleKey,
   PostItNote,
@@ -140,6 +143,7 @@ export default function App() {
   const [serverReachable, setServerReachable] = useState(true);
   const [latestUpdates, setLatestUpdates] = useState<LatestUpdatesResponse | null>(null);
   const [canManageUpdates, setCanManageUpdates] = useState(false);
+  const [cyberState, setCyberState] = useState<CyberStatePayload | null>(null);
 
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimerRef = useRef<number | null>(null);
@@ -629,6 +633,9 @@ export default function App() {
                 return { ...prev, auditoria: payload as BootstrapData['auditoria'] };
               case 'actualizar_sesiones_log':
                 return { ...prev, sesionesLog: payload as BootstrapData['sesionesLog'] };
+              case 'actualizar_cyber':
+                setCyberState(payload as CyberStatePayload);
+                return prev;
               case 'usuarios_chat_actualizados':
                 return { ...prev, usuarios: payload as BootstrapData['usuarios'] };
               case 'sys_actualizado':
@@ -900,6 +907,7 @@ export default function App() {
     void logoutGoogle();
     try {
       localStorage.removeItem('cistek_remembered_company');
+      sessionStorage.setItem('cistek_require_user_select', '1');
     } catch {
       // Ignore storage error
     }
@@ -907,6 +915,7 @@ export default function App() {
     setCompanyToken(null);
     setToken(null);
     setState(null);
+    setCyberState(null);
     setActiveModule('inicio');
   };
 
@@ -1001,6 +1010,27 @@ export default function App() {
     return Object.values(state.noLeidos || {}).reduce((s, n) => s + Number(n || 0), 0);
   }, [state]);
 
+  const cyberLaunchParams = useMemo(() => {
+    if (typeof window === 'undefined') return null;
+    const sp = new URLSearchParams(window.location.search);
+    const stationToken = sp.get('cyber_station')?.trim();
+    const compId = sp.get('company')?.trim();
+    if (stationToken && compId) {
+      return { companyId: compId, stationToken, serverUrl: sp.get('server')?.trim() || undefined };
+    }
+    return null;
+  }, []);
+
+  if (cyberLaunchParams) {
+    return (
+      <CyberTerminalView
+        companyId={cyberLaunchParams.companyId}
+        stationToken={cyberLaunchParams.stationToken}
+        serverBaseUrl={cyberLaunchParams.serverUrl}
+      />
+    );
+  }
+
   if (!token) {
     return (
       <>
@@ -1079,13 +1109,13 @@ export default function App() {
   };
 
   const handleRequestNotifications = async () => {
-    const result = await requestMobileNotificationAuthorization(true, me.prefs);
+    const result = await requestMobileNotificationAuthorization(false, me.prefs);
     setNotifPermission(result.permission);
     setWakeLockActive(result.wakeLockActive);
     if (result.permission === 'granted') {
       notify(
         'Notificaciones Activas',
-        'El dispositivo vibrará y mostrará mensajes, calendario y alertas incluso bloqueado.'
+        'Las notificaciones resaltarán en la pantalla de bloqueo sin mantener la app abierta.'
       );
     } else if (result.permission === 'denied') {
       notify(
@@ -1455,6 +1485,25 @@ export default function App() {
               <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500 dark:border-slate-800 dark:bg-slate-900">
                 Esta área personalizada no está activa para tu empresa.
               </div>
+            );
+          }
+          if (
+            areaDef.id === 'cyber' ||
+            /cyber|ciber/i.test(areaDef.nombre || '')
+          ) {
+            return (
+              <CyberModule
+                companyId={company.id}
+                companyName={company.nombre}
+                userRole={me.role}
+                hasPosAccess={Boolean(company.modulos?.punto_venta)}
+                canConfigure={Boolean(
+                  me.role === 'admin' || me.role === 'creador' || me.modulos?.configuracion
+                )}
+                onSelectModule={setActiveModule}
+                notify={(title, msg) => notify(title, msg)}
+                externalState={cyberState}
+              />
             );
           }
           return (

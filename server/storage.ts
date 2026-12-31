@@ -160,11 +160,9 @@ export function findUserByIdentifier(companyId: string, identifier: string): Use
   const needle = identifier.trim().toLowerCase();
   if (!needle) return null;
   const users = loadCompanyUsers(companyId);
-  return (
-    users.find(
-      (u) => u.nombre.toLowerCase() === needle || (u.correo && u.correo.toLowerCase() === needle)
-    ) ?? null
-  );
+  const matches = (u: UserRecord) =>
+    u.nombre.toLowerCase() === needle || (u.correo && u.correo.toLowerCase() === needle);
+  return users.find((u) => u.status !== 'baja' && matches(u)) ?? users.find(matches) ?? null;
 }
 
 export function saveUser(companyId: string, user: UserRecord): void {

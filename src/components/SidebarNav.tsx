@@ -42,6 +42,7 @@ import type {
 } from '../types/erp';
 import { PWAInstallButton } from './PWAInstallButton';
 import { getBundledAppVersion } from '../lib/updater';
+import { isNativeAndroid } from '../lib/notifications';
 
 interface NavItemDef {
   key: ModuleKey;
@@ -506,17 +507,19 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
                 </span>
               </button>
 
-              <button
-                type="button"
-                onClick={onToggleWakeLock}
-                className="flex min-h-[44px] w-full items-center justify-between gap-2 rounded-xl px-3.5 text-sm font-medium text-blue-600 hover:bg-blue-50 dark:text-blue-400 dark:hover:bg-blue-950/30"
-              >
-                <span className="flex items-center gap-3">
-                  <ShieldCheck className="h-5 w-5 shrink-0" />
-                  <span>Mantener Pantalla Alerta</span>
-                </span>
-                <span className="text-[11px] font-bold">{wakeLockActive ? 'ON' : 'OFF'}</span>
-              </button>
+              {!isNativeAndroid() && (
+                <button
+                  type="button"
+                  onClick={onToggleWakeLock}
+                  className="flex min-h-[44px] w-full items-center justify-between gap-2 rounded-xl px-3.5 text-sm font-medium text-blue-600 hover:bg-blue-50 dark:text-blue-400 dark:hover:bg-blue-950/30"
+                >
+                  <span className="flex items-center gap-3">
+                    <ShieldCheck className="h-5 w-5 shrink-0" />
+                    <span>Mantener Pantalla Alerta</span>
+                  </span>
+                  <span className="text-[11px] font-bold">{wakeLockActive ? 'ON' : 'OFF'}</span>
+                </button>
+              )}
 
               <button
                 type="button"

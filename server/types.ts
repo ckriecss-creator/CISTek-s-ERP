@@ -892,3 +892,94 @@ export interface DigitalDispatchLog {
   enviado_por: string;
 }
 
+export interface CyberRatePackage {
+  id: string;
+  nombre: string;
+  minutos: number;
+  precio: number;
+}
+
+export interface CyberAdminOfflineConfig {
+  usuario: string;
+  salt: string;
+  hash: string;
+  updatedAt: string;
+}
+
+export interface CyberConfig {
+  servidorNombre: string;
+  servidorUrl: string;
+  tarifaHora: number;
+  tarifaMinuto: number;
+  cargoMinimo: number;
+  minutosMinimos: number;
+  redondeoMultiplo: number;
+  mensajeBloqueo: string;
+  paquetes: CyberRatePackage[];
+  offlineAdmin?: CyberAdminOfflineConfig;
+  updatedAt?: string;
+}
+
+export type CyberStationStatus =
+  | 'disponible'
+  | 'en_uso'
+  | 'libre'
+  | 'pausada'
+  | 'agotada'
+  | 'admin_libre';
+
+export interface CyberStation {
+  id: string;
+  nombre: string;
+  grupo: 'Cyber' | 'Videojuegos' | 'VIP' | 'Impresiones';
+  token: string;
+  ipLabel?: string;
+  notas?: string;
+  tarifaHoraCustom?: number;
+  estado: CyberStationStatus;
+  cliente?: string;
+  modo: 'ninguno' | 'fijo' | 'libre' | 'admin_libre';
+  inicioTs?: number | null;
+  finTs?: number | null;
+  pausadoTs?: number | null;
+  segundosPausados?: number;
+  segundosRestantesAlPausar?: number;
+  minutosContratados?: number;
+  precioAcordado?: number;
+  desbloqueadoPor?: string;
+  lastSeenTs?: number | null;
+  lastSeenIp?: string;
+  lastAgentVersion?: string;
+  registradoPor?: string;
+  creadoAt: string;
+}
+
+export interface CyberSessionRecord {
+  id: string;
+  stationId: string;
+  stationNombre: string;
+  cliente: string;
+  modo: 'fijo' | 'libre' | 'admin_libre';
+  fecha: string;
+  inicioHora: string;
+  finHora: string;
+  minutosUsados: number;
+  total: number;
+  metodoPago: string;
+  folioVenta?: number;
+  cobradoPor: string;
+  notas?: string;
+}
+
+export interface CyberStatePayload {
+  config: Omit<CyberConfig, 'offlineAdmin'> & {
+    offlineAdminConfigured: boolean;
+    offlineAdminUsuario?: string;
+    offlineAdminUpdatedAt?: string;
+  };
+  stations: CyberStation[];
+  sessions: CyberSessionRecord[];
+  serverTimeTs: number;
+}
+
+

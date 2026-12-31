@@ -37,7 +37,7 @@ var require_main = __commonJS({
     var fs7 = require("fs");
     var path8 = require("path");
     var os2 = require("os");
-    var crypto5 = require("crypto");
+    var crypto6 = require("crypto");
     var TIPS = [
       "\u25C8 encrypted .env [www.dotenvx.com]",
       "\u25C8 secrets for agents [www.dotenvx.com]",
@@ -281,7 +281,7 @@ var require_main = __commonJS({
       const authTag = ciphertext.subarray(-16);
       ciphertext = ciphertext.subarray(12, -16);
       try {
-        const aesgcm = crypto5.createDecipheriv("aes-256-gcm", key, nonce);
+        const aesgcm = crypto6.createDecipheriv("aes-256-gcm", key, nonce);
         aesgcm.setAuthTag(authTag);
         return `${aesgcm.update(ciphertext)}${aesgcm.final()}`;
       } catch (error) {
@@ -21242,14 +21242,14 @@ var require_etag = __commonJS({
   "node_modules/etag/index.js"(exports2, module2) {
     "use strict";
     module2.exports = etag;
-    var crypto5 = require("crypto");
+    var crypto6 = require("crypto");
     var Stats = require("fs").Stats;
     var toString = Object.prototype.toString;
     function entitytag(entity) {
       if (entity.length === 0) {
         return '"0-2jmj7l5rSw0yVb/vlWAYkK/YBwk"';
       }
-      var hash = crypto5.createHash("sha1").update(entity, "utf8").digest("base64").substring(0, 27);
+      var hash = crypto6.createHash("sha1").update(entity, "utf8").digest("base64").substring(0, 27);
       var len = typeof entity === "string" ? Buffer.byteLength(entity, "utf8") : entity.length;
       return '"' + len.toString(16) + "-" + hash + '"';
     }
@@ -24167,11 +24167,11 @@ var require_request = __commonJS({
 // node_modules/cookie-signature/index.js
 var require_cookie_signature = __commonJS({
   "node_modules/cookie-signature/index.js"(exports2) {
-    var crypto5 = require("crypto");
+    var crypto6 = require("crypto");
     exports2.sign = function(val, secret) {
       if ("string" !== typeof val) throw new TypeError("Cookie value must be provided as a string.");
       if (null == secret) throw new TypeError("Secret key must be provided.");
-      return val + "." + crypto5.createHmac("sha256", secret).update(val).digest("base64").replace(/\=+$/, "");
+      return val + "." + crypto6.createHmac("sha256", secret).update(val).digest("base64").replace(/\=+$/, "");
     };
     exports2.unsign = function(val, secret) {
       if ("string" !== typeof val) throw new TypeError("Signed cookie string must be provided.");
@@ -24180,7 +24180,7 @@ var require_cookie_signature = __commonJS({
       return sha1(mac) == sha1(val) ? str : false;
     };
     function sha1(str) {
-      return crypto5.createHash("sha1").update(str).digest("hex");
+      return crypto6.createHash("sha1").update(str).digest("hex");
     }
   }
 });
@@ -29519,7 +29519,7 @@ var require_disk = __commonJS({
     var fs7 = require("fs");
     var os2 = require("os");
     var path8 = require("path");
-    var crypto5 = require("crypto");
+    var crypto6 = require("crypto");
     var pipeline2 = require("stream").pipeline;
     var MulterError = require_multer_error();
     var openStreams = /* @__PURE__ */ new WeakMap();
@@ -29531,7 +29531,7 @@ var require_disk = __commonJS({
       if (flush.onClosed) flush.onClosed();
     }
     function getFilename(req, file, cb) {
-      crypto5.randomBytes(16, function(err, raw) {
+      crypto6.randomBytes(16, function(err, raw) {
         cb(err, err ? void 0 : raw.toString("hex"));
       });
     }
@@ -41317,22 +41317,22 @@ var require_crypto2 = __commonJS({
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.NodeCrypto = void 0;
-    var crypto5 = require("crypto");
+    var crypto6 = require("crypto");
     var NodeCrypto = class {
       async sha256DigestBase64(str) {
-        return crypto5.createHash("sha256").update(str).digest("base64");
+        return crypto6.createHash("sha256").update(str).digest("base64");
       }
       randomBytesBase64(count) {
-        return crypto5.randomBytes(count).toString("base64");
+        return crypto6.randomBytes(count).toString("base64");
       }
       async verify(pubkey, data, signature) {
-        const verifier = crypto5.createVerify("RSA-SHA256");
+        const verifier = crypto6.createVerify("RSA-SHA256");
         verifier.update(data);
         verifier.end();
         return verifier.verify(pubkey, signature, "base64");
       }
       async sign(privateKey, data) {
-        const signer = crypto5.createSign("RSA-SHA256");
+        const signer = crypto6.createSign("RSA-SHA256");
         signer.update(data);
         signer.end();
         return signer.sign(privateKey, "base64");
@@ -41350,7 +41350,7 @@ var require_crypto2 = __commonJS({
        *   string in hexadecimal encoding.
        */
       async sha256DigestHex(str) {
-        return crypto5.createHash("sha256").update(str).digest("hex");
+        return crypto6.createHash("sha256").update(str).digest("hex");
       }
       /**
        * Computes the HMAC hash of a message using the provided crypto key and the
@@ -41362,7 +41362,7 @@ var require_crypto2 = __commonJS({
        */
       async signWithHmacSha256(key, msg) {
         const cryptoKey = typeof key === "string" ? key : toBuffer(key);
-        return toArrayBuffer(crypto5.createHmac("sha256", cryptoKey).update(msg).digest());
+        return toArrayBuffer(crypto6.createHmac("sha256", cryptoKey).update(msg).digest());
       }
     };
     exports2.NodeCrypto = NodeCrypto;
@@ -42217,10 +42217,10 @@ var require_oauth2client = __commonJS({
        * https://github.com/googleapis/google-auth-library-nodejs/blob/main/samples/oauth2-codeVerifier.js
        */
       async generateCodeVerifierAsync() {
-        const crypto5 = (0, crypto_1.createCrypto)();
-        const randomString = crypto5.randomBytesBase64(96);
+        const crypto6 = (0, crypto_1.createCrypto)();
+        const randomString = crypto6.randomBytesBase64(96);
         const codeVerifier = randomString.replace(/\+/g, "~").replace(/=/g, "_").replace(/\//g, "-");
-        const unencodedCodeChallenge = await crypto5.sha256DigestBase64(codeVerifier);
+        const unencodedCodeChallenge = await crypto6.sha256DigestBase64(codeVerifier);
         const codeChallenge = unencodedCodeChallenge.split("=")[0].replace(/\+/g, "-").replace(/\//g, "_");
         return { codeVerifier, codeChallenge };
       }
@@ -42661,7 +42661,7 @@ var require_oauth2client = __commonJS({
        * @return Returns a promise resolving to LoginTicket on verification.
        */
       async verifySignedJwtWithCertsAsync(jwt, certs, requiredAudience, issuers, maxExpiry) {
-        const crypto5 = (0, crypto_1.createCrypto)();
+        const crypto6 = (0, crypto_1.createCrypto)();
         if (!maxExpiry) {
           maxExpiry = _OAuth2Client.DEFAULT_MAX_TOKEN_LIFETIME_SECS_;
         }
@@ -42674,7 +42674,7 @@ var require_oauth2client = __commonJS({
         let envelope;
         let payload;
         try {
-          envelope = JSON.parse(crypto5.decodeBase64StringUtf8(segments[0]));
+          envelope = JSON.parse(crypto6.decodeBase64StringUtf8(segments[0]));
         } catch (err) {
           if (err instanceof Error) {
             err.message = `Can't parse token envelope: ${segments[0]}': ${err.message}`;
@@ -42685,7 +42685,7 @@ var require_oauth2client = __commonJS({
           throw new Error("Can't parse token envelope: " + segments[0]);
         }
         try {
-          payload = JSON.parse(crypto5.decodeBase64StringUtf8(segments[1]));
+          payload = JSON.parse(crypto6.decodeBase64StringUtf8(segments[1]));
         } catch (err) {
           if (err instanceof Error) {
             err.message = `Can't parse token payload '${segments[0]}`;
@@ -42702,7 +42702,7 @@ var require_oauth2client = __commonJS({
         if (envelope.alg === "ES256") {
           signature = formatEcdsa.joseToDer(signature, "ES256").toString("base64");
         }
-        const verified = await crypto5.verify(cert, signed, signature);
+        const verified = await crypto6.verify(cert, signed, signature);
         if (!verified) {
           throw new Error("Invalid token signature: " + jwt);
         }
@@ -43077,14 +43077,14 @@ var require_buffer_equal_constant_time = __commonJS({
 var require_jwa = __commonJS({
   "node_modules/jwa/index.js"(exports2, module2) {
     var Buffer4 = require_safe_buffer().Buffer;
-    var crypto5 = require("crypto");
+    var crypto6 = require("crypto");
     var formatEcdsa = require_ecdsa_sig_formatter();
     var util = require("util");
     var MSG_INVALID_ALGORITHM = '"%s" is not a valid algorithm.\n  Supported algorithms are:\n  "HS256", "HS384", "HS512", "RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512" and "none".';
     var MSG_INVALID_SECRET = "secret must be a string or buffer";
     var MSG_INVALID_VERIFIER_KEY = "key must be a string or a buffer";
     var MSG_INVALID_SIGNER_KEY = "key must be a string, a buffer or an object";
-    var supportsKeyObjects = typeof crypto5.createPublicKey === "function";
+    var supportsKeyObjects = typeof crypto6.createPublicKey === "function";
     if (supportsKeyObjects) {
       MSG_INVALID_VERIFIER_KEY += " or a KeyObject";
       MSG_INVALID_SECRET += "or a KeyObject";
@@ -43174,17 +43174,17 @@ var require_jwa = __commonJS({
       return function sign(thing, secret) {
         checkIsSecretKey(secret);
         thing = normalizeInput(thing);
-        var hmac = crypto5.createHmac("sha" + bits, secret);
+        var hmac = crypto6.createHmac("sha" + bits, secret);
         var sig = (hmac.update(thing), hmac.digest("base64"));
         return fromBase64(sig);
       };
     }
     var bufferEqual;
-    var timingSafeEqual = "timingSafeEqual" in crypto5 ? function timingSafeEqual2(a, b) {
+    var timingSafeEqual = "timingSafeEqual" in crypto6 ? function timingSafeEqual2(a, b) {
       if (a.byteLength !== b.byteLength) {
         return false;
       }
-      return crypto5.timingSafeEqual(a, b);
+      return crypto6.timingSafeEqual(a, b);
     } : function timingSafeEqual2(a, b) {
       if (!bufferEqual) {
         bufferEqual = require_buffer_equal_constant_time();
@@ -43201,7 +43201,7 @@ var require_jwa = __commonJS({
       return function sign(thing, privateKey) {
         checkIsPrivateKey(privateKey);
         thing = normalizeInput(thing);
-        var signer = crypto5.createSign("RSA-SHA" + bits);
+        var signer = crypto6.createSign("RSA-SHA" + bits);
         var sig = (signer.update(thing), signer.sign(privateKey, "base64"));
         return fromBase64(sig);
       };
@@ -43211,7 +43211,7 @@ var require_jwa = __commonJS({
         checkIsPublicKey(publicKey);
         thing = normalizeInput(thing);
         signature = toBase64(signature);
-        var verifier = crypto5.createVerify("RSA-SHA" + bits);
+        var verifier = crypto6.createVerify("RSA-SHA" + bits);
         verifier.update(thing);
         return verifier.verify(publicKey, signature, "base64");
       };
@@ -43220,11 +43220,11 @@ var require_jwa = __commonJS({
       return function sign(thing, privateKey) {
         checkIsPrivateKey(privateKey);
         thing = normalizeInput(thing);
-        var signer = crypto5.createSign("RSA-SHA" + bits);
+        var signer = crypto6.createSign("RSA-SHA" + bits);
         var sig = (signer.update(thing), signer.sign({
           key: privateKey,
-          padding: crypto5.constants.RSA_PKCS1_PSS_PADDING,
-          saltLength: crypto5.constants.RSA_PSS_SALTLEN_DIGEST
+          padding: crypto6.constants.RSA_PKCS1_PSS_PADDING,
+          saltLength: crypto6.constants.RSA_PSS_SALTLEN_DIGEST
         }, "base64"));
         return fromBase64(sig);
       };
@@ -43234,12 +43234,12 @@ var require_jwa = __commonJS({
         checkIsPublicKey(publicKey);
         thing = normalizeInput(thing);
         signature = toBase64(signature);
-        var verifier = crypto5.createVerify("RSA-SHA" + bits);
+        var verifier = crypto6.createVerify("RSA-SHA" + bits);
         verifier.update(thing);
         return verifier.verify({
           key: publicKey,
-          padding: crypto5.constants.RSA_PKCS1_PSS_PADDING,
-          saltLength: crypto5.constants.RSA_PSS_SALTLEN_DIGEST
+          padding: crypto6.constants.RSA_PKCS1_PSS_PADDING,
+          saltLength: crypto6.constants.RSA_PSS_SALTLEN_DIGEST
         }, signature, "base64");
       };
     }
@@ -45815,14 +45815,14 @@ var require_awsrequestsigner = __commonJS({
       }
     };
     exports2.AwsRequestSigner = AwsRequestSigner;
-    async function sign(crypto5, key, msg) {
-      return await crypto5.signWithHmacSha256(key, msg);
+    async function sign(crypto6, key, msg) {
+      return await crypto6.signWithHmacSha256(key, msg);
     }
-    async function getSigningKey(crypto5, key, dateStamp, region, serviceName) {
-      const kDate = await sign(crypto5, `AWS4${key}`, dateStamp);
-      const kRegion = await sign(crypto5, kDate, region);
-      const kService = await sign(crypto5, kRegion, serviceName);
-      const kSigning = await sign(crypto5, kService, "aws4_request");
+    async function getSigningKey(crypto6, key, dateStamp, region, serviceName) {
+      const kDate = await sign(crypto6, `AWS4${key}`, dateStamp);
+      const kRegion = await sign(crypto6, kDate, region);
+      const kService = await sign(crypto6, kRegion, serviceName);
+      const kSigning = await sign(crypto6, kService, "aws4_request");
       return kSigning;
     }
     async function generateAuthenticationHeaderMap(options) {
@@ -46788,7 +46788,7 @@ var require_gdchclient = __commonJS({
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.GdchClient = exports2.GDCH_SERVICE_ACCOUNT_TYPE = void 0;
-    var crypto5 = require("crypto");
+    var crypto6 = require("crypto");
     var fs7 = require("fs");
     var https2 = require("https");
     var oauth2client_1 = require_oauth2client();
@@ -46979,7 +46979,7 @@ var require_gdchclient = __commonJS({
         const encodedHeader = this.base64UrlEncode(JSON.stringify(header));
         const encodedPayload = this.base64UrlEncode(JSON.stringify(payload));
         const signingInput = `${encodedHeader}.${encodedPayload}`;
-        const signature = crypto5.sign("sha256", Buffer.from(signingInput), {
+        const signature = crypto6.sign("sha256", Buffer.from(signingInput), {
           key: this.privateKey,
           dsaEncoding: "ieee-p1363"
         });
@@ -47842,24 +47842,24 @@ var require_googleauth = __commonJS({
           const signed = await client.sign(data);
           return signed.signedBlob;
         }
-        const crypto5 = (0, crypto_1.createCrypto)();
+        const crypto6 = (0, crypto_1.createCrypto)();
         if (client instanceof jwtclient_1.JWT && client.key) {
-          const sign = await crypto5.sign(client.key, data);
+          const sign = await crypto6.sign(client.key, data);
           return sign;
         }
         const creds = await this.getCredentials();
         if (!creds.client_email) {
           throw new Error("Cannot sign data without `client_email`.");
         }
-        return this.signBlob(crypto5, creds.client_email, data, endpoint);
+        return this.signBlob(crypto6, creds.client_email, data, endpoint);
       }
-      async signBlob(crypto5, emailOrUniqueId, data, endpoint) {
+      async signBlob(crypto6, emailOrUniqueId, data, endpoint) {
         const url = new URL(endpoint + `${emailOrUniqueId}:signBlob`);
         const res = await this.request({
           method: "POST",
           url: url.href,
           data: {
-            payload: crypto5.encodeBase64StringUtf8(data)
+            payload: crypto6.encodeBase64StringUtf8(data)
           },
           retry: true,
           retryConfig: {
@@ -85325,7 +85325,7 @@ var import_dotenv = __toESM(require_main(), 1);
 })();
 
 // server.ts
-var import_crypto3 = __toESM(require("crypto"), 1);
+var import_crypto4 = __toESM(require("crypto"), 1);
 var import_dgram = __toESM(require("dgram"), 1);
 var import_fs5 = __toESM(require("fs"), 1);
 var import_http = __toESM(require("http"), 1);
@@ -110363,9 +110363,8 @@ function findUserByIdentifier(companyId, identifier) {
   const needle = identifier.trim().toLowerCase();
   if (!needle) return null;
   const users = loadCompanyUsers(companyId);
-  return users.find(
-    (u) => u.nombre.toLowerCase() === needle || u.correo && u.correo.toLowerCase() === needle
-  ) ?? null;
+  const matches = (u) => u.nombre.toLowerCase() === needle || u.correo && u.correo.toLowerCase() === needle;
+  return users.find((u) => u.status !== "baja" && matches(u)) ?? users.find(matches) ?? null;
 }
 function saveUser(companyId, user) {
   const usersDir = getCompanyFile(companyId, "users");
@@ -111536,6 +111535,672 @@ function toPublicRelease(rec) {
     publishedAt: rec.publishedAt,
     downloadUrl: `/api/updates/download/${encodeURIComponent(rec.id)}`
   };
+}
+
+// server/cyber.ts
+var import_crypto3 = __toESM(require("crypto"), 1);
+var CYBER_CONFIG_FILE = "cyber/config.json";
+var CYBER_STATIONS_FILE = "cyber/stations.json";
+var CYBER_SESSIONS_FILE = "cyber/sessions.json";
+function defaultCyberConfig(fallbackServerUrl = "") {
+  return {
+    servidorNombre: "Servidor Principal Cyber",
+    servidorUrl: fallbackServerUrl,
+    tarifaHora: 15,
+    tarifaMinuto: 0.25,
+    cargoMinimo: 5,
+    minutosMinimos: 15,
+    redondeoMultiplo: 1,
+    mensajeBloqueo: "Equipo bloqueado. Solicita tiempo en mostrador para continuar.",
+    paquetes: [
+      { id: "pkg_15", nombre: "15 min", minutos: 15, precio: 5 },
+      { id: "pkg_30", nombre: "30 min", minutos: 30, precio: 8 },
+      { id: "pkg_60", nombre: "1 hora", minutos: 60, precio: 15 },
+      { id: "pkg_120", nombre: "2 horas", minutos: 120, precio: 28 },
+      { id: "pkg_180", nombre: "3 horas", minutos: 180, precio: 40 },
+      { id: "pkg_300", nombre: "5 horas", minutos: 300, precio: 65 }
+    ]
+  };
+}
+function loadCyberConfig(companyId, fallbackServerUrl = "") {
+  const base = defaultCyberConfig(fallbackServerUrl);
+  const raw = loadJson(getCompanyFile(companyId, CYBER_CONFIG_FILE), {});
+  return {
+    ...base,
+    ...raw,
+    paquetes: Array.isArray(raw.paquetes) && raw.paquetes.length > 0 ? raw.paquetes : base.paquetes
+  };
+}
+function saveCyberConfig(companyId, config) {
+  saveJson(getCompanyFile(companyId, CYBER_CONFIG_FILE), config);
+}
+function loadCyberStations(companyId) {
+  const list = loadJson(getCompanyFile(companyId, CYBER_STATIONS_FILE), []);
+  return Array.isArray(list) ? list : [];
+}
+function saveCyberStations(companyId, stations) {
+  saveJson(getCompanyFile(companyId, CYBER_STATIONS_FILE), stations);
+}
+function loadCyberSessions(companyId) {
+  const list = loadJson(getCompanyFile(companyId, CYBER_SESSIONS_FILE), []);
+  return Array.isArray(list) ? list : [];
+}
+function saveCyberSessions(companyId, sessions) {
+  const capped = sessions.slice(-2e3);
+  saveJson(getCompanyFile(companyId, CYBER_SESSIONS_FILE), capped);
+}
+function generateStationToken() {
+  return `cyb_${import_crypto3.default.randomBytes(16).toString("hex")}`;
+}
+function hashOfflineAdminCredential(password) {
+  const salt = import_crypto3.default.randomBytes(12).toString("hex");
+  const hash = import_crypto3.default.createHash("sha256").update(`${salt}:${password.trim()}`).digest("hex");
+  return { salt, hash };
+}
+function computeStationPrice(station, config, minutes) {
+  const safeMin = Math.max(0, minutes);
+  const rateHour = typeof station.tarifaHoraCustom === "number" && station.tarifaHoraCustom > 0 ? station.tarifaHoraCustom : config.tarifaHora || 15;
+  const rateMinute = typeof station.tarifaHoraCustom === "number" && station.tarifaHoraCustom > 0 ? station.tarifaHoraCustom / 60 : config.tarifaMinuto > 0 ? config.tarifaMinuto : rateHour / 60;
+  let raw = safeMin * rateMinute;
+  if (safeMin > 0 && raw < (config.cargoMinimo || 0)) {
+    raw = config.cargoMinimo || 0;
+  }
+  const step = Math.max(0.5, Number(config.redondeoMultiplo || 1));
+  if (step > 0 && raw > 0) {
+    raw = Math.ceil(raw / step) * step;
+  }
+  return Number(raw.toFixed(2));
+}
+function syncExpiredStations(stations, nowTs = Date.now()) {
+  let changed = false;
+  for (const s2 of stations) {
+    if (s2.estado === "en_uso" && s2.modo === "fijo" && s2.finTs && nowTs >= s2.finTs) {
+      s2.estado = "agotada";
+      changed = true;
+    }
+  }
+  return changed;
+}
+function getStationRemainingSeconds(station, nowTs = Date.now()) {
+  if (station.estado === "pausada") {
+    return Math.max(0, Math.round(station.segundosRestantesAlPausar || 0));
+  }
+  if (station.modo === "fijo" && station.finTs) {
+    return Math.max(0, Math.round((station.finTs - nowTs) / 1e3));
+  }
+  return 0;
+}
+function getStationElapsedSeconds(station, nowTs = Date.now()) {
+  if (!station.inicioTs) return 0;
+  const paused = Math.max(0, station.segundosPausados || 0);
+  if (station.estado === "pausada" && station.pausadoTs) {
+    return Math.max(0, Math.round((station.pausadoTs - station.inicioTs) / 1e3) - paused);
+  }
+  return Math.max(0, Math.round((nowTs - station.inicioTs) / 1e3) - paused);
+}
+function buildPublicCyberState(companyId, fallbackServerUrl = "") {
+  const cfg = loadCyberConfig(companyId, fallbackServerUrl);
+  const stations = loadCyberStations(companyId);
+  if (syncExpiredStations(stations)) {
+    saveCyberStations(companyId, stations);
+  }
+  const sessions = loadCyberSessions(companyId);
+  const { offlineAdmin, ...rest } = cfg;
+  return {
+    config: {
+      ...rest,
+      offlineAdminConfigured: Boolean(offlineAdmin?.hash && offlineAdmin?.salt),
+      offlineAdminUsuario: offlineAdmin?.usuario || "",
+      offlineAdminUpdatedAt: offlineAdmin?.updatedAt || ""
+    },
+    stations,
+    sessions,
+    serverTimeTs: Date.now()
+  };
+}
+function escapeHtmlAttr(value) {
+  return String(value || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}
+function escapePsSingle(value) {
+  return String(value || "").replace(/'/g, "''");
+}
+function generateWindowsBlockerBat(opts) {
+  const safeUrl = (opts.serverUrl || opts.config.servidorUrl || "http://127.0.0.1:3000").replace(
+    /\/+$/,
+    ""
+  );
+  const stationFile = opts.station.nombre.replace(/[^a-zA-Z0-9_-]/g, "_");
+  const psScript = buildWindowsPowerShellScript({
+    companyId: opts.companyId,
+    companyName: opts.companyName,
+    station: opts.station,
+    config: opts.config,
+    serverUrl: safeUrl
+  });
+  const psBase64 = Buffer.from(psScript, "utf8").toString("base64");
+  return [
+    "@echo off",
+    `title CISTek Cyber Bloqueador - ${stationFile}`,
+    "color 0B",
+    "echo ======================================================",
+    `echo   CISTek Cyber Bloqueador - ${opts.station.nombre}`,
+    `echo   Empresa: ${opts.companyName}`,
+    `echo   Servidor: ${safeUrl}`,
+    "echo ======================================================",
+    'set "DIR=%PROGRAMDATA%\\CISTekCyber"',
+    'if not exist "%DIR%" mkdir "%DIR%"',
+    `set "PSFILE=%DIR%\\bloqueador_${stationFile}.ps1"`,
+    `powershell -NoProfile -ExecutionPolicy Bypass -Command "[IO.File]::WriteAllBytes('%PSFILE%', [Convert]::FromBase64String('${psBase64}'))"`,
+    "echo Iniciando pantalla bloqueadora...",
+    'start "" powershell -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "%PSFILE%"',
+    "exit /b 0",
+    ""
+  ].join("\r\n");
+}
+function buildWindowsPowerShellScript(opts) {
+  const safeMsg = escapePsSingle(opts.config.mensajeBloqueo || "Equipo bloqueado.");
+  const safeName = escapePsSingle(opts.station.nombre);
+  const safeCompany = escapePsSingle(opts.companyName);
+  const safeUrl = escapePsSingle(opts.serverUrl);
+  const safeToken = escapePsSingle(opts.station.token);
+  const safeCompId = escapePsSingle(opts.companyId);
+  const safeAdminUser = escapePsSingle(opts.config.offlineAdmin?.usuario || "");
+  const safeAdminSalt = escapePsSingle(opts.config.offlineAdmin?.salt || "");
+  const safeAdminHash = escapePsSingle(opts.config.offlineAdmin?.hash || "");
+  return `
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
+Add-Type -AssemblyName System.Security
+
+$ServerUrl = '${safeUrl}'
+$CompanyId = '${safeCompId}'
+$StationToken = '${safeToken}'
+$StationName = '${safeName}'
+$CompanyName = '${safeCompany}'
+$DefaultMsg = '${safeMsg}'
+$CacheDir = Join-Path $env:PROGRAMDATA 'CISTekCyber'
+New-Item -ItemType Directory -Force -Path $CacheDir | Out-Null
+$StatePath = Join-Path $CacheDir ("state_" + ($StationName -replace '[^a-zA-Z0-9_-]','_') + ".json")
+
+$OfflineAdminUser = '${safeAdminUser}'
+$OfflineAdminSalt = '${safeAdminSalt}'
+$OfflineAdminHash = '${safeAdminHash}'
+
+$script:State = @{
+  estado = 'disponible'
+  modo = 'ninguno'
+  remainingSec = 0
+  cliente = ''
+  mensaje = $DefaultMsg
+  online = $false
+  lastSync = ''
+  offlineUser = $OfflineAdminUser
+  offlineSalt = $OfflineAdminSalt
+  offlineHash = $OfflineAdminHash
+  localUnlockUntil = 0
+  localFreeMode = $false
+}
+
+if (Test-Path $StatePath) {
+  try {
+    $saved = Get-Content $StatePath -Raw | ConvertFrom-Json
+    foreach ($p in $saved.PSObject.Properties) {
+      $script:State[$p.Name] = $p.Value
+    }
+  } catch {}
+}
+
+function Save-Cache {
+  try {
+    $script:State | ConvertTo-Json -Depth 4 | Set-Content -Path $StatePath -Encoding UTF8
+  } catch {}
+}
+
+function Test-Sha256($Salt, $Pass, $ExpectedHash) {
+  if ([string]::IsNullOrWhiteSpace($ExpectedHash)) { return $false }
+  $bytes = [Text.Encoding]::UTF8.GetBytes("$Salt:$($Pass.Trim())")
+  $sha = [Security.Cryptography.SHA256]::Create()
+  $hex = ($sha.ComputeHash($bytes) | ForEach-Object { $_.ToString('x2') }) -join ''
+  return ($hex -eq $ExpectedHash.ToLower())
+}
+
+function Sync-Server {
+  try {
+    $body = @{
+      companyId = $CompanyId
+      token = $StationToken
+      agentVersion = 'win-ps-3.14.0'
+    } | ConvertTo-Json
+    $resp = Invoke-RestMethod -Uri "$ServerUrl/api/cyber/agent/heartbeat" -Method Post -Body $body -ContentType 'application/json' -TimeoutSec 5
+    $script:State.online = $true
+    $script:State.lastSync = (Get-Date -Format 'HH:mm:ss')
+    $script:State.estado = $resp.estado
+    $script:State.modo = $resp.modo
+    $script:State.remainingSec = [int]$resp.remainingSec
+    $script:State.cliente = [string]$resp.cliente
+    if ($resp.mensajeBloqueo) { $script:State.mensaje = [string]$resp.mensajeBloqueo }
+    if ($resp.offlineAdminHash) {
+      $script:State.offlineUser = [string]$resp.offlineAdminUsuario
+      $script:State.offlineSalt = [string]$resp.offlineAdminSalt
+      $script:State.offlineHash = [string]$resp.offlineAdminHash
+    }
+    if ($resp.estado -eq 'en_uso' -or $resp.estado -eq 'libre' -or $resp.estado -eq 'admin_libre') {
+      $script:State.localFreeMode = $false
+      $script:State.localUnlockUntil = 0
+    }
+    Save-Cache
+  } catch {
+    $script:State.online = $false
+  }
+}
+
+$Form = New-Object System.Windows.Forms.Form
+$Form.Text = "CISTek Cyber - $StationName"
+$Form.FormBorderStyle = 'None'
+$Form.WindowState = 'Maximized'
+$Form.TopMost = $true
+$Form.BackColor = [System.Drawing.Color]::FromArgb(10, 15, 28)
+$Form.ForeColor = [System.Drawing.Color]::White
+$Form.KeyPreview = $true
+$Form.Add_FormClosing({
+  param($s, $e)
+  if ($script:AllowClose -ne $true) { $e.Cancel = $true }
+})
+
+$Title = New-Object System.Windows.Forms.Label
+$Title.Text = "$CompanyName  \u2014  $StationName"
+$Title.Font = New-Object System.Drawing.Font('Segoe UI', 28, [System.Drawing.FontStyle]::Bold)
+$Title.ForeColor = [System.Drawing.Color]::FromArgb(96, 165, 250)
+$Title.AutoSize = $true
+$Title.Location = New-Object System.Drawing.Point(80, 90)
+$Form.Controls.Add($Title)
+
+$MsgLabel = New-Object System.Windows.Forms.Label
+$MsgLabel.Text = $DefaultMsg
+$MsgLabel.Font = New-Object System.Drawing.Font('Segoe UI', 16)
+$MsgLabel.Size = New-Object System.Drawing.Size(900, 70)
+$MsgLabel.Location = New-Object System.Drawing.Point(80, 160)
+$Form.Controls.Add($MsgLabel)
+
+$NetLabel = New-Object System.Windows.Forms.Label
+$NetLabel.Text = "Conectando con servidor: $ServerUrl"
+$NetLabel.Font = New-Object System.Drawing.Font('Consolas', 11)
+$NetLabel.ForeColor = [System.Drawing.Color]::FromArgb(148, 163, 184)
+$NetLabel.AutoSize = $true
+$NetLabel.Location = New-Object System.Drawing.Point(80, 235)
+$Form.Controls.Add($NetLabel)
+
+$Panel = New-Object System.Windows.Forms.Panel
+$Panel.Size = New-Object System.Drawing.Size(420, 270)
+$Panel.Location = New-Object System.Drawing.Point(80, 290)
+$Panel.BackColor = [System.Drawing.Color]::FromArgb(15, 23, 42)
+$Form.Controls.Add($Panel)
+
+$LblAdmin = New-Object System.Windows.Forms.Label
+$LblAdmin.Text = "Desbloqueo Administrador (Online / Offline)"
+$LblAdmin.Font = New-Object System.Drawing.Font('Segoe UI', 11, [System.Drawing.FontStyle]::Bold)
+$LblAdmin.ForeColor = [System.Drawing.Color]::FromArgb(251, 191, 36)
+$LblAdmin.AutoSize = $true
+$LblAdmin.Location = New-Object System.Drawing.Point(20, 16)
+$Panel.Controls.Add($LblAdmin)
+
+$TxtUser = New-Object System.Windows.Forms.TextBox
+$TxtUser.Location = New-Object System.Drawing.Point(20, 50)
+$TxtUser.Size = New-Object System.Drawing.Size(380, 28)
+$TxtUser.Text = $OfflineAdminUser
+$Panel.Controls.Add($TxtUser)
+
+$TxtPass = New-Object System.Windows.Forms.TextBox
+$TxtPass.Location = New-Object System.Drawing.Point(20, 90)
+$TxtPass.Size = New-Object System.Drawing.Size(380, 28)
+$TxtPass.UseSystemPasswordChar = $true
+$Panel.Controls.Add($TxtPass)
+
+$NumMin = New-Object System.Windows.Forms.NumericUpDown
+$NumMin.Location = New-Object System.Drawing.Point(20, 130)
+$NumMin.Size = New-Object System.Drawing.Size(120, 28)
+$NumMin.Minimum = 5
+$NumMin.Maximum = 720
+$NumMin.Value = 60
+$Panel.Controls.Add($NumMin)
+
+$LblMin = New-Object System.Windows.Forms.Label
+$LblMin.Text = "minutos manuales (0 = uso libre con bot\xF3n)"
+$LblMin.ForeColor = [System.Drawing.Color]::FromArgb(203, 213, 225)
+$LblMin.AutoSize = $true
+$LblMin.Location = New-Object System.Drawing.Point(150, 134)
+$Panel.Controls.Add($LblMin)
+
+$StatusAdmin = New-Object System.Windows.Forms.Label
+$StatusAdmin.Text = ""
+$StatusAdmin.ForeColor = [System.Drawing.Color]::FromArgb(248, 113, 113)
+$StatusAdmin.Size = New-Object System.Drawing.Size(380, 32)
+$StatusAdmin.Location = New-Object System.Drawing.Point(20, 225)
+$Panel.Controls.Add($StatusAdmin)
+
+function Invoke-Unlock($Mode, $Minutes) {
+  $u = $TxtUser.Text.Trim()
+  $p = $TxtPass.Text.Trim()
+  if (-not $u -or -not $p) {
+    $StatusAdmin.Text = "Ingresa usuario y contrase\xF1a de admin."
+    return
+  }
+  $ok = $false
+  try {
+    $body = @{
+      companyId = $CompanyId
+      token = $StationToken
+      adminIdentifier = $u
+      adminPassword = $p
+      mode = $Mode
+      minutes = $Minutes
+    } | ConvertTo-Json
+    $res = Invoke-RestMethod -Uri "$ServerUrl/api/cyber/agent/unlock" -Method Post -Body $body -ContentType 'application/json' -TimeoutSec 5
+    if ($res.ok) { $ok = $true }
+  } catch {
+    # Fallback offline verification using last synced SHA-256 hash
+    $userMatches = (-not $script:State.offlineUser) -or ($u.ToLower() -eq $script:State.offlineUser.ToLower())
+    if ($userMatches -and (Test-Sha256 $script:State.offlineSalt $p $script:State.offlineHash)) {
+      $ok = $true
+    }
+  }
+  if (-not $ok) {
+    $StatusAdmin.Text = "Credenciales de administrador inv\xE1lidas."
+    return
+  }
+  $TxtPass.Text = ""
+  $StatusAdmin.Text = ""
+  if ($Mode -eq 'libre') {
+    $script:State.localFreeMode = $true
+    $script:State.estado = 'admin_libre'
+  } else {
+    $script:State.localFreeMode = $false
+    $script:State.remainingSec = ([int]$Minutes) * 60
+    $script:State.localUnlockUntil = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() + ([int]$Minutes * 60)
+    $script:State.estado = 'en_uso'
+    $script:State.modo = 'fijo'
+  }
+  Save-Cache
+  $Form.Hide()
+}
+
+$BtnTime = New-Object System.Windows.Forms.Button
+$BtnTime.Text = "Desbloquear con Tiempo"
+$BtnTime.Location = New-Object System.Drawing.Point(20, 172)
+$BtnTime.Size = New-Object System.Drawing.Size(185, 40)
+$BtnTime.BackColor = [System.Drawing.Color]::FromArgb(37, 99, 235)
+$BtnTime.ForeColor = [System.Drawing.Color]::White
+$BtnTime.FlatStyle = 'Flat'
+$BtnTime.Add_Click({ Invoke-Unlock 'fijo' ([int]$NumMin.Value) })
+$Panel.Controls.Add($BtnTime)
+
+$BtnFree = New-Object System.Windows.Forms.Button
+$BtnFree.Text = "Abrir Sin Tiempo (Libre)"
+$BtnFree.Location = New-Object System.Drawing.Point(215, 172)
+$BtnFree.Size = New-Object System.Drawing.Size(185, 40)
+$BtnFree.BackColor = [System.Drawing.Color]::FromArgb(16, 185, 129)
+$BtnFree.ForeColor = [System.Drawing.Color]::White
+$BtnFree.FlatStyle = 'Flat'
+$BtnFree.Add_Click({ Invoke-Unlock 'libre' 0 })
+$Panel.Controls.Add($BtnFree)
+
+# Floating small countdown widget when unlocked
+$Hud = New-Object System.Windows.Forms.Form
+$Hud.Size = New-Object System.Drawing.Size(210, 68)
+$Hud.StartPosition = 'Manual'
+$screen = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+$Hud.Location = New-Object System.Drawing.Point(($screen.Right - 225), 18)
+$Hud.FormBorderStyle = 'None'
+$Hud.TopMost = $true
+$Hud.BackColor = [System.Drawing.Color]::FromArgb(15, 23, 42)
+$Hud.ForeColor = [System.Drawing.Color]::White
+$Hud.Opacity = 0.92
+$HudTime = New-Object System.Windows.Forms.Label
+$HudTime.Text = "00:00:00"
+$HudTime.Font = New-Object System.Drawing.Font('Consolas', 20, [System.Drawing.FontStyle]::Bold)
+$HudTime.ForeColor = [System.Drawing.Color]::FromArgb(52, 211, 153)
+$HudTime.AutoSize = $true
+$HudTime.Location = New-Object System.Drawing.Point(14, 12)
+$Hud.Controls.Add($HudTime)
+$HudSub = New-Object System.Windows.Forms.Label
+$HudSub.Text = "$StationName"
+$HudSub.Font = New-Object System.Drawing.Font('Segoe UI', 8)
+$HudSub.ForeColor = [System.Drawing.Color]::FromArgb(148, 163, 184)
+$HudSub.AutoSize = $true
+$HudSub.Location = New-Object System.Drawing.Point(16, 46)
+$Hud.Controls.Add($HudSub)
+
+$TickCount = 0
+$Timer = New-Object System.Windows.Forms.Timer
+$Timer.Interval = 1000
+$Timer.Add_Tick({
+  $TickCount++
+  if ($TickCount % 8 -eq 0) { Sync-Server }
+  $nowSec = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+  $isUnlocked = $false
+  if ($script:State.localFreeMode -or $script:State.estado -eq 'libre' -or $script:State.estado -eq 'admin_libre') {
+    $isUnlocked = $true
+    $HudTime.Text = "LIBRE"
+    $HudTime.ForeColor = [System.Drawing.Color]::FromArgb(96, 165, 250)
+  } elseif ($script:State.localUnlockUntil -gt $nowSec) {
+    $isUnlocked = $true
+    $rem = [int]($script:State.localUnlockUntil - $nowSec)
+    $HudTime.Text = [TimeSpan]::FromSeconds($rem).ToString('hh\\:mm\\:ss')
+    $HudTime.ForeColor = if ($rem -lt 300) { [System.Drawing.Color]::FromArgb(248, 113, 113) } else { [System.Drawing.Color]::FromArgb(52, 211, 153) }
+  } elseif ($script:State.estado -eq 'en_uso' -and $script:State.remainingSec -gt 0) {
+    $script:State.remainingSec = [int]$script:State.remainingSec - 1
+    $isUnlocked = $true
+    $rem = [int]$script:State.remainingSec
+    $HudTime.Text = [TimeSpan]::FromSeconds($rem).ToString('hh\\:mm\\:ss')
+    $HudTime.ForeColor = if ($rem -lt 300) { [System.Drawing.Color]::FromArgb(248, 113, 113) } else { [System.Drawing.Color]::FromArgb(52, 211, 153) }
+    if ($script:State.remainingSec -le 0) { $script:State.estado = 'agotada'; Save-Cache }
+  }
+
+  $MsgLabel.Text = [string]$script:State.mensaje
+  $connText = if ($script:State.online) { "EN L\xCDNEA \xB7 \xDAltima sync: $($script:State.lastSync)" } else { "SIN INTERNET \xB7 Usando \xFAltima carga guardada" }
+  $NetLabel.Text = "$connText \xB7 Servidor: $ServerUrl"
+
+  if ($isUnlocked) {
+    if ($Form.Visible) { $Form.Hide() }
+    if (-not $Hud.Visible) { $Hud.Show() }
+  } else {
+    if ($Hud.Visible) { $Hud.Hide() }
+    if (-not $Form.Visible) { $Form.Show(); $Form.BringToFront() }
+  }
+})
+
+Sync-Server
+$Timer.Start()
+[System.Windows.Forms.Application]::Run($Form)
+`.trimStart();
+}
+function generateStandaloneHtmlBlocker(opts) {
+  const safeUrl = (opts.serverUrl || opts.config.servidorUrl || "http://127.0.0.1:3000").replace(
+    /\/+$/,
+    ""
+  );
+  const bootstrapJson = JSON.stringify({
+    companyId: opts.companyId,
+    companyName: opts.companyName,
+    stationId: opts.station.id,
+    stationName: opts.station.nombre,
+    stationToken: opts.station.token,
+    serverUrl: safeUrl,
+    mensajeBloqueo: opts.config.mensajeBloqueo,
+    offlineAdminUsuario: opts.config.offlineAdmin?.usuario || "",
+    offlineAdminSalt: opts.config.offlineAdmin?.salt || "",
+    offlineAdminHash: opts.config.offlineAdmin?.hash || ""
+  }).replace(/</g, "\\u003c");
+  return `<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CISTek Cyber Bloqueador \u2014 ${escapeHtmlAttr(opts.station.nombre)}</title>
+  <style>
+    *{box-sizing:border-box;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+    body{margin:0;min-height:100vh;background:#0a0f1c;color:#f8fafc;display:flex;align-items:center;justify-content:center;padding:24px}
+    .card{width:100%;max-width:520px;background:#111827;border:1px solid #1f2937;border-radius:20px;padding:28px;box-shadow:0 24px 60px rgba(0,0,0,.45)}
+    .badge{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:8px;font-size:12px;font-weight:700;margin-bottom:12px}
+    .online{background:rgba(16,185,129,.15);color:#34d399;border:1px solid rgba(16,185,129,.35)}
+    .offline{background:rgba(245,158,11,.15);color:#fbbf24;border:1px solid rgba(245,158,11,.35)}
+    h1{margin:0 0 6px;font-size:26px;color:#60a5fa}
+    .sub{margin:0 0 18px;font-size:14px;color:#94a3b8}
+    .timer{font-family:ui-monospace,Consolas,monospace;font-size:52px;font-weight:800;letter-spacing:2px;text-align:center;padding:20px;border-radius:16px;background:#0b1220;border:1px solid #1e293b;margin-bottom:16px}
+    .locked{color:#f87171}.active{color:#34d399}.free{color:#60a5fa}.warn{color:#fbbf24}
+    .panel{background:#0f172a;border:1px solid #1e293b;border-radius:14px;padding:16px;margin-top:16px}
+    .panel h3{margin:0 0 10px;font-size:13px;color:#fbbf24;text-transform:uppercase;letter-spacing:.5px}
+    input,button{width:100%;min-height:42px;border-radius:10px;font-size:14px;padding:0 12px}
+    input{background:#020617;border:1px solid #334155;color:#f8fafc;margin-bottom:8px}
+    .row{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+    button{border:none;font-weight:700;cursor:pointer;color:#fff}
+    .btn-blue{background:#2563eb}.btn-green{background:#059669}.btn-slate{background:#334155;margin-top:8px}
+    .err{color:#f87171;font-size:12px;margin-top:8px;min-height:16px}
+    .meta{font-size:11px;color:#64748b;margin-top:14px;text-align:center}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div id="netBadge" class="badge offline">Sincronizando...</div>
+    <h1 id="stationTitle">${escapeHtmlAttr(opts.station.nombre)}</h1>
+    <p id="msgText" class="sub">${escapeHtmlAttr(opts.config.mensajeBloqueo)}</p>
+    <div id="timerBox" class="timer locked">BLOQUEADA</div>
+    <button id="fsBtn" class="btn-slate" type="button">Pantalla Completa (Kiosco)</button>
+    <div class="panel">
+      <h3>Desbloqueo Admin (Online / Offline)</h3>
+      <input id="admUser" type="text" placeholder="Usuario o correo admin" />
+      <input id="admPass" type="password" placeholder="Contrase\xF1a admin" />
+      <input id="admMin" type="number" min="5" max="720" value="60" placeholder="Minutos manuales" />
+      <div class="row">
+        <button id="btnUnlockTime" class="btn-blue" type="button">Dar Tiempo Manual</button>
+        <button id="btnUnlockFree" class="btn-green" type="button">Abrir Sin Tiempo</button>
+      </div>
+      <div id="errBox" class="err"></div>
+    </div>
+    <div id="metaBox" class="meta"></div>
+  </div>
+  <script>
+    const BOOT = ${bootstrapJson};
+    const KEY = 'cistek_cyber_cache_' + BOOT.stationToken;
+    let state = Object.assign({
+      estado: 'disponible',
+      modo: 'ninguno',
+      remainingSec: 0,
+      cliente: '',
+      mensaje: BOOT.mensajeBloqueo,
+      online: false,
+      lastSync: '',
+      offlineAdminUsuario: BOOT.offlineAdminUsuario,
+      offlineAdminSalt: BOOT.offlineAdminSalt,
+      offlineAdminHash: BOOT.offlineAdminHash,
+      localFreeMode: false,
+      localUnlockUntil: 0
+    }, JSON.parse(localStorage.getItem(KEY) || '{}'));
+    document.getElementById('admUser').value = state.offlineAdminUsuario || '';
+    function save(){ localStorage.setItem(KEY, JSON.stringify(state)); }
+    function fmt(sec){
+      const s = Math.max(0, Math.floor(sec));
+      const h = Math.floor(s/3600), m = Math.floor((s%3600)/60), r = s%60;
+      return [h,m,r].map(v => String(v).padStart(2,'0')).join(':');
+    }
+    async function sha256Hex(str){
+      const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(str));
+      return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2,'0')).join('');
+    }
+    async function heartbeat(){
+      try {
+        const res = await fetch(BOOT.serverUrl + '/api/cyber/agent/heartbeat', {
+          method:'POST', headers:{'Content-Type':'application/json'},
+          body: JSON.stringify({ companyId: BOOT.companyId, token: BOOT.stationToken, agentVersion: 'html-offline-3.14.0' })
+        });
+        if (!res.ok) throw new Error('HTTP');
+        const data = await res.json();
+        state.online = true;
+        state.lastSync = new Date().toLocaleTimeString('es-MX');
+        state.estado = data.estado;
+        state.modo = data.modo;
+        state.remainingSec = Number(data.remainingSec || 0);
+        state.cliente = data.cliente || '';
+        if (data.mensajeBloqueo) state.mensaje = data.mensajeBloqueo;
+        if (data.offlineAdminHash) {
+          state.offlineAdminUsuario = data.offlineAdminUsuario || '';
+          state.offlineAdminSalt = data.offlineAdminSalt || '';
+          state.offlineAdminHash = data.offlineAdminHash || '';
+        }
+        if (['en_uso','libre','admin_libre'].includes(data.estado)) {
+          state.localFreeMode = false; state.localUnlockUntil = 0;
+        }
+        save();
+      } catch {
+        state.online = false;
+      }
+      render();
+    }
+    function render(){
+      const badge = document.getElementById('netBadge');
+      badge.className = 'badge ' + (state.online ? 'online' : 'offline');
+      badge.textContent = state.online ? 'EN L\xCDNEA \xB7 Sync ' + state.lastSync : 'SIN INTERNET \xB7 \xDAltima carga guardada';
+      document.getElementById('msgText').textContent = state.mensaje || BOOT.mensajeBloqueo;
+      const box = document.getElementById('timerBox');
+      const nowSec = Math.floor(Date.now()/1000);
+      if (state.localFreeMode || state.estado === 'libre' || state.estado === 'admin_libre') {
+        box.className = 'timer free'; box.textContent = 'USO LIBRE';
+      } else if (state.localUnlockUntil > nowSec) {
+        const rem = state.localUnlockUntil - nowSec;
+        box.className = 'timer ' + (rem < 300 ? 'warn' : 'active'); box.textContent = fmt(rem);
+      } else if (state.estado === 'en_uso' && state.remainingSec > 0) {
+        box.className = 'timer ' + (state.remainingSec < 300 ? 'warn' : 'active'); box.textContent = fmt(state.remainingSec);
+      } else {
+        box.className = 'timer locked'; box.textContent = 'BLOQUEADA';
+      }
+      document.getElementById('metaBox').textContent = BOOT.companyName + ' \xB7 Servidor: ' + BOOT.serverUrl;
+    }
+    async function unlock(mode){
+      const u = document.getElementById('admUser').value.trim();
+      const p = document.getElementById('admPass').value.trim();
+      const mins = Math.max(5, Number(document.getElementById('admMin').value || 60));
+      const err = document.getElementById('errBox');
+      err.textContent = '';
+      if (!u || !p) { err.textContent = 'Ingresa usuario y contrase\xF1a de admin.'; return; }
+      let ok = false;
+      try {
+        const res = await fetch(BOOT.serverUrl + '/api/cyber/agent/unlock', {
+          method:'POST', headers:{'Content-Type':'application/json'},
+          body: JSON.stringify({ companyId: BOOT.companyId, token: BOOT.stationToken, adminIdentifier: u, adminPassword: p, mode, minutes: mode === 'libre' ? 0 : mins })
+        });
+        if (res.ok) ok = true;
+      } catch {
+        const userOk = !state.offlineAdminUsuario || u.toLowerCase() === state.offlineAdminUsuario.toLowerCase();
+        if (userOk && state.offlineAdminHash && state.offlineAdminSalt) {
+          const hex = await sha256Hex(state.offlineAdminSalt + ':' + p);
+          if (hex === state.offlineAdminHash.toLowerCase()) ok = true;
+        }
+      }
+      if (!ok) { err.textContent = 'Credenciales inv\xE1lidas (o sin respaldo admin offline configurado).'; return; }
+      document.getElementById('admPass').value = '';
+      if (mode === 'libre') { state.localFreeMode = true; state.estado = 'admin_libre'; }
+      else { state.localFreeMode = false; state.localUnlockUntil = Math.floor(Date.now()/1000) + mins*60; state.remainingSec = mins*60; state.estado = 'en_uso'; state.modo = 'fijo'; }
+      save(); render();
+    }
+    document.getElementById('btnUnlockTime').addEventListener('click', () => unlock('fijo'));
+    document.getElementById('btnUnlockFree').addEventListener('click', () => unlock('libre'));
+    document.getElementById('fsBtn').addEventListener('click', () => {
+      if (!document.fullscreenElement) document.documentElement.requestFullscreen?.().catch(()=>{});
+      else document.exitFullscreen?.().catch(()=>{});
+    });
+    setInterval(() => {
+      if (state.estado === 'en_uso' && state.remainingSec > 0) {
+        state.remainingSec--;
+        if (state.remainingSec <= 0) state.estado = 'agotada';
+        save();
+      }
+      render();
+    }, 1000);
+    setInterval(heartbeat, 8000);
+    heartbeat();
+  </script>
+</body>
+</html>`;
 }
 
 // server/productAiImporter.ts
@@ -112759,7 +113424,7 @@ function canUserViewSessionAudit(user, roleFallback) {
 function appendSessionLog(companyId, entry) {
   const now = /* @__PURE__ */ new Date();
   const rec = {
-    id: `ses_${Date.now()}_${import_crypto3.default.randomBytes(3).toString("hex")}`,
+    id: `ses_${Date.now()}_${import_crypto4.default.randomBytes(3).toString("hex")}`,
     usuario: entry.usuario,
     role: entry.role,
     tipo: entry.tipo,
@@ -113980,7 +114645,7 @@ app.post("/api/auth/user-login", (req, res) => {
   });
 });
 app.post("/api/auth/direct-email-login", (req, res) => {
-  const { correo, password } = req.body || {};
+  const { correo, password, companyId: preferredCompanyId, requireUserSelect } = req.body || {};
   if (typeof correo !== "string" || typeof password !== "string") {
     res.status(400).json({ error: "Ingresa tu correo o usuario y contrase\xF1a." });
     return;
@@ -113991,6 +114656,8 @@ app.post("/api/auth/direct-email-login", (req, res) => {
     res.status(400).json({ error: "Ingresa tu correo o usuario y contrase\xF1a." });
     return;
   }
+  const cleanPreferredCompanyId = typeof preferredCompanyId === "string" ? sanitizeIdentifier(preferredCompanyId) : "";
+  const mustPromptUser = requireUserSelect === true;
   const masterUsersPre = loadCompanyUsers("master");
   const creatorByName = masterUsersPre.find(
     (u) => u.role === "creador" && u.nombre?.trim().toLowerCase() === cleanIdentifier
@@ -114071,60 +114738,131 @@ app.post("/api/auth/direct-email-login", (req, res) => {
   }
   const companies = loadCompanies();
   const today = formatDate10(/* @__PURE__ */ new Date());
-  for (const comp of companies) {
-    const users = loadCompanyUsers(comp.id);
-    const matchedUser = users.find(
-      (u) => u.status !== "baja" && (Boolean(u.correo?.trim()) && u.correo.trim().toLowerCase() === cleanIdentifier || u.nombre?.trim().toLowerCase() === cleanIdentifier) && verifyPassword(cleanPass, u.passwordHash)
+  const tryReturnCompanyMode = (compMatch2) => {
+    if (compMatch2.status === "inactivo") {
+      res.status(403).json({ error: "Tu empresa est\xE1 suspendida o pendiente de aprobaci\xF3n." });
+      return true;
+    }
+    if (compMatch2.id !== "master" && compMatch2.vencimiento && compMatch2.vencimiento < today) {
+      res.status(403).json({
+        error: "Prueba terminada o Licencia Expirada",
+        expired: true,
+        correo: compMatch2.correo
+      });
+      return true;
+    }
+    const companyToken = signToken({
+      type: "company",
+      companyId: compMatch2.id,
+      email: compMatch2.correo
+    });
+    const sysCfg = loadJson(getCompanyFile(compMatch2.id, "config/sistema.json"), {});
+    const users = loadCompanyUsers(compMatch2.id);
+    res.json({
+      mode: "company",
+      companyToken,
+      needsFirstAdmin: users.length === 0,
+      company: {
+        id: compMatch2.id,
+        nombre: compMatch2.nombre,
+        correo: compMatch2.correo,
+        rfc: compMatch2.rfc,
+        fiscal: compMatch2.fiscal,
+        vencimiento: compMatch2.vencimiento,
+        status: compMatch2.status,
+        plan: compMatch2.plan || "Corporativo",
+        renta: compMatch2.renta,
+        modulos: compMatch2.modulos,
+        sys: sysCfg
+      }
+    });
+    return true;
+  };
+  if (mustPromptUser && cleanIdentifier.includes("@")) {
+    const compMatchFirst = companies.find(
+      (c) => c.correo.trim().toLowerCase() === cleanIdentifier && verifyPassword(cleanPass, c.passwordHash)
     );
-    if (matchedUser) {
-      if (comp.status === "inactivo") {
-        res.status(403).json({ error: "Tu empresa est\xE1 suspendida o inactiva." });
-        return;
+    if (compMatchFirst) {
+      tryReturnCompanyMode(compMatchFirst);
+      return;
+    }
+  }
+  const orderedCompanies = cleanPreferredCompanyId ? [
+    ...companies.filter((c) => c.id === cleanPreferredCompanyId),
+    ...companies.filter((c) => c.id !== cleanPreferredCompanyId)
+  ] : companies;
+  const isEmailInput = cleanIdentifier.includes("@");
+  const emailMatches = [];
+  const nameMatches = [];
+  for (const comp of orderedCompanies) {
+    const users = loadCompanyUsers(comp.id);
+    for (const u of users) {
+      if (u.status === "baja") continue;
+      if (!verifyPassword(cleanPass, u.passwordHash)) continue;
+      if (isEmailInput && u.correo?.trim().toLowerCase() === cleanIdentifier) {
+        emailMatches.push({ comp, user: u });
+      } else if (!isEmailInput && u.nombre?.trim().toLowerCase() === cleanIdentifier) {
+        nameMatches.push({ comp, user: u });
       }
-      if (comp.id !== "master" && comp.vencimiento && comp.vencimiento < today) {
-        res.status(403).json({
-          error: "Prueba terminada o Licencia Expirada",
-          expired: true,
-          correo: comp.correo
-        });
-        return;
-      }
-      const userToken = signToken({
-        type: "user",
-        companyId: comp.id,
-        userId: matchedUser.id,
-        username: matchedUser.nombre,
-        email: matchedUser.correo,
-        role: matchedUser.role
-      });
-      appendSessionLog(comp.id, {
-        usuario: matchedUser.nombre,
-        role: matchedUser.role,
-        tipo: "inicio_sesion",
-        metodo_o_motivo: "Correo directo",
-        ip: getClientIp(req)
-      });
-      const sysCfg = loadJson(getCompanyFile(comp.id, "config/sistema.json"), {});
-      res.json({
-        mode: "user",
-        token: userToken,
-        company: {
-          id: comp.id,
-          nombre: comp.nombre,
-          correo: comp.correo,
-          rfc: comp.rfc,
-          fiscal: comp.fiscal,
-          vencimiento: comp.vencimiento,
-          status: comp.status,
-          plan: comp.plan || "Corporativo",
-          renta: comp.renta,
-          modulos: comp.modulos,
-          sys: sysCfg
-        },
-        user: sanitizeUserPublic(matchedUser)
+    }
+  }
+  const scopedNameMatches = cleanPreferredCompanyId ? nameMatches.filter((m2) => m2.comp.id === cleanPreferredCompanyId) : nameMatches;
+  if (!isEmailInput && scopedNameMatches.length > 1) {
+    res.status(409).json({
+      error: "Hay m\xE1s de una empresa con ese mismo nombre de usuario. Ingresa primero tu empresa o inicia sesi\xF3n con tu correo Gmail asignado."
+    });
+    return;
+  }
+  const chosen = emailMatches[0] || scopedNameMatches[0] || (cleanPreferredCompanyId ? void 0 : nameMatches[0]);
+  if (chosen) {
+    const { comp, user: matchedUser } = chosen;
+    if (comp.status === "inactivo") {
+      res.status(403).json({ error: "Tu empresa est\xE1 suspendida o inactiva." });
+      return;
+    }
+    if (comp.id !== "master" && comp.vencimiento && comp.vencimiento < today) {
+      res.status(403).json({
+        error: "Prueba terminada o Licencia Expirada",
+        expired: true,
+        correo: comp.correo
       });
       return;
     }
+    const userToken = signToken({
+      type: "user",
+      companyId: comp.id,
+      userId: matchedUser.id,
+      username: matchedUser.nombre,
+      email: matchedUser.correo,
+      role: matchedUser.role
+    });
+    appendSessionLog(comp.id, {
+      usuario: matchedUser.nombre,
+      role: matchedUser.role,
+      tipo: "inicio_sesion",
+      metodo_o_motivo: "Correo directo",
+      ip: getClientIp(req)
+    });
+    const sysCfg = loadJson(getCompanyFile(comp.id, "config/sistema.json"), {});
+    res.json({
+      mode: "user",
+      token: userToken,
+      company: {
+        id: comp.id,
+        nombre: comp.nombre,
+        correo: comp.correo,
+        rfc: comp.rfc,
+        fiscal: comp.fiscal,
+        vencimiento: comp.vencimiento,
+        status: comp.status,
+        plan: comp.plan || "Corporativo",
+        renta: comp.renta,
+        modulos: comp.modulos,
+        sys: sysCfg
+      },
+      user: sanitizeUserPublic(matchedUser)
+    });
+    return;
   }
   const compMatch = companies.find(
     (c) => c.correo.trim().toLowerCase() === cleanIdentifier && verifyPassword(cleanPass, c.passwordHash)
@@ -114285,7 +115023,8 @@ app.post("/api/auth/google-login", async (req, res) => {
       return;
     }
     const googleEmail = profile.email;
-    const { companyId: preferredCompanyId, companyName } = req.body || {};
+    const { companyId: preferredCompanyId, companyName, requireUserSelect } = req.body || {};
+    const mustPromptUser = requireUserSelect === true;
     if (isCreatorEmail(googleEmail)) {
       const masterComp = ensureMasterCompanyRecord(defaultCreatorEmail);
       const masterUsers = loadCompanyUsers("master");
@@ -114378,6 +115117,47 @@ app.post("/api/auth/google-login", async (req, res) => {
           });
           return;
         }
+      }
+    }
+    if (mustPromptUser) {
+      const compMatchFirst = companies.find((c) => c.correo.trim().toLowerCase() === googleEmail);
+      if (compMatchFirst) {
+        if (compMatchFirst.status === "inactivo") {
+          res.status(403).json({ error: "Tu empresa est\xE1 suspendida o pendiente de aprobaci\xF3n." });
+          return;
+        }
+        if (compMatchFirst.vencimiento && compMatchFirst.vencimiento < today) {
+          res.status(403).json({
+            error: "Prueba terminada o Licencia Expirada",
+            expired: true,
+            correo: compMatchFirst.correo
+          });
+          return;
+        }
+        const companyToken = signToken({
+          type: "company",
+          companyId: compMatchFirst.id,
+          email: compMatchFirst.correo
+        });
+        const sysCfg = loadJson(getCompanyFile(compMatchFirst.id, "config/sistema.json"), {});
+        const compUsers = loadCompanyUsers(compMatchFirst.id);
+        res.json({
+          mode: "company",
+          isNewCompany: false,
+          companyToken,
+          needsFirstAdmin: compUsers.length === 0,
+          company: {
+            id: compMatchFirst.id,
+            nombre: compMatchFirst.nombre,
+            correo: compMatchFirst.correo,
+            vencimiento: compMatchFirst.vencimiento,
+            status: compMatchFirst.status,
+            plan: compMatchFirst.plan || "Corporativo",
+            modulos: compMatchFirst.modulos,
+            sys: sysCfg
+          }
+        });
+        return;
       }
     }
     for (const comp of companies) {
@@ -114531,7 +115311,7 @@ app.post("/api/auth/google-complete-setup", (req, res) => {
     rfc: cleanFiscal?.rfc || "Pendiente",
     fiscal: cleanFiscal,
     correo: googleEmail,
-    passwordHash: hashPassword(import_crypto3.default.randomBytes(24).toString("hex")),
+    passwordHash: hashPassword(import_crypto4.default.randomBytes(24).toString("hex")),
     almacenaje: 0,
     vencimiento: trialEndStr,
     status: "activo",
@@ -114980,7 +115760,7 @@ app.post("/api/notes", requireUserAuth, (req, res) => {
     return;
   }
   user.notas.push({
-    id: `${Date.now()}_${import_crypto3.default.randomBytes(2).toString("hex")}`,
+    id: `${Date.now()}_${import_crypto4.default.randomBytes(2).toString("hex")}`,
     clientTxId: clientTxId?.trim() || void 0,
     asunto: asunto.trim(),
     info: info.trim(),
@@ -115286,6 +116066,9 @@ var BACKUP_SECTION_FILES = /* @__PURE__ */ new Set([
   "config/menu_dia.json",
   "config/proveedores.json",
   "config/sistema.json",
+  CYBER_CONFIG_FILE,
+  CYBER_STATIONS_FILE,
+  CYBER_SESSIONS_FILE,
   "gym/members.json",
   "gym/promos.json",
   "gym/routines.json",
@@ -115421,10 +116204,10 @@ async function applyAiChatPlanForMessage(companyId, messageId) {
     const uniqueTargets = Array.from(new Set(validTargets));
     if (uniqueTargets.length === 0) continue;
     const isPrivate = !uniqueTargets.includes("GENERAL");
-    const actionId = `ai_${Date.now()}_${import_crypto3.default.randomBytes(3).toString("hex")}`;
+    const actionId = `ai_${Date.now()}_${import_crypto4.default.randomBytes(3).toString("hex")}`;
     if (act.kind === "task") {
       const alert = {
-        id: `${Date.now()}_${import_crypto3.default.randomBytes(2).toString("hex")}`,
+        id: `${Date.now()}_${import_crypto4.default.randomBytes(2).toString("hex")}`,
         emisor: sourceMsg.emisor,
         destinatarios: uniqueTargets,
         asunto: act.title,
@@ -115442,7 +116225,7 @@ async function applyAiChatPlanForMessage(companyId, messageId) {
       alertsDirty = true;
       if (act.dueDateTime) {
         events.push({
-          id: `${Date.now()}_${import_crypto3.default.randomBytes(2).toString("hex")}`,
+          id: `${Date.now()}_${import_crypto4.default.randomBytes(2).toString("hex")}`,
           fecha_hora: act.dueDateTime,
           descripcion: act.title,
           usuarios_asignados: uniqueTargets,
@@ -115476,7 +116259,7 @@ async function applyAiChatPlanForMessage(companyId, messageId) {
         if (!freshUser) continue;
         freshUser.notas = freshUser.notas || [];
         freshUser.notas.push({
-          id: `${Date.now()}_${import_crypto3.default.randomBytes(2).toString("hex")}`,
+          id: `${Date.now()}_${import_crypto4.default.randomBytes(2).toString("hex")}`,
           asunto: act.title,
           info: act.dueDateTime ? `${act.details}
 (${act.dueDateTime})` : act.details,
@@ -115504,7 +116287,7 @@ async function applyAiChatPlanForMessage(companyId, messageId) {
     } else if (act.kind === "calendar") {
       if (!act.dueDateTime) continue;
       events.push({
-        id: `${Date.now()}_${import_crypto3.default.randomBytes(2).toString("hex")}`,
+        id: `${Date.now()}_${import_crypto4.default.randomBytes(2).toString("hex")}`,
         fecha_hora: act.dueDateTime,
         descripcion: act.title,
         usuarios_asignados: uniqueTargets,
@@ -115539,7 +116322,7 @@ async function applyAiChatPlanForMessage(companyId, messageId) {
       );
       if (!routine) {
         routine = {
-          id: `grut_${Date.now()}_${import_crypto3.default.randomBytes(2).toString("hex")}`,
+          id: `grut_${Date.now()}_${import_crypto4.default.randomBytes(2).toString("hex")}`,
           titulo: desiredName,
           categoria: act.routineCategory || "Fuerza",
           nivel: act.routineLevel || "Intermedio",
@@ -115573,7 +116356,7 @@ async function applyAiChatPlanForMessage(companyId, messageId) {
       }
       if (act.dueDateTime) {
         events.push({
-          id: `${Date.now()}_${import_crypto3.default.randomBytes(2).toString("hex")}`,
+          id: `${Date.now()}_${import_crypto4.default.randomBytes(2).toString("hex")}`,
           fecha_hora: act.dueDateTime,
           descripcion: `Rutina: ${routine.titulo}`,
           usuarios_asignados: recipients,
@@ -115587,7 +116370,7 @@ async function applyAiChatPlanForMessage(companyId, messageId) {
         calDirty = true;
       }
       const alert = {
-        id: `${Date.now()}_${import_crypto3.default.randomBytes(2).toString("hex")}`,
+        id: `${Date.now()}_${import_crypto4.default.randomBytes(2).toString("hex")}`,
         emisor: sourceMsg.emisor,
         destinatarios: recipients,
         asunto: `RUTINA: ${routine.titulo}`,
@@ -115629,7 +116412,7 @@ async function applyAiChatPlanForMessage(companyId, messageId) {
         (r2) => r2.titulo.trim().toLowerCase() === desiredName.trim().toLowerCase()
       );
       events.push({
-        id: `${Date.now()}_${import_crypto3.default.randomBytes(2).toString("hex")}`,
+        id: `${Date.now()}_${import_crypto4.default.randomBytes(2).toString("hex")}`,
         fecha_hora: act.dueDateTime,
         descripcion: `Rutina: ${routine?.titulo || desiredName}`,
         usuarios_asignados: recipients,
@@ -116243,7 +117026,7 @@ app.post("/api/chat/send", requireUserAuth, (req, res) => {
   const fallbackText = resolvedTipo === "audio" ? "Nota de voz" : resolvedTipo === "image" ? "Imagen" : resolvedTipo === "file" ? fileName || "Archivo adjunto" : "";
   const now = /* @__PURE__ */ new Date();
   const msg = {
-    id: `${Date.now()}_${import_crypto3.default.randomBytes(3).toString("hex")}`,
+    id: `${Date.now()}_${import_crypto4.default.randomBytes(3).toString("hex")}`,
     clientTxId: clientTxId?.trim() || void 0,
     ts: Math.floor(Date.now() / 1e3),
     emisor: username,
@@ -116536,7 +117319,7 @@ app.post("/api/calendar", requireUserAuth, (req, res) => {
     return;
   }
   events.push({
-    id: `${Date.now()}_${import_crypto3.default.randomBytes(2).toString("hex")}`,
+    id: `${Date.now()}_${import_crypto4.default.randomBytes(2).toString("hex")}`,
     clientTxId: clientTxId?.trim() || void 0,
     fecha_hora,
     descripcion: descripcion.trim(),
@@ -119390,14 +120173,31 @@ app.post("/api/admin/users", requireAdmin, (req, res) => {
   };
   const existing = idOriginal ? users.find((u) => u.id === idOriginal || u.nombre === idOriginal) : void 0;
   if (existing) {
+    const cleanNombre = nombre.trim();
     const cleanEmail = (correo ?? existing.correo ?? "").trim().toLowerCase();
+    if (users.some(
+      (u) => u.id !== existing.id && u.status !== "baja" && u.nombre.trim().toLowerCase() === cleanNombre.toLowerCase()
+    )) {
+      res.status(409).json({ error: "Ese nombre de usuario ya existe en esta empresa." });
+      return;
+    }
     if (cleanEmail && users.some(
       (u) => u.id !== existing.id && u.status !== "baja" && u.correo?.trim().toLowerCase() === cleanEmail
     )) {
       res.status(409).json({ error: "Ese correo Gmail ya est\xE1 vinculado a otro usuario activo" });
       return;
     }
-    existing.nombre = nombre.trim();
+    if (cleanEmail && loadCompanies().some(
+      (c) => c.id !== companyId && loadCompanyUsers(c.id).some(
+        (u) => u.status !== "baja" && u.correo?.trim().toLowerCase() === cleanEmail
+      )
+    )) {
+      res.status(409).json({
+        error: "Ese correo Gmail ya est\xE1 vinculado a un usuario en otra empresa."
+      });
+      return;
+    }
+    existing.nombre = cleanNombre;
     existing.role = assignedRole;
     existing.telefono = telefono ?? existing.telefono ?? "";
     existing.correo = cleanEmail;
@@ -119415,9 +120215,19 @@ app.post("/api/admin/users", requireAdmin, (req, res) => {
     }
     const cleanEmail = (correo || "").trim().toLowerCase();
     if (users.some(
-      (u) => u.nombre.toLowerCase() === nombre.trim().toLowerCase() || cleanEmail && u.correo?.toLowerCase() === cleanEmail
+      (u) => u.status !== "baja" && (u.nombre.trim().toLowerCase() === nombre.trim().toLowerCase() || cleanEmail && u.correo?.trim().toLowerCase() === cleanEmail)
     )) {
-      res.status(409).json({ error: "El nombre o correo Gmail ya pertenece a otro usuario" });
+      res.status(409).json({ error: "El nombre o correo Gmail ya pertenece a otro usuario de esta empresa" });
+      return;
+    }
+    if (cleanEmail && loadCompanies().some(
+      (c) => c.id !== companyId && loadCompanyUsers(c.id).some(
+        (u) => u.status !== "baja" && u.correo?.trim().toLowerCase() === cleanEmail
+      )
+    )) {
+      res.status(409).json({
+        error: "Ese correo Gmail ya est\xE1 vinculado a un usuario en otra empresa."
+      });
       return;
     }
     const newUser = {
@@ -119855,7 +120665,7 @@ app.post("/api/master/generate-key", requireMasterCreator, (req, res) => {
   for (let g = 0; g < 6; g++) {
     let seg = "";
     for (let i2 = 0; i2 < 4; i2++) {
-      seg += chars[import_crypto3.default.randomInt(chars.length)];
+      seg += chars[import_crypto4.default.randomInt(chars.length)];
     }
     groups.push(seg);
   }
@@ -119884,7 +120694,7 @@ var releaseStorage = import_multer.default.diskStorage({
   filename: (_req, file, cb) => {
     const ext = import_path6.default.extname(file.originalname || "").toLowerCase();
     const safeExt = ALLOWED_RELEASE_EXT.has(ext) ? ext : ".bin";
-    const token = import_crypto3.default.randomBytes(8).toString("hex");
+    const token = import_crypto4.default.randomBytes(8).toString("hex");
     cb(null, `upload_${Date.now()}_${token}${safeExt}`);
   }
 });
@@ -120048,7 +120858,7 @@ app.post(
         );
       }
       ensureReleaseDirs();
-      const releaseId = `rel_${Date.now()}_${import_crypto3.default.randomBytes(4).toString("hex")}`;
+      const releaseId = `rel_${Date.now()}_${import_crypto4.default.randomBytes(4).toString("hex")}`;
       const ext = import_path6.default.extname(originalName).toLowerCase();
       const safeFileName = `${releaseId}_${sanitizeIdentifier(import_path6.default.basename(originalName, ext)).slice(0, 40)}${ext}`;
       const finalPath = resolveInside(RELEASES_DIR, safeFileName);
@@ -120058,7 +120868,7 @@ app.post(
         import_fs5.default.copyFileSync(tmpPath, finalPath);
         cleanupTmp();
       }
-      const updateKey = `uk_${import_crypto3.default.randomBytes(8).toString("hex")}`;
+      const updateKey = `uk_${import_crypto4.default.randomBytes(8).toString("hex")}`;
       const record = {
         id: releaseId,
         platform: scan.detectedPlatform,
@@ -120429,6 +121239,587 @@ setInterval(() => {
   } catch {
   }
 }, 15e3);
+function resolveRequestOrigin(req) {
+  const protoHeader = String(req.headers["x-forwarded-proto"] || "").split(",")[0].trim();
+  const proto = protoHeader || req.protocol || "http";
+  const hostHeader = String(req.headers["x-forwarded-host"] || "").split(",")[0].trim();
+  const host = hostHeader || req.get("host") || `localhost:${process.env.PORT || 3e3}`;
+  return `${proto}://${host}`.replace(/\/+$/, "");
+}
+function getPrimaryLanInfo() {
+  const port = Number(process.env.PORT || 3e3);
+  const nets = import_os.default.networkInterfaces();
+  const lanUrls = [];
+  for (const name of Object.keys(nets)) {
+    for (const net of nets[name] || []) {
+      if (net.family === "IPv4" && !net.internal && !net.address.startsWith("169.254.")) {
+        lanUrls.push(`http://${net.address}:${port}`);
+      }
+    }
+  }
+  return { hostname: import_os.default.hostname(), lanUrls };
+}
+function verifyCompanyAdminOrMaster(companyId, identifierRaw, passwordRaw) {
+  const cleanId = identifierRaw.trim();
+  const cleanPass = passwordRaw.trim();
+  if (!cleanId || !cleanPass) return null;
+  const local = findUserByIdentifier(companyId, cleanId);
+  if (local && local.status !== "baja" && (local.role === "admin" || local.role === "creador" || Boolean(local.modulos?.configuracion)) && verifyPassword(cleanPass, local.passwordHash)) {
+    return local;
+  }
+  if (companyId !== "master") {
+    const masterUser = findUserByIdentifier("master", cleanId);
+    if (masterUser && masterUser.status !== "baja" && masterUser.role === "creador" && (masterUser.passwordHash ? verifyPassword(cleanPass, masterUser.passwordHash) : verifyEnvMasterPassword(cleanPass))) {
+      return masterUser;
+    }
+  }
+  return null;
+}
+function emitCyberState(companyId, fallbackUrl = "") {
+  const payload = buildPublicCyberState(companyId, fallbackUrl);
+  broadcastToCompany(companyId, "actualizar_cyber", payload);
+}
+app.get("/api/cyber/state", requireUserAuth, (req, res) => {
+  const companyId = req.auth.companyId;
+  const fallbackUrl = resolveRequestOrigin(req);
+  const state = buildPublicCyberState(companyId, fallbackUrl);
+  const netInfo = getPrimaryLanInfo();
+  res.json({
+    ...state,
+    serverInfo: netInfo
+  });
+});
+app.post("/api/cyber/config", requireUserAuth, (req, res) => {
+  const companyId = req.auth.companyId;
+  const username = req.auth.username || "Admin";
+  const actor = findUserByIdentifier(companyId, username);
+  const isAllowed = req.auth.role === "admin" || req.auth.role === "creador" || Boolean(actor?.modulos?.configuracion) || Boolean(actor?.modulos?.extra_modulos?.cyber);
+  if (!isAllowed) {
+    res.status(403).json({ error: "No tienes permiso para modificar la configuraci\xF3n Cyber." });
+    return;
+  }
+  const body = req.body || {};
+  const current = loadCyberConfig(companyId, resolveRequestOrigin(req));
+  const next = {
+    ...current,
+    servidorNombre: String(body.servidorNombre ?? current.servidorNombre).trim().slice(0, 80) || "Servidor Principal Cyber",
+    servidorUrl: String(body.servidorUrl ?? current.servidorUrl).trim().replace(/\/+$/, "").slice(0, 220),
+    tarifaHora: Math.max(0, Number(body.tarifaHora ?? current.tarifaHora) || 0),
+    tarifaMinuto: Math.max(0, Number(body.tarifaMinuto ?? current.tarifaMinuto) || 0),
+    cargoMinimo: Math.max(0, Number(body.cargoMinimo ?? current.cargoMinimo) || 0),
+    minutosMinimos: Math.max(1, Math.min(240, Math.round(Number(body.minutosMinimos ?? current.minutosMinimos) || 15))),
+    redondeoMultiplo: Math.max(0.5, Number(body.redondeoMultiplo ?? current.redondeoMultiplo) || 1),
+    mensajeBloqueo: String(body.mensajeBloqueo ?? current.mensajeBloqueo).trim().slice(0, 240),
+    paquetes: Array.isArray(body.paquetes) ? body.paquetes.map((p, idx) => ({
+      id: String(p.id || `pkg_${idx}_${Date.now()}`).slice(0, 40),
+      nombre: String(p.nombre || `${p.minutos} min`).trim().slice(0, 40),
+      minutos: Math.max(1, Math.min(1440, Math.round(Number(p.minutos) || 60))),
+      precio: Math.max(0, Number(p.precio) || 0)
+    })).slice(0, 16) : current.paquetes,
+    updatedAt: formatDateTime12h(/* @__PURE__ */ new Date())
+  };
+  if (body.clearOfflineAdmin) {
+    delete next.offlineAdmin;
+  } else if (body.offlineAdminPassword && String(body.offlineAdminPassword).trim().length >= 4) {
+    const { salt, hash } = hashOfflineAdminCredential(String(body.offlineAdminPassword));
+    next.offlineAdmin = {
+      usuario: String(body.offlineAdminUsuario || username).trim().slice(0, 80),
+      salt,
+      hash,
+      updatedAt: formatDateTime12h(/* @__PURE__ */ new Date())
+    };
+  } else if (body.offlineAdminUsuario && next.offlineAdmin) {
+    next.offlineAdmin = {
+      ...next.offlineAdmin,
+      usuario: String(body.offlineAdminUsuario).trim().slice(0, 80)
+    };
+  }
+  saveCyberConfig(companyId, next);
+  const audit = appendAudit(companyId, username, "Cyber Config", `Actualiz\xF3 configuraci\xF3n de Cyber (${next.servidorNombre})`);
+  broadcastToCompany(companyId, "actualizar_auditoria", audit);
+  emitCyberState(companyId, resolveRequestOrigin(req));
+  res.json(buildPublicCyberState(companyId, resolveRequestOrigin(req)));
+});
+app.post("/api/cyber/stations", requireUserAuth, (req, res) => {
+  const companyId = req.auth.companyId;
+  const username = req.auth.username || "Admin";
+  const body = req.body || {};
+  const nombre = String(body.nombre || "").trim().slice(0, 60);
+  if (!nombre) {
+    res.status(400).json({ error: "El nombre o n\xFAmero de la PC es obligatorio." });
+    return;
+  }
+  const stations = loadCyberStations(companyId);
+  const existing = body.id ? stations.find((s2) => s2.id === body.id) : void 0;
+  const validGroups = /* @__PURE__ */ new Set(["Cyber", "Videojuegos", "VIP", "Impresiones"]);
+  const grupo = body.grupo && validGroups.has(body.grupo) ? body.grupo : "Cyber";
+  if (existing) {
+    if (stations.some(
+      (s2) => s2.id !== existing.id && s2.nombre.trim().toLowerCase() === nombre.toLowerCase()
+    )) {
+      res.status(409).json({ error: "Ya existe otra estaci\xF3n con ese mismo nombre." });
+      return;
+    }
+    existing.nombre = nombre;
+    existing.grupo = grupo;
+    existing.ipLabel = String(body.ipLabel ?? existing.ipLabel ?? "").trim().slice(0, 64);
+    existing.notas = String(body.notas ?? existing.notas ?? "").trim().slice(0, 160);
+    existing.tarifaHoraCustom = body.tarifaHoraCustom && Number(body.tarifaHoraCustom) > 0 ? Number(body.tarifaHoraCustom) : void 0;
+    if (body.regenerateToken) {
+      existing.token = generateStationToken();
+    }
+  } else {
+    if (stations.some((s2) => s2.nombre.trim().toLowerCase() === nombre.toLowerCase())) {
+      res.status(409).json({ error: "Ya existe una estaci\xF3n con ese mismo nombre." });
+      return;
+    }
+    stations.push({
+      id: `pc_${Date.now()}_${import_crypto4.default.randomBytes(2).toString("hex")}`,
+      nombre,
+      grupo,
+      token: generateStationToken(),
+      ipLabel: String(body.ipLabel || "").trim().slice(0, 64),
+      notas: String(body.notas || "").trim().slice(0, 160),
+      tarifaHoraCustom: body.tarifaHoraCustom && Number(body.tarifaHoraCustom) > 0 ? Number(body.tarifaHoraCustom) : void 0,
+      estado: "disponible",
+      modo: "ninguno",
+      cliente: "",
+      inicioTs: null,
+      finTs: null,
+      pausadoTs: null,
+      segundosPausados: 0,
+      segundosRestantesAlPausar: 0,
+      minutosContratados: 0,
+      precioAcordado: 0,
+      registradoPor: username,
+      creadoAt: formatDateTime12h(/* @__PURE__ */ new Date())
+    });
+  }
+  saveCyberStations(companyId, stations);
+  emitCyberState(companyId, resolveRequestOrigin(req));
+  res.json(buildPublicCyberState(companyId, resolveRequestOrigin(req)));
+});
+app.delete("/api/cyber/stations/:id", requireUserAuth, (req, res) => {
+  const companyId = req.auth.companyId;
+  const stations = loadCyberStations(companyId);
+  const next = stations.filter((s2) => s2.id !== req.params.id);
+  if (next.length === stations.length) {
+    res.status(404).json({ error: "Estaci\xF3n no encontrada." });
+    return;
+  }
+  saveCyberStations(companyId, next);
+  emitCyberState(companyId, resolveRequestOrigin(req));
+  res.json(buildPublicCyberState(companyId, resolveRequestOrigin(req)));
+});
+app.post("/api/cyber/stations/:id/start", requireUserAuth, (req, res) => {
+  const companyId = req.auth.companyId;
+  const stations = loadCyberStations(companyId);
+  const st = stations.find((s2) => s2.id === req.params.id);
+  if (!st) {
+    res.status(404).json({ error: "Estaci\xF3n no encontrada." });
+    return;
+  }
+  const { modo, minutos, cliente, precioAcordado } = req.body || {};
+  const cfg = loadCyberConfig(companyId, resolveRequestOrigin(req));
+  const nowTs = Date.now();
+  st.cliente = String(cliente || "Cliente Mostrador").trim().slice(0, 80);
+  st.inicioTs = nowTs;
+  st.pausadoTs = null;
+  st.segundosPausados = 0;
+  st.segundosRestantesAlPausar = 0;
+  st.desbloqueadoPor = req.auth.username || "Mostrador";
+  if (modo === "libre") {
+    st.modo = "libre";
+    st.estado = "libre";
+    st.finTs = null;
+    st.minutosContratados = 0;
+    st.precioAcordado = 0;
+  } else {
+    const mins = Math.max(1, Math.min(1440, Math.round(Number(minutos) || cfg.minutosMinimos || 60)));
+    st.modo = "fijo";
+    st.estado = "en_uso";
+    st.minutosContratados = mins;
+    st.finTs = nowTs + mins * 6e4;
+    st.precioAcordado = typeof precioAcordado === "number" && precioAcordado >= 0 ? Number(precioAcordado.toFixed(2)) : computeStationPrice(st, cfg, mins);
+  }
+  saveCyberStations(companyId, stations);
+  emitCyberState(companyId, resolveRequestOrigin(req));
+  res.json(buildPublicCyberState(companyId, resolveRequestOrigin(req)));
+});
+app.post("/api/cyber/stations/:id/add-time", requireUserAuth, (req, res) => {
+  const companyId = req.auth.companyId;
+  const stations = loadCyberStations(companyId);
+  const st = stations.find((s2) => s2.id === req.params.id);
+  if (!st) {
+    res.status(404).json({ error: "Estaci\xF3n no encontrada." });
+    return;
+  }
+  const addMin = Math.max(1, Math.min(1440, Math.round(Number(req.body?.minutos) || 15)));
+  const cfg = loadCyberConfig(companyId, resolveRequestOrigin(req));
+  const nowTs = Date.now();
+  const baseFin = st.estado === "pausada" ? nowTs + (st.segundosRestantesAlPausar || 0) * 1e3 : st.finTs && st.finTs > nowTs ? st.finTs : nowTs;
+  st.modo = "fijo";
+  if (!st.inicioTs) st.inicioTs = nowTs;
+  st.minutosContratados = (st.minutosContratados || 0) + addMin;
+  if (st.estado === "pausada") {
+    st.segundosRestantesAlPausar = (st.segundosRestantesAlPausar || 0) + addMin * 60;
+  } else {
+    st.finTs = baseFin + addMin * 6e4;
+    st.estado = "en_uso";
+  }
+  const extraPrice = typeof req.body?.precioExtra === "number" && req.body.precioExtra >= 0 ? Number(req.body.precioExtra) : computeStationPrice(st, cfg, addMin);
+  st.precioAcordado = Number(((st.precioAcordado || 0) + extraPrice).toFixed(2));
+  saveCyberStations(companyId, stations);
+  emitCyberState(companyId, resolveRequestOrigin(req));
+  res.json(buildPublicCyberState(companyId, resolveRequestOrigin(req)));
+});
+app.post("/api/cyber/stations/:id/pause", requireUserAuth, (req, res) => {
+  const companyId = req.auth.companyId;
+  const stations = loadCyberStations(companyId);
+  const st = stations.find((s2) => s2.id === req.params.id);
+  if (!st) {
+    res.status(404).json({ error: "Estaci\xF3n no encontrada." });
+    return;
+  }
+  const nowTs = Date.now();
+  if (st.estado === "pausada") {
+    const pausedSec = st.pausadoTs ? Math.max(0, Math.round((nowTs - st.pausadoTs) / 1e3)) : 0;
+    st.segundosPausados = (st.segundosPausados || 0) + pausedSec;
+    st.pausadoTs = null;
+    if (st.modo === "fijo") {
+      st.finTs = nowTs + Math.max(0, st.segundosRestantesAlPausar || 0) * 1e3;
+      st.estado = (st.segundosRestantesAlPausar || 0) > 0 ? "en_uso" : "agotada";
+    } else if (st.modo === "admin_libre") {
+      st.estado = "admin_libre";
+    } else {
+      st.estado = "libre";
+    }
+  } else if (st.estado === "en_uso" || st.estado === "libre" || st.estado === "admin_libre") {
+    st.segundosRestantesAlPausar = getStationRemainingSeconds(st, nowTs);
+    st.pausadoTs = nowTs;
+    st.estado = "pausada";
+  }
+  saveCyberStations(companyId, stations);
+  emitCyberState(companyId, resolveRequestOrigin(req));
+  res.json(buildPublicCyberState(companyId, resolveRequestOrigin(req)));
+});
+app.post("/api/cyber/stations/:id/transfer", requireUserAuth, (req, res) => {
+  const companyId = req.auth.companyId;
+  const targetId = String(req.body?.targetStationId || "").trim();
+  const stations = loadCyberStations(companyId);
+  const src = stations.find((s2) => s2.id === req.params.id);
+  const dst = stations.find((s2) => s2.id === targetId);
+  if (!src || !dst) {
+    res.status(404).json({ error: "Estaci\xF3n origen o destino no encontrada." });
+    return;
+  }
+  if (src.id === dst.id) {
+    res.status(400).json({ error: "Selecciona una PC diferente." });
+    return;
+  }
+  if (dst.estado !== "disponible") {
+    res.status(409).json({ error: `${dst.nombre} no est\xE1 disponible.` });
+    return;
+  }
+  dst.estado = src.estado;
+  dst.modo = src.modo;
+  dst.cliente = src.cliente;
+  dst.inicioTs = src.inicioTs;
+  dst.finTs = src.finTs;
+  dst.pausadoTs = src.pausadoTs;
+  dst.segundosPausados = src.segundosPausados;
+  dst.segundosRestantesAlPausar = src.segundosRestantesAlPausar;
+  dst.minutosContratados = src.minutosContratados;
+  dst.precioAcordado = src.precioAcordado;
+  dst.desbloqueadoPor = src.desbloqueadoPor;
+  src.estado = "disponible";
+  src.modo = "ninguno";
+  src.cliente = "";
+  src.inicioTs = null;
+  src.finTs = null;
+  src.pausadoTs = null;
+  src.segundosPausados = 0;
+  src.segundosRestantesAlPausar = 0;
+  src.minutosContratados = 0;
+  src.precioAcordado = 0;
+  src.desbloqueadoPor = "";
+  saveCyberStations(companyId, stations);
+  emitCyberState(companyId, resolveRequestOrigin(req));
+  res.json(buildPublicCyberState(companyId, resolveRequestOrigin(req)));
+});
+app.post("/api/cyber/stations/:id/admin-unlock", requireUserAuth, (req, res) => {
+  const companyId = req.auth.companyId;
+  const username = req.auth.username || "Admin";
+  const stations = loadCyberStations(companyId);
+  const st = stations.find((s2) => s2.id === req.params.id);
+  if (!st) {
+    res.status(404).json({ error: "Estaci\xF3n no encontrada." });
+    return;
+  }
+  const { mode, minutos } = req.body || {};
+  const nowTs = Date.now();
+  st.inicioTs = nowTs;
+  st.pausadoTs = null;
+  st.segundosPausados = 0;
+  st.desbloqueadoPor = username;
+  st.cliente = `Desbloqueo Admin (${username})`;
+  if (mode === "fijo") {
+    const mins = Math.max(1, Math.min(720, Math.round(Number(minutos) || 60)));
+    st.modo = "fijo";
+    st.estado = "en_uso";
+    st.finTs = nowTs + mins * 6e4;
+    st.minutosContratados = mins;
+    st.precioAcordado = 0;
+  } else {
+    st.modo = "admin_libre";
+    st.estado = "admin_libre";
+    st.finTs = null;
+    st.minutosContratados = 0;
+    st.precioAcordado = 0;
+  }
+  saveCyberStations(companyId, stations);
+  const audit = appendAudit(
+    companyId,
+    username,
+    "Cyber Desbloqueo",
+    `${st.nombre} desbloqueada (${mode === "fijo" ? `${minutos || 60} min` : "Sin tiempo / Libre"})`
+  );
+  broadcastToCompany(companyId, "actualizar_auditoria", audit);
+  emitCyberState(companyId, resolveRequestOrigin(req));
+  res.json(buildPublicCyberState(companyId, resolveRequestOrigin(req)));
+});
+app.post("/api/cyber/stations/:id/finish", requireUserAuth, (req, res) => {
+  const companyId = req.auth.companyId;
+  const username = req.auth.username || "Mostrador";
+  const stations = loadCyberStations(companyId);
+  const st = stations.find((s2) => s2.id === req.params.id);
+  if (!st) {
+    res.status(404).json({ error: "Estaci\xF3n no encontrada." });
+    return;
+  }
+  const cfg = loadCyberConfig(companyId, resolveRequestOrigin(req));
+  const now = /* @__PURE__ */ new Date();
+  const nowTs = now.getTime();
+  const elapsedSec = getStationElapsedSeconds(st, nowTs);
+  const elapsedMin = Math.max(1, Math.ceil(elapsedSec / 60));
+  const body = req.body || {};
+  let computedTotal = 0;
+  if (st.modo === "admin_libre") {
+    computedTotal = 0;
+  } else if (st.modo === "fijo" && typeof st.precioAcordado === "number" && st.precioAcordado > 0) {
+    computedTotal = st.precioAcordado;
+  } else {
+    computedTotal = computeStationPrice(st, cfg, elapsedMin);
+  }
+  const finalTotal = typeof body.total === "number" && body.total >= 0 ? Number(body.total.toFixed(2)) : computedTotal;
+  const metodoPago = String(body.metodoPago || "Efectivo").trim().slice(0, 40);
+  let folioVenta;
+  if (body.registrarEnPos !== false && finalTotal > 0) {
+    const ventasPath = getCompanyFile(companyId, "logs/ventas.json");
+    const ventas = loadJson(ventasPath, []);
+    const nextSaleId = ventas.length > 0 ? Math.max(...ventas.map((v) => v.id)) + 1 : 1001;
+    const saleRec = {
+      id: nextSaleId,
+      fecha_registro: formatDateTime12h(now),
+      cliente: st.cliente || "Cliente Cyber",
+      vendedor: username,
+      metodo_pago: metodoPago,
+      referencia: `Cyber ${st.nombre}`,
+      origen: "Local",
+      gastos_adicionales: [],
+      comentario: body.notas ? `Renta ${st.nombre} (${elapsedMin} min): ${body.notas}` : `Renta Cyber ${st.nombre} (${elapsedMin} min)`,
+      productos: [
+        {
+          codigo: `CYBER-${st.nombre.replace(/\s+/g, "").toUpperCase()}`,
+          descripcion: `Renta ${st.nombre} (${elapsedMin} min)`,
+          cantidad: 1,
+          precio_venta: finalTotal,
+          precio_compra: 0
+        }
+      ],
+      total: finalTotal,
+      registrado_por: username
+    };
+    ventas.push(saleRec);
+    saveJson(ventasPath, ventas);
+    folioVenta = nextSaleId;
+    broadcastToCompany(companyId, "actualizar_ventas", ventas);
+  }
+  const sessions = loadCyberSessions(companyId);
+  const record = {
+    id: `cs_${nowTs}_${import_crypto4.default.randomBytes(2).toString("hex")}`,
+    stationId: st.id,
+    stationNombre: st.nombre,
+    cliente: st.cliente || "Cliente Mostrador",
+    modo: st.modo === "ninguno" ? "fijo" : st.modo,
+    fecha: formatDate10(now),
+    inicioHora: st.inicioTs ? formatTime12h(new Date(st.inicioTs)) : formatTime12h(now),
+    finHora: formatTime12h(now),
+    minutosUsados: st.modo === "fijo" && st.minutosContratados ? st.minutosContratados : elapsedMin,
+    total: finalTotal,
+    metodoPago,
+    folioVenta,
+    cobradoPor: username,
+    notas: body.notas ? String(body.notas).trim().slice(0, 180) : void 0
+  };
+  sessions.push(record);
+  saveCyberSessions(companyId, sessions);
+  st.estado = "disponible";
+  st.modo = "ninguno";
+  st.cliente = "";
+  st.inicioTs = null;
+  st.finTs = null;
+  st.pausadoTs = null;
+  st.segundosPausados = 0;
+  st.segundosRestantesAlPausar = 0;
+  st.minutosContratados = 0;
+  st.precioAcordado = 0;
+  st.desbloqueadoPor = "";
+  saveCyberStations(companyId, stations);
+  emitCyberState(companyId, resolveRequestOrigin(req));
+  res.json({
+    session: record,
+    state: buildPublicCyberState(companyId, resolveRequestOrigin(req))
+  });
+});
+app.get("/api/cyber/stations/:id/download/:kind", requireUserAuth, (req, res) => {
+  const companyId = req.auth.companyId;
+  const kind = req.params.kind;
+  const stations = loadCyberStations(companyId);
+  const st = stations.find((s2) => s2.id === req.params.id);
+  if (!st) {
+    res.status(404).json({ error: "Estaci\xF3n no encontrada." });
+    return;
+  }
+  const comp = loadCompanies().find((c) => c.id === companyId);
+  const cfg = loadCyberConfig(companyId, resolveRequestOrigin(req));
+  const requestedUrl = typeof req.query.serverUrl === "string" && req.query.serverUrl.trim() ? req.query.serverUrl.trim() : cfg.servidorUrl || resolveRequestOrigin(req);
+  const safeFile = st.nombre.replace(/[^a-zA-Z0-9_-]/g, "_");
+  if (kind === "windows") {
+    const bat = generateWindowsBlockerBat({
+      companyId,
+      companyName: comp?.nombre || "CISTek Cyber",
+      station: st,
+      config: cfg,
+      serverUrl: requestedUrl
+    });
+    res.setHeader("Content-Type", "application/octet-stream");
+    res.setHeader("Content-Disposition", `attachment; filename="CISTek_Bloqueador_${safeFile}.bat"`);
+    res.send(bat);
+    return;
+  }
+  const html = generateStandaloneHtmlBlocker({
+    companyId,
+    companyName: comp?.nombre || "CISTek Cyber",
+    station: st,
+    config: cfg,
+    serverUrl: requestedUrl
+  });
+  res.setHeader("Content-Type", "text/html; charset=utf-8");
+  res.setHeader("Content-Disposition", `attachment; filename="CISTek_Bloqueador_${safeFile}.html"`);
+  res.send(html);
+});
+app.post("/api/cyber/agent/heartbeat", (req, res) => {
+  const { companyId: rawComp, token: rawToken, agentVersion } = req.body || {};
+  const companyId = sanitizeIdentifier(String(rawComp || ""));
+  const token = String(rawToken || "").trim();
+  if (!companyId || !token) {
+    res.status(400).json({ error: "companyId y token de estaci\xF3n requeridos." });
+    return;
+  }
+  const stations = loadCyberStations(companyId);
+  const st = stations.find((s2) => s2.token === token);
+  if (!st) {
+    res.status(404).json({ error: "Estaci\xF3n no registrada o token actualizado." });
+    return;
+  }
+  const nowTs = Date.now();
+  const prevEstado = st.estado;
+  syncExpiredStations(stations, nowTs);
+  st.lastSeenTs = nowTs;
+  st.lastSeenIp = getClientIp(req);
+  if (agentVersion) st.lastAgentVersion = String(agentVersion).slice(0, 40);
+  saveCyberStations(companyId, stations);
+  if (prevEstado !== st.estado) {
+    emitCyberState(companyId, resolveRequestOrigin(req));
+  } else {
+    broadcastToCompany(companyId, "actualizar_cyber", buildPublicCyberState(companyId, resolveRequestOrigin(req)));
+  }
+  const cfg = loadCyberConfig(companyId, resolveRequestOrigin(req));
+  const comp = loadCompanies().find((c) => c.id === companyId);
+  res.json({
+    ok: true,
+    companyName: comp?.nombre || "CISTek Cyber",
+    stationId: st.id,
+    stationName: st.nombre,
+    estado: st.estado,
+    modo: st.modo,
+    cliente: st.cliente || "",
+    remainingSec: getStationRemainingSeconds(st, nowTs),
+    elapsedSec: getStationElapsedSeconds(st, nowTs),
+    mensajeBloqueo: cfg.mensajeBloqueo,
+    offlineAdminUsuario: cfg.offlineAdmin?.usuario || "",
+    offlineAdminSalt: cfg.offlineAdmin?.salt || "",
+    offlineAdminHash: cfg.offlineAdmin?.hash || "",
+    serverTimeTs: nowTs
+  });
+});
+app.post("/api/cyber/agent/unlock", (req, res) => {
+  const { companyId: rawComp, token: rawToken, adminIdentifier, adminPassword, mode, minutes } = req.body || {};
+  const companyId = sanitizeIdentifier(String(rawComp || ""));
+  const token = String(rawToken || "").trim();
+  if (!companyId || !token || !adminIdentifier || !adminPassword) {
+    res.status(400).json({ error: "Datos de desbloqueo incompletos." });
+    return;
+  }
+  const stations = loadCyberStations(companyId);
+  const st = stations.find((s2) => s2.token === token);
+  if (!st) {
+    res.status(404).json({ error: "Estaci\xF3n no encontrada." });
+    return;
+  }
+  const admin = verifyCompanyAdminOrMaster(companyId, String(adminIdentifier), String(adminPassword));
+  if (!admin) {
+    res.status(401).json({ error: "Credenciales de administrador incorrectas." });
+    return;
+  }
+  const nowTs = Date.now();
+  st.inicioTs = nowTs;
+  st.pausadoTs = null;
+  st.segundosPausados = 0;
+  st.desbloqueadoPor = admin.nombre;
+  st.cliente = `Desbloqueo Admin (${admin.nombre})`;
+  if (mode === "fijo") {
+    const mins = Math.max(1, Math.min(720, Math.round(Number(minutes) || 60)));
+    st.modo = "fijo";
+    st.estado = "en_uso";
+    st.finTs = nowTs + mins * 6e4;
+    st.minutosContratados = mins;
+    st.precioAcordado = 0;
+  } else {
+    st.modo = "admin_libre";
+    st.estado = "admin_libre";
+    st.finTs = null;
+    st.minutosContratados = 0;
+    st.precioAcordado = 0;
+  }
+  saveCyberStations(companyId, stations);
+  const audit = appendAudit(
+    companyId,
+    admin.nombre,
+    "Cyber Desbloqueo Remoto",
+    `${st.nombre} desbloqueada desde terminal (${mode === "fijo" ? `${minutes || 60} min` : "Sin tiempo / Libre"})`
+  );
+  broadcastToCompany(companyId, "actualizar_auditoria", audit);
+  emitCyberState(companyId, resolveRequestOrigin(req));
+  res.json({
+    ok: true,
+    estado: st.estado,
+    modo: st.modo,
+    remainingSec: getStationRemainingSeconds(st, nowTs),
+    autorizadoPor: admin.nombre
+  });
+});
 async function start() {
   if (process.env.NODE_ENV !== "production") {
     const hmrDisabled = process.env.DISABLE_HMR === "true";

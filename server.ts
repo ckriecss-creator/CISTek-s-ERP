@@ -82,6 +82,26 @@ import type {
   ReleaseVariant,
   SystemReleaseRecord,
 } from './server/updater.ts';
+import {
+  CYBER_CONFIG_FILE,
+  CYBER_SESSIONS_FILE,
+  CYBER_STATIONS_FILE,
+  buildPublicCyberState,
+  computeStationPrice,
+  generateStandaloneHtmlBlocker,
+  generateStationToken,
+  generateWindowsBlockerBat,
+  getStationElapsedSeconds,
+  getStationRemainingSeconds,
+  hashOfflineAdminCredential,
+  loadCyberConfig,
+  loadCyberSessions,
+  loadCyberStations,
+  saveCyberConfig,
+  saveCyberSessions,
+  saveCyberStations,
+  syncExpiredStations,
+} from './server/cyber.ts';
 import type {
   AccountLedgerEntry,
   AccountingExpense,
@@ -97,6 +117,10 @@ import type {
   CompanyRecord,
   CustomAlertButton,
   DashboardLayoutId,
+  CyberConfig,
+  CyberRatePackage,
+  CyberSessionRecord,
+  CyberStation,
   DayMenu,
   FiscalData,
   GlobalUiConfig,
@@ -1716,7 +1740,12 @@ app.post('/api/auth/user-login', (req, res) => {
 });
 
 app.post('/api/auth/direct-email-login', (req, res) => {
-  const { correo, password } = (req.body || {}) as { correo?: unknown; password?: unknown };
+  const { correo, password, companyId: preferredCompanyId, requireUserSelect } = (req.body || {}) as {
+    correo?: unknown;
+    password?: unknown;
+    companyId?: unknown;
+    requireUserSelect?: unknown;
+  };
   if (typeof correo !== 'string' || typeof password !== 'string') {
     res.status(400).json({ error: 'Ingresa tu correo o usuario y contraseña.' });
     return;
@@ -1727,6 +1756,9 @@ app.post('/api/auth/direct-email-login', (req, res) => {
     res.status(400).json({ error: 'Ingresa tu correo o usuario y contraseña.' });
     return;
   }
+  const cleanPreferredCompanyId =
+    typeof preferredCompanyId === 'string' ? sanitizeIdentifier(preferredCompanyId) : '';
+  const mustPromptUser = requireUserSelect === true;
 
   const masterUsersPre = loadCompanyUsers('master');
   const creatorByName = masterUsersPre.find(
@@ -1840,65 +1872,147 @@ app.post('/api/auth/direct-email-login', (req, res) => {
   const companies = loadCompanies();
   const today = formatDate10(new Date());
 
-  // 1. Search matching active user across all companies by assigned Gmail OR username
-  for (const comp of companies) {
-    const users = loadCompanyUsers(comp.id);
-    const matchedUser = users.find(
-      (u) =>
-        u.status !== 'baja' &&
-        ((Boolean(u.correo?.trim()) && u.correo!.trim().toLowerCase() === cleanIdentifier) ||
-          u.nombre?.trim().toLowerCase() === cleanIdentifier) &&
-        verifyPassword(cleanPass, u.passwordHash)
+  const tryReturnCompanyMode = (compMatch: CompanyRecord): boolean => {
+    if (compMatch.status === 'inactivo') {
+      res.status(403).json({ error: 'Tu empresa está suspendida o pendiente de aprobación.' });
+      return true;
+    }
+    if (compMatch.id !== 'master' && compMatch.vencimiento && compMatch.vencimiento < today) {
+      res.status(403).json({
+        error: 'Prueba terminada o Licencia Expirada',
+        expired: true,
+        correo: compMatch.correo,
+      });
+      return true;
+    }
+    const companyToken = signToken({
+      type: 'company',
+      companyId: compMatch.id,
+      email: compMatch.correo,
+    });
+    const sysCfg = loadJson<SystemConfig>(getCompanyFile(compMatch.id, 'config/sistema.json'), {});
+    const users = loadCompanyUsers(compMatch.id);
+    res.json({
+      mode: 'company',
+      companyToken,
+      needsFirstAdmin: users.length === 0,
+      company: {
+        id: compMatch.id,
+        nombre: compMatch.nombre,
+        correo: compMatch.correo,
+        rfc: compMatch.rfc,
+        fiscal: compMatch.fiscal,
+        vencimiento: compMatch.vencimiento,
+        status: compMatch.status,
+        plan: compMatch.plan || 'Corporativo',
+        renta: compMatch.renta,
+        modulos: compMatch.modulos,
+        sys: sysCfg,
+      },
+    });
+    return true;
+  };
+
+  // If the user explicitly exited their company, entering the company email/password
+  // must enter the company FIRST and ask which user is active inside that company.
+  if (mustPromptUser && cleanIdentifier.includes('@')) {
+    const compMatchFirst = companies.find(
+      (c) =>
+        c.correo.trim().toLowerCase() === cleanIdentifier && verifyPassword(cleanPass, c.passwordHash)
     );
-    if (matchedUser) {
-      if (comp.status === 'inactivo') {
-        res.status(403).json({ error: 'Tu empresa está suspendida o inactiva.' });
-        return;
+    if (compMatchFirst) {
+      tryReturnCompanyMode(compMatchFirst);
+      return;
+    }
+  }
+
+  // 1. Search matching active users across companies (prioritizing preferredCompanyId and email match)
+  const orderedCompanies = cleanPreferredCompanyId
+    ? [
+        ...companies.filter((c) => c.id === cleanPreferredCompanyId),
+        ...companies.filter((c) => c.id !== cleanPreferredCompanyId),
+      ]
+    : companies;
+
+  const isEmailInput = cleanIdentifier.includes('@');
+  const emailMatches: Array<{ comp: CompanyRecord; user: UserRecord }> = [];
+  const nameMatches: Array<{ comp: CompanyRecord; user: UserRecord }> = [];
+
+  for (const comp of orderedCompanies) {
+    const users = loadCompanyUsers(comp.id);
+    for (const u of users) {
+      if (u.status === 'baja') continue;
+      if (!verifyPassword(cleanPass, u.passwordHash)) continue;
+      if (isEmailInput && u.correo?.trim().toLowerCase() === cleanIdentifier) {
+        emailMatches.push({ comp, user: u });
+      } else if (!isEmailInput && u.nombre?.trim().toLowerCase() === cleanIdentifier) {
+        nameMatches.push({ comp, user: u });
       }
-      if (comp.id !== 'master' && comp.vencimiento && comp.vencimiento < today) {
-        res.status(403).json({
-          error: 'Prueba terminada o Licencia Expirada',
-          expired: true,
-          correo: comp.correo,
-        });
-        return;
-      }
-      const userToken = signToken({
-        type: 'user',
-        companyId: comp.id,
-        userId: matchedUser.id,
-        username: matchedUser.nombre,
-        email: matchedUser.correo,
-        role: matchedUser.role,
-      });
-      appendSessionLog(comp.id, {
-        usuario: matchedUser.nombre,
-        role: matchedUser.role,
-        tipo: 'inicio_sesion',
-        metodo_o_motivo: 'Correo directo',
-        ip: getClientIp(req),
-      });
-      const sysCfg = loadJson<SystemConfig>(getCompanyFile(comp.id, 'config/sistema.json'), {});
-      res.json({
-        mode: 'user',
-        token: userToken,
-        company: {
-          id: comp.id,
-          nombre: comp.nombre,
-          correo: comp.correo,
-          rfc: comp.rfc,
-          fiscal: comp.fiscal,
-          vencimiento: comp.vencimiento,
-          status: comp.status,
-          plan: comp.plan || 'Corporativo',
-          renta: comp.renta,
-          modulos: comp.modulos,
-          sys: sysCfg,
-        },
-        user: sanitizeUserPublic(matchedUser),
+    }
+  }
+
+  const scopedNameMatches = cleanPreferredCompanyId
+    ? nameMatches.filter((m) => m.comp.id === cleanPreferredCompanyId)
+    : nameMatches;
+
+  if (!isEmailInput && scopedNameMatches.length > 1) {
+    res.status(409).json({
+      error:
+        'Hay más de una empresa con ese mismo nombre de usuario. Ingresa primero tu empresa o inicia sesión con tu correo Gmail asignado.',
+    });
+    return;
+  }
+
+  const chosen = emailMatches[0] || scopedNameMatches[0] || (cleanPreferredCompanyId ? undefined : nameMatches[0]);
+  if (chosen) {
+    const { comp, user: matchedUser } = chosen;
+    if (comp.status === 'inactivo') {
+      res.status(403).json({ error: 'Tu empresa está suspendida o inactiva.' });
+      return;
+    }
+    if (comp.id !== 'master' && comp.vencimiento && comp.vencimiento < today) {
+      res.status(403).json({
+        error: 'Prueba terminada o Licencia Expirada',
+        expired: true,
+        correo: comp.correo,
       });
       return;
     }
+    const userToken = signToken({
+      type: 'user',
+      companyId: comp.id,
+      userId: matchedUser.id,
+      username: matchedUser.nombre,
+      email: matchedUser.correo,
+      role: matchedUser.role,
+    });
+    appendSessionLog(comp.id, {
+      usuario: matchedUser.nombre,
+      role: matchedUser.role,
+      tipo: 'inicio_sesion',
+      metodo_o_motivo: 'Correo directo',
+      ip: getClientIp(req),
+    });
+    const sysCfg = loadJson<SystemConfig>(getCompanyFile(comp.id, 'config/sistema.json'), {});
+    res.json({
+      mode: 'user',
+      token: userToken,
+      company: {
+        id: comp.id,
+        nombre: comp.nombre,
+        correo: comp.correo,
+        rfc: comp.rfc,
+        fiscal: comp.fiscal,
+        vencimiento: comp.vencimiento,
+        status: comp.status,
+        plan: comp.plan || 'Corporativo',
+        renta: comp.renta,
+        modulos: comp.modulos,
+        sys: sysCfg,
+      },
+      user: sanitizeUserPublic(matchedUser),
+    });
+    return;
   }
 
   // 2. Fallback: match corporate company email & company password
@@ -2095,10 +2209,12 @@ app.post('/api/auth/google-login', async (req, res) => {
     }
     const googleEmail = profile.email;
 
-    const { companyId: preferredCompanyId, companyName } = (req.body || {}) as {
+    const { companyId: preferredCompanyId, companyName, requireUserSelect } = (req.body || {}) as {
       companyId?: string;
       companyName?: string;
+      requireUserSelect?: boolean;
     };
+    const mustPromptUser = requireUserSelect === true;
 
     // 1. Automatic Master Creator sign-in for ckriecss@gmail.com and ckriecs@gmail.com
     if (isCreatorEmail(googleEmail)) {
@@ -2203,6 +2319,50 @@ app.post('/api/auth/google-login', async (req, res) => {
           });
           return;
         }
+      }
+    }
+
+    // 2b. When user explicitly exited their company, entering the company Gmail must re-enter the company
+    // and prompt for the active user inside it instead of bypassing to an employee with that same Gmail.
+    if (mustPromptUser) {
+      const compMatchFirst = companies.find((c) => c.correo.trim().toLowerCase() === googleEmail);
+      if (compMatchFirst) {
+        if (compMatchFirst.status === 'inactivo') {
+          res.status(403).json({ error: 'Tu empresa está suspendida o pendiente de aprobación.' });
+          return;
+        }
+        if (compMatchFirst.vencimiento && compMatchFirst.vencimiento < today) {
+          res.status(403).json({
+            error: 'Prueba terminada o Licencia Expirada',
+            expired: true,
+            correo: compMatchFirst.correo,
+          });
+          return;
+        }
+        const companyToken = signToken({
+          type: 'company',
+          companyId: compMatchFirst.id,
+          email: compMatchFirst.correo,
+        });
+        const sysCfg = loadJson<SystemConfig>(getCompanyFile(compMatchFirst.id, 'config/sistema.json'), {});
+        const compUsers = loadCompanyUsers(compMatchFirst.id);
+        res.json({
+          mode: 'company',
+          isNewCompany: false,
+          companyToken,
+          needsFirstAdmin: compUsers.length === 0,
+          company: {
+            id: compMatchFirst.id,
+            nombre: compMatchFirst.nombre,
+            correo: compMatchFirst.correo,
+            vencimiento: compMatchFirst.vencimiento,
+            status: compMatchFirst.status,
+            plan: compMatchFirst.plan || 'Corporativo',
+            modulos: compMatchFirst.modulos,
+            sys: sysCfg,
+          },
+        });
+        return;
       }
     }
 
@@ -3275,6 +3435,9 @@ const BACKUP_SECTION_FILES = new Set<string>([
   'config/menu_dia.json',
   'config/proveedores.json',
   'config/sistema.json',
+  CYBER_CONFIG_FILE,
+  CYBER_STATIONS_FILE,
+  CYBER_SESSIONS_FILE,
   'gym/members.json',
   'gym/promos.json',
   'gym/routines.json',
@@ -8122,7 +8285,19 @@ app.post('/api/admin/users', requireAdmin, (req: AuthedRequest, res) => {
   const existing = idOriginal ? users.find((u) => u.id === idOriginal || u.nombre === idOriginal) : undefined;
 
   if (existing) {
+    const cleanNombre = nombre.trim();
     const cleanEmail = (correo ?? existing.correo ?? '').trim().toLowerCase();
+    if (
+      users.some(
+        (u) =>
+          u.id !== existing.id &&
+          u.status !== 'baja' &&
+          u.nombre.trim().toLowerCase() === cleanNombre.toLowerCase()
+      )
+    ) {
+      res.status(409).json({ error: 'Ese nombre de usuario ya existe en esta empresa.' });
+      return;
+    }
     if (
       cleanEmail &&
       users.some(
@@ -8135,7 +8310,22 @@ app.post('/api/admin/users', requireAdmin, (req: AuthedRequest, res) => {
       res.status(409).json({ error: 'Ese correo Gmail ya está vinculado a otro usuario activo' });
       return;
     }
-    existing.nombre = nombre.trim();
+    if (
+      cleanEmail &&
+      loadCompanies().some(
+        (c) =>
+          c.id !== companyId &&
+          loadCompanyUsers(c.id).some(
+            (u) => u.status !== 'baja' && u.correo?.trim().toLowerCase() === cleanEmail
+          )
+      )
+    ) {
+      res.status(409).json({
+        error: 'Ese correo Gmail ya está vinculado a un usuario en otra empresa.',
+      });
+      return;
+    }
+    existing.nombre = cleanNombre;
     existing.role = assignedRole;
     existing.telefono = telefono ?? existing.telefono ?? '';
     existing.correo = cleanEmail;
@@ -8155,11 +8345,27 @@ app.post('/api/admin/users', requireAdmin, (req: AuthedRequest, res) => {
     if (
       users.some(
         (u) =>
-          u.nombre.toLowerCase() === nombre.trim().toLowerCase() ||
-          (cleanEmail && u.correo?.toLowerCase() === cleanEmail)
+          u.status !== 'baja' &&
+          (u.nombre.trim().toLowerCase() === nombre.trim().toLowerCase() ||
+            (cleanEmail && u.correo?.trim().toLowerCase() === cleanEmail))
       )
     ) {
-      res.status(409).json({ error: 'El nombre o correo Gmail ya pertenece a otro usuario' });
+      res.status(409).json({ error: 'El nombre o correo Gmail ya pertenece a otro usuario de esta empresa' });
+      return;
+    }
+    if (
+      cleanEmail &&
+      loadCompanies().some(
+        (c) =>
+          c.id !== companyId &&
+          loadCompanyUsers(c.id).some(
+            (u) => u.status !== 'baja' && u.correo?.trim().toLowerCase() === cleanEmail
+          )
+      )
+    ) {
+      res.status(409).json({
+        error: 'Ese correo Gmail ya está vinculado a un usuario en otra empresa.',
+      });
       return;
     }
     const newUser: UserRecord = {
@@ -9353,6 +9559,714 @@ setInterval(() => {
     // Keep calendar scheduler resilient
   }
 }, 15_000);
+
+// ==========================================
+// CYBER / CENTRO DE CÓMPUTO POS API
+// ==========================================
+
+function resolveRequestOrigin(req: express.Request): string {
+  const protoHeader = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim();
+  const proto = protoHeader || req.protocol || 'http';
+  const hostHeader = String(req.headers['x-forwarded-host'] || '').split(',')[0].trim();
+  const host = hostHeader || req.get('host') || `localhost:${process.env.PORT || 3000}`;
+  return `${proto}://${host}`.replace(/\/+$/, '');
+}
+
+function getPrimaryLanInfo(): { hostname: string; lanUrls: string[] } {
+  const port = Number(process.env.PORT || 3000);
+  const nets = os.networkInterfaces();
+  const lanUrls: string[] = [];
+  for (const name of Object.keys(nets)) {
+    for (const net of nets[name] || []) {
+      if (net.family === 'IPv4' && !net.internal && !net.address.startsWith('169.254.')) {
+        lanUrls.push(`http://${net.address}:${port}`);
+      }
+    }
+  }
+  return { hostname: os.hostname(), lanUrls };
+}
+
+function verifyCompanyAdminOrMaster(
+  companyId: string,
+  identifierRaw: string,
+  passwordRaw: string
+): UserRecord | null {
+  const cleanId = identifierRaw.trim();
+  const cleanPass = passwordRaw.trim();
+  if (!cleanId || !cleanPass) return null;
+  const local = findUserByIdentifier(companyId, cleanId);
+  if (
+    local &&
+    local.status !== 'baja' &&
+    (local.role === 'admin' || local.role === 'creador' || Boolean(local.modulos?.configuracion)) &&
+    verifyPassword(cleanPass, local.passwordHash)
+  ) {
+    return local;
+  }
+  if (companyId !== 'master') {
+    const masterUser = findUserByIdentifier('master', cleanId);
+    if (
+      masterUser &&
+      masterUser.status !== 'baja' &&
+      masterUser.role === 'creador' &&
+      (masterUser.passwordHash
+        ? verifyPassword(cleanPass, masterUser.passwordHash)
+        : verifyEnvMasterPassword(cleanPass))
+    ) {
+      return masterUser;
+    }
+  }
+  return null;
+}
+
+function emitCyberState(companyId: string, fallbackUrl = ''): void {
+  const payload = buildPublicCyberState(companyId, fallbackUrl);
+  broadcastToCompany(companyId, 'actualizar_cyber', payload);
+}
+
+app.get('/api/cyber/state', requireUserAuth, (req: AuthedRequest, res) => {
+  const companyId = req.auth!.companyId;
+  const fallbackUrl = resolveRequestOrigin(req);
+  const state = buildPublicCyberState(companyId, fallbackUrl);
+  const netInfo = getPrimaryLanInfo();
+  res.json({
+    ...state,
+    serverInfo: netInfo,
+  });
+});
+
+app.post('/api/cyber/config', requireUserAuth, (req: AuthedRequest, res) => {
+  const companyId = req.auth!.companyId;
+  const username = req.auth!.username || 'Admin';
+  const actor = findUserByIdentifier(companyId, username);
+  const isAllowed =
+    req.auth!.role === 'admin' ||
+    req.auth!.role === 'creador' ||
+    Boolean(actor?.modulos?.configuracion) ||
+    Boolean(actor?.modulos?.extra_modulos?.cyber);
+  if (!isAllowed) {
+    res.status(403).json({ error: 'No tienes permiso para modificar la configuración Cyber.' });
+    return;
+  }
+
+  const body = (req.body || {}) as Partial<CyberConfig> & {
+    offlineAdminUsuario?: string;
+    offlineAdminPassword?: string;
+    clearOfflineAdmin?: boolean;
+  };
+  const current = loadCyberConfig(companyId, resolveRequestOrigin(req));
+  const next: CyberConfig = {
+    ...current,
+    servidorNombre: String(body.servidorNombre ?? current.servidorNombre).trim().slice(0, 80) || 'Servidor Principal Cyber',
+    servidorUrl: String(body.servidorUrl ?? current.servidorUrl).trim().replace(/\/+$/, '').slice(0, 220),
+    tarifaHora: Math.max(0, Number(body.tarifaHora ?? current.tarifaHora) || 0),
+    tarifaMinuto: Math.max(0, Number(body.tarifaMinuto ?? current.tarifaMinuto) || 0),
+    cargoMinimo: Math.max(0, Number(body.cargoMinimo ?? current.cargoMinimo) || 0),
+    minutosMinimos: Math.max(1, Math.min(240, Math.round(Number(body.minutosMinimos ?? current.minutosMinimos) || 15))),
+    redondeoMultiplo: Math.max(0.5, Number(body.redondeoMultiplo ?? current.redondeoMultiplo) || 1),
+    mensajeBloqueo: String(body.mensajeBloqueo ?? current.mensajeBloqueo).trim().slice(0, 240),
+    paquetes: Array.isArray(body.paquetes)
+      ? body.paquetes
+          .map((p: CyberRatePackage, idx: number) => ({
+            id: String(p.id || `pkg_${idx}_${Date.now()}`).slice(0, 40),
+            nombre: String(p.nombre || `${p.minutos} min`).trim().slice(0, 40),
+            minutos: Math.max(1, Math.min(1440, Math.round(Number(p.minutos) || 60))),
+            precio: Math.max(0, Number(p.precio) || 0),
+          }))
+          .slice(0, 16)
+      : current.paquetes,
+    updatedAt: formatDateTime12h(new Date()),
+  };
+
+  if (body.clearOfflineAdmin) {
+    delete next.offlineAdmin;
+  } else if (body.offlineAdminPassword && String(body.offlineAdminPassword).trim().length >= 4) {
+    const { salt, hash } = hashOfflineAdminCredential(String(body.offlineAdminPassword));
+    next.offlineAdmin = {
+      usuario: String(body.offlineAdminUsuario || username).trim().slice(0, 80),
+      salt,
+      hash,
+      updatedAt: formatDateTime12h(new Date()),
+    };
+  } else if (body.offlineAdminUsuario && next.offlineAdmin) {
+    next.offlineAdmin = {
+      ...next.offlineAdmin,
+      usuario: String(body.offlineAdminUsuario).trim().slice(0, 80),
+    };
+  }
+
+  saveCyberConfig(companyId, next);
+  const audit = appendAudit(companyId, username, 'Cyber Config', `Actualizó configuración de Cyber (${next.servidorNombre})`);
+  broadcastToCompany(companyId, 'actualizar_auditoria', audit);
+  emitCyberState(companyId, resolveRequestOrigin(req));
+  res.json(buildPublicCyberState(companyId, resolveRequestOrigin(req)));
+});
+
+app.post('/api/cyber/stations', requireUserAuth, (req: AuthedRequest, res) => {
+  const companyId = req.auth!.companyId;
+  const username = req.auth!.username || 'Admin';
+  const body = (req.body || {}) as {
+    id?: string;
+    nombre?: string;
+    grupo?: CyberStation['grupo'];
+    ipLabel?: string;
+    notas?: string;
+    tarifaHoraCustom?: number | null;
+    regenerateToken?: boolean;
+  };
+  const nombre = String(body.nombre || '').trim().slice(0, 60);
+  if (!nombre) {
+    res.status(400).json({ error: 'El nombre o número de la PC es obligatorio.' });
+    return;
+  }
+  const stations = loadCyberStations(companyId);
+  const existing = body.id ? stations.find((s) => s.id === body.id) : undefined;
+  const validGroups = new Set<CyberStation['grupo']>(['Cyber', 'Videojuegos', 'VIP', 'Impresiones']);
+  const grupo: CyberStation['grupo'] = body.grupo && validGroups.has(body.grupo) ? body.grupo : 'Cyber';
+
+  if (existing) {
+    if (
+      stations.some(
+        (s) => s.id !== existing.id && s.nombre.trim().toLowerCase() === nombre.toLowerCase()
+      )
+    ) {
+      res.status(409).json({ error: 'Ya existe otra estación con ese mismo nombre.' });
+      return;
+    }
+    existing.nombre = nombre;
+    existing.grupo = grupo;
+    existing.ipLabel = String(body.ipLabel ?? existing.ipLabel ?? '').trim().slice(0, 64);
+    existing.notas = String(body.notas ?? existing.notas ?? '').trim().slice(0, 160);
+    existing.tarifaHoraCustom =
+      body.tarifaHoraCustom && Number(body.tarifaHoraCustom) > 0
+        ? Number(body.tarifaHoraCustom)
+        : undefined;
+    if (body.regenerateToken) {
+      existing.token = generateStationToken();
+    }
+  } else {
+    if (stations.some((s) => s.nombre.trim().toLowerCase() === nombre.toLowerCase())) {
+      res.status(409).json({ error: 'Ya existe una estación con ese mismo nombre.' });
+      return;
+    }
+    stations.push({
+      id: `pc_${Date.now()}_${crypto.randomBytes(2).toString('hex')}`,
+      nombre,
+      grupo,
+      token: generateStationToken(),
+      ipLabel: String(body.ipLabel || '').trim().slice(0, 64),
+      notas: String(body.notas || '').trim().slice(0, 160),
+      tarifaHoraCustom:
+        body.tarifaHoraCustom && Number(body.tarifaHoraCustom) > 0
+          ? Number(body.tarifaHoraCustom)
+          : undefined,
+      estado: 'disponible',
+      modo: 'ninguno',
+      cliente: '',
+      inicioTs: null,
+      finTs: null,
+      pausadoTs: null,
+      segundosPausados: 0,
+      segundosRestantesAlPausar: 0,
+      minutosContratados: 0,
+      precioAcordado: 0,
+      registradoPor: username,
+      creadoAt: formatDateTime12h(new Date()),
+    });
+  }
+
+  saveCyberStations(companyId, stations);
+  emitCyberState(companyId, resolveRequestOrigin(req));
+  res.json(buildPublicCyberState(companyId, resolveRequestOrigin(req)));
+});
+
+app.delete('/api/cyber/stations/:id', requireUserAuth, (req: AuthedRequest, res) => {
+  const companyId = req.auth!.companyId;
+  const stations = loadCyberStations(companyId);
+  const next = stations.filter((s) => s.id !== req.params.id);
+  if (next.length === stations.length) {
+    res.status(404).json({ error: 'Estación no encontrada.' });
+    return;
+  }
+  saveCyberStations(companyId, next);
+  emitCyberState(companyId, resolveRequestOrigin(req));
+  res.json(buildPublicCyberState(companyId, resolveRequestOrigin(req)));
+});
+
+app.post('/api/cyber/stations/:id/start', requireUserAuth, (req: AuthedRequest, res) => {
+  const companyId = req.auth!.companyId;
+  const stations = loadCyberStations(companyId);
+  const st = stations.find((s) => s.id === req.params.id);
+  if (!st) {
+    res.status(404).json({ error: 'Estación no encontrada.' });
+    return;
+  }
+  const { modo, minutos, cliente, precioAcordado } = (req.body || {}) as {
+    modo?: 'fijo' | 'libre';
+    minutos?: number;
+    cliente?: string;
+    precioAcordado?: number;
+  };
+  const cfg = loadCyberConfig(companyId, resolveRequestOrigin(req));
+  const nowTs = Date.now();
+  st.cliente = String(cliente || 'Cliente Mostrador').trim().slice(0, 80);
+  st.inicioTs = nowTs;
+  st.pausadoTs = null;
+  st.segundosPausados = 0;
+  st.segundosRestantesAlPausar = 0;
+  st.desbloqueadoPor = req.auth!.username || 'Mostrador';
+
+  if (modo === 'libre') {
+    st.modo = 'libre';
+    st.estado = 'libre';
+    st.finTs = null;
+    st.minutosContratados = 0;
+    st.precioAcordado = 0;
+  } else {
+    const mins = Math.max(1, Math.min(1440, Math.round(Number(minutos) || cfg.minutosMinimos || 60)));
+    st.modo = 'fijo';
+    st.estado = 'en_uso';
+    st.minutosContratados = mins;
+    st.finTs = nowTs + mins * 60_000;
+    st.precioAcordado =
+      typeof precioAcordado === 'number' && precioAcordado >= 0
+        ? Number(precioAcordado.toFixed(2))
+        : computeStationPrice(st, cfg, mins);
+  }
+
+  saveCyberStations(companyId, stations);
+  emitCyberState(companyId, resolveRequestOrigin(req));
+  res.json(buildPublicCyberState(companyId, resolveRequestOrigin(req)));
+});
+
+app.post('/api/cyber/stations/:id/add-time', requireUserAuth, (req: AuthedRequest, res) => {
+  const companyId = req.auth!.companyId;
+  const stations = loadCyberStations(companyId);
+  const st = stations.find((s) => s.id === req.params.id);
+  if (!st) {
+    res.status(404).json({ error: 'Estación no encontrada.' });
+    return;
+  }
+  const addMin = Math.max(1, Math.min(1440, Math.round(Number(req.body?.minutos) || 15)));
+  const cfg = loadCyberConfig(companyId, resolveRequestOrigin(req));
+  const nowTs = Date.now();
+  const baseFin =
+    st.estado === 'pausada'
+      ? nowTs + (st.segundosRestantesAlPausar || 0) * 1000
+      : st.finTs && st.finTs > nowTs
+        ? st.finTs
+        : nowTs;
+
+  st.modo = 'fijo';
+  if (!st.inicioTs) st.inicioTs = nowTs;
+  st.minutosContratados = (st.minutosContratados || 0) + addMin;
+  if (st.estado === 'pausada') {
+    st.segundosRestantesAlPausar = (st.segundosRestantesAlPausar || 0) + addMin * 60;
+  } else {
+    st.finTs = baseFin + addMin * 60_000;
+    st.estado = 'en_uso';
+  }
+  const extraPrice =
+    typeof req.body?.precioExtra === 'number' && req.body.precioExtra >= 0
+      ? Number(req.body.precioExtra)
+      : computeStationPrice(st, cfg, addMin);
+  st.precioAcordado = Number(((st.precioAcordado || 0) + extraPrice).toFixed(2));
+
+  saveCyberStations(companyId, stations);
+  emitCyberState(companyId, resolveRequestOrigin(req));
+  res.json(buildPublicCyberState(companyId, resolveRequestOrigin(req)));
+});
+
+app.post('/api/cyber/stations/:id/pause', requireUserAuth, (req: AuthedRequest, res) => {
+  const companyId = req.auth!.companyId;
+  const stations = loadCyberStations(companyId);
+  const st = stations.find((s) => s.id === req.params.id);
+  if (!st) {
+    res.status(404).json({ error: 'Estación no encontrada.' });
+    return;
+  }
+  const nowTs = Date.now();
+  if (st.estado === 'pausada') {
+    const pausedSec = st.pausadoTs ? Math.max(0, Math.round((nowTs - st.pausadoTs) / 1000)) : 0;
+    st.segundosPausados = (st.segundosPausados || 0) + pausedSec;
+    st.pausadoTs = null;
+    if (st.modo === 'fijo') {
+      st.finTs = nowTs + Math.max(0, st.segundosRestantesAlPausar || 0) * 1000;
+      st.estado = (st.segundosRestantesAlPausar || 0) > 0 ? 'en_uso' : 'agotada';
+    } else if (st.modo === 'admin_libre') {
+      st.estado = 'admin_libre';
+    } else {
+      st.estado = 'libre';
+    }
+  } else if (st.estado === 'en_uso' || st.estado === 'libre' || st.estado === 'admin_libre') {
+    st.segundosRestantesAlPausar = getStationRemainingSeconds(st, nowTs);
+    st.pausadoTs = nowTs;
+    st.estado = 'pausada';
+  }
+
+  saveCyberStations(companyId, stations);
+  emitCyberState(companyId, resolveRequestOrigin(req));
+  res.json(buildPublicCyberState(companyId, resolveRequestOrigin(req)));
+});
+
+app.post('/api/cyber/stations/:id/transfer', requireUserAuth, (req: AuthedRequest, res) => {
+  const companyId = req.auth!.companyId;
+  const targetId = String(req.body?.targetStationId || '').trim();
+  const stations = loadCyberStations(companyId);
+  const src = stations.find((s) => s.id === req.params.id);
+  const dst = stations.find((s) => s.id === targetId);
+  if (!src || !dst) {
+    res.status(404).json({ error: 'Estación origen o destino no encontrada.' });
+    return;
+  }
+  if (src.id === dst.id) {
+    res.status(400).json({ error: 'Selecciona una PC diferente.' });
+    return;
+  }
+  if (dst.estado !== 'disponible') {
+    res.status(409).json({ error: `${dst.nombre} no está disponible.` });
+    return;
+  }
+
+  dst.estado = src.estado;
+  dst.modo = src.modo;
+  dst.cliente = src.cliente;
+  dst.inicioTs = src.inicioTs;
+  dst.finTs = src.finTs;
+  dst.pausadoTs = src.pausadoTs;
+  dst.segundosPausados = src.segundosPausados;
+  dst.segundosRestantesAlPausar = src.segundosRestantesAlPausar;
+  dst.minutosContratados = src.minutosContratados;
+  dst.precioAcordado = src.precioAcordado;
+  dst.desbloqueadoPor = src.desbloqueadoPor;
+
+  src.estado = 'disponible';
+  src.modo = 'ninguno';
+  src.cliente = '';
+  src.inicioTs = null;
+  src.finTs = null;
+  src.pausadoTs = null;
+  src.segundosPausados = 0;
+  src.segundosRestantesAlPausar = 0;
+  src.minutosContratados = 0;
+  src.precioAcordado = 0;
+  src.desbloqueadoPor = '';
+
+  saveCyberStations(companyId, stations);
+  emitCyberState(companyId, resolveRequestOrigin(req));
+  res.json(buildPublicCyberState(companyId, resolveRequestOrigin(req)));
+});
+
+app.post('/api/cyber/stations/:id/admin-unlock', requireUserAuth, (req: AuthedRequest, res) => {
+  const companyId = req.auth!.companyId;
+  const username = req.auth!.username || 'Admin';
+  const stations = loadCyberStations(companyId);
+  const st = stations.find((s) => s.id === req.params.id);
+  if (!st) {
+    res.status(404).json({ error: 'Estación no encontrada.' });
+    return;
+  }
+  const { mode, minutos } = (req.body || {}) as { mode?: 'fijo' | 'libre'; minutos?: number };
+  const nowTs = Date.now();
+  st.inicioTs = nowTs;
+  st.pausadoTs = null;
+  st.segundosPausados = 0;
+  st.desbloqueadoPor = username;
+  st.cliente = `Desbloqueo Admin (${username})`;
+  if (mode === 'fijo') {
+    const mins = Math.max(1, Math.min(720, Math.round(Number(minutos) || 60)));
+    st.modo = 'fijo';
+    st.estado = 'en_uso';
+    st.finTs = nowTs + mins * 60_000;
+    st.minutosContratados = mins;
+    st.precioAcordado = 0;
+  } else {
+    st.modo = 'admin_libre';
+    st.estado = 'admin_libre';
+    st.finTs = null;
+    st.minutosContratados = 0;
+    st.precioAcordado = 0;
+  }
+  saveCyberStations(companyId, stations);
+  const audit = appendAudit(
+    companyId,
+    username,
+    'Cyber Desbloqueo',
+    `${st.nombre} desbloqueada (${mode === 'fijo' ? `${minutos || 60} min` : 'Sin tiempo / Libre'})`
+  );
+  broadcastToCompany(companyId, 'actualizar_auditoria', audit);
+  emitCyberState(companyId, resolveRequestOrigin(req));
+  res.json(buildPublicCyberState(companyId, resolveRequestOrigin(req)));
+});
+
+app.post('/api/cyber/stations/:id/finish', requireUserAuth, (req: AuthedRequest, res) => {
+  const companyId = req.auth!.companyId;
+  const username = req.auth!.username || 'Mostrador';
+  const stations = loadCyberStations(companyId);
+  const st = stations.find((s) => s.id === req.params.id);
+  if (!st) {
+    res.status(404).json({ error: 'Estación no encontrada.' });
+    return;
+  }
+  const cfg = loadCyberConfig(companyId, resolveRequestOrigin(req));
+  const now = new Date();
+  const nowTs = now.getTime();
+  const elapsedSec = getStationElapsedSeconds(st, nowTs);
+  const elapsedMin = Math.max(1, Math.ceil(elapsedSec / 60));
+
+  const body = (req.body || {}) as {
+    total?: number;
+    metodoPago?: string;
+    registrarEnPos?: boolean;
+    notas?: string;
+  };
+
+  let computedTotal = 0;
+  if (st.modo === 'admin_libre') {
+    computedTotal = 0;
+  } else if (st.modo === 'fijo' && typeof st.precioAcordado === 'number' && st.precioAcordado > 0) {
+    computedTotal = st.precioAcordado;
+  } else {
+    computedTotal = computeStationPrice(st, cfg, elapsedMin);
+  }
+  const finalTotal =
+    typeof body.total === 'number' && body.total >= 0 ? Number(body.total.toFixed(2)) : computedTotal;
+  const metodoPago = String(body.metodoPago || 'Efectivo').trim().slice(0, 40);
+
+  let folioVenta: number | undefined;
+  if (body.registrarEnPos !== false && finalTotal > 0) {
+    const ventasPath = getCompanyFile(companyId, 'logs/ventas.json');
+    const ventas = loadJson<SaleRecord[]>(ventasPath, []);
+    const nextSaleId = ventas.length > 0 ? Math.max(...ventas.map((v) => v.id)) + 1 : 1001;
+    const saleRec: SaleRecord = {
+      id: nextSaleId,
+      fecha_registro: formatDateTime12h(now),
+      cliente: st.cliente || 'Cliente Cyber',
+      vendedor: username,
+      metodo_pago: metodoPago,
+      referencia: `Cyber ${st.nombre}`,
+      origen: 'Local',
+      gastos_adicionales: [],
+      comentario: body.notas
+        ? `Renta ${st.nombre} (${elapsedMin} min): ${body.notas}`
+        : `Renta Cyber ${st.nombre} (${elapsedMin} min)`,
+      productos: [
+        {
+          codigo: `CYBER-${st.nombre.replace(/\s+/g, '').toUpperCase()}`,
+          descripcion: `Renta ${st.nombre} (${elapsedMin} min)`,
+          cantidad: 1,
+          precio_venta: finalTotal,
+          precio_compra: 0,
+        },
+      ],
+      total: finalTotal,
+      registrado_por: username,
+    };
+    ventas.push(saleRec);
+    saveJson(ventasPath, ventas);
+    folioVenta = nextSaleId;
+    broadcastToCompany(companyId, 'actualizar_ventas', ventas);
+  }
+
+  const sessions = loadCyberSessions(companyId);
+  const record: CyberSessionRecord = {
+    id: `cs_${nowTs}_${crypto.randomBytes(2).toString('hex')}`,
+    stationId: st.id,
+    stationNombre: st.nombre,
+    cliente: st.cliente || 'Cliente Mostrador',
+    modo: st.modo === 'ninguno' ? 'fijo' : st.modo,
+    fecha: formatDate10(now),
+    inicioHora: st.inicioTs ? formatTime12h(new Date(st.inicioTs)) : formatTime12h(now),
+    finHora: formatTime12h(now),
+    minutosUsados: st.modo === 'fijo' && st.minutosContratados ? st.minutosContratados : elapsedMin,
+    total: finalTotal,
+    metodoPago,
+    folioVenta,
+    cobradoPor: username,
+    notas: body.notas ? String(body.notas).trim().slice(0, 180) : undefined,
+  };
+  sessions.push(record);
+  saveCyberSessions(companyId, sessions);
+
+  st.estado = 'disponible';
+  st.modo = 'ninguno';
+  st.cliente = '';
+  st.inicioTs = null;
+  st.finTs = null;
+  st.pausadoTs = null;
+  st.segundosPausados = 0;
+  st.segundosRestantesAlPausar = 0;
+  st.minutosContratados = 0;
+  st.precioAcordado = 0;
+  st.desbloqueadoPor = '';
+  saveCyberStations(companyId, stations);
+
+  emitCyberState(companyId, resolveRequestOrigin(req));
+  res.json({
+    session: record,
+    state: buildPublicCyberState(companyId, resolveRequestOrigin(req)),
+  });
+});
+
+app.get('/api/cyber/stations/:id/download/:kind', requireUserAuth, (req: AuthedRequest, res) => {
+  const companyId = req.auth!.companyId;
+  const kind = req.params.kind;
+  const stations = loadCyberStations(companyId);
+  const st = stations.find((s) => s.id === req.params.id);
+  if (!st) {
+    res.status(404).json({ error: 'Estación no encontrada.' });
+    return;
+  }
+  const comp = loadCompanies().find((c) => c.id === companyId);
+  const cfg = loadCyberConfig(companyId, resolveRequestOrigin(req));
+  const requestedUrl =
+    typeof req.query.serverUrl === 'string' && req.query.serverUrl.trim()
+      ? req.query.serverUrl.trim()
+      : cfg.servidorUrl || resolveRequestOrigin(req);
+  const safeFile = st.nombre.replace(/[^a-zA-Z0-9_-]/g, '_');
+
+  if (kind === 'windows') {
+    const bat = generateWindowsBlockerBat({
+      companyId,
+      companyName: comp?.nombre || 'CISTek Cyber',
+      station: st,
+      config: cfg,
+      serverUrl: requestedUrl,
+    });
+    res.setHeader('Content-Type', 'application/octet-stream');
+    res.setHeader('Content-Disposition', `attachment; filename="CISTek_Bloqueador_${safeFile}.bat"`);
+    res.send(bat);
+    return;
+  }
+
+  const html = generateStandaloneHtmlBlocker({
+    companyId,
+    companyName: comp?.nombre || 'CISTek Cyber',
+    station: st,
+    config: cfg,
+    serverUrl: requestedUrl,
+  });
+  res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="CISTek_Bloqueador_${safeFile}.html"`);
+  res.send(html);
+});
+
+// Public Station Agent endpoints (authenticated strictly by companyId + unique stationToken)
+app.post('/api/cyber/agent/heartbeat', (req, res) => {
+  const { companyId: rawComp, token: rawToken, agentVersion } = (req.body || {}) as {
+    companyId?: string;
+    token?: string;
+    agentVersion?: string;
+  };
+  const companyId = sanitizeIdentifier(String(rawComp || ''));
+  const token = String(rawToken || '').trim();
+  if (!companyId || !token) {
+    res.status(400).json({ error: 'companyId y token de estación requeridos.' });
+    return;
+  }
+  const stations = loadCyberStations(companyId);
+  const st = stations.find((s) => s.token === token);
+  if (!st) {
+    res.status(404).json({ error: 'Estación no registrada o token actualizado.' });
+    return;
+  }
+  const nowTs = Date.now();
+  const prevEstado = st.estado;
+  syncExpiredStations(stations, nowTs);
+  st.lastSeenTs = nowTs;
+  st.lastSeenIp = getClientIp(req);
+  if (agentVersion) st.lastAgentVersion = String(agentVersion).slice(0, 40);
+  saveCyberStations(companyId, stations);
+  if (prevEstado !== st.estado) {
+    emitCyberState(companyId, resolveRequestOrigin(req));
+  } else {
+    broadcastToCompany(companyId, 'actualizar_cyber', buildPublicCyberState(companyId, resolveRequestOrigin(req)));
+  }
+
+  const cfg = loadCyberConfig(companyId, resolveRequestOrigin(req));
+  const comp = loadCompanies().find((c) => c.id === companyId);
+  res.json({
+    ok: true,
+    companyName: comp?.nombre || 'CISTek Cyber',
+    stationId: st.id,
+    stationName: st.nombre,
+    estado: st.estado,
+    modo: st.modo,
+    cliente: st.cliente || '',
+    remainingSec: getStationRemainingSeconds(st, nowTs),
+    elapsedSec: getStationElapsedSeconds(st, nowTs),
+    mensajeBloqueo: cfg.mensajeBloqueo,
+    offlineAdminUsuario: cfg.offlineAdmin?.usuario || '',
+    offlineAdminSalt: cfg.offlineAdmin?.salt || '',
+    offlineAdminHash: cfg.offlineAdmin?.hash || '',
+    serverTimeTs: nowTs,
+  });
+});
+
+app.post('/api/cyber/agent/unlock', (req, res) => {
+  const { companyId: rawComp, token: rawToken, adminIdentifier, adminPassword, mode, minutes } = (req.body || {}) as {
+    companyId?: string;
+    token?: string;
+    adminIdentifier?: string;
+    adminPassword?: string;
+    mode?: 'fijo' | 'libre';
+    minutes?: number;
+  };
+  const companyId = sanitizeIdentifier(String(rawComp || ''));
+  const token = String(rawToken || '').trim();
+  if (!companyId || !token || !adminIdentifier || !adminPassword) {
+    res.status(400).json({ error: 'Datos de desbloqueo incompletos.' });
+    return;
+  }
+  const stations = loadCyberStations(companyId);
+  const st = stations.find((s) => s.token === token);
+  if (!st) {
+    res.status(404).json({ error: 'Estación no encontrada.' });
+    return;
+  }
+  const admin = verifyCompanyAdminOrMaster(companyId, String(adminIdentifier), String(adminPassword));
+  if (!admin) {
+    res.status(401).json({ error: 'Credenciales de administrador incorrectas.' });
+    return;
+  }
+
+  const nowTs = Date.now();
+  st.inicioTs = nowTs;
+  st.pausadoTs = null;
+  st.segundosPausados = 0;
+  st.desbloqueadoPor = admin.nombre;
+  st.cliente = `Desbloqueo Admin (${admin.nombre})`;
+  if (mode === 'fijo') {
+    const mins = Math.max(1, Math.min(720, Math.round(Number(minutes) || 60)));
+    st.modo = 'fijo';
+    st.estado = 'en_uso';
+    st.finTs = nowTs + mins * 60_000;
+    st.minutosContratados = mins;
+    st.precioAcordado = 0;
+  } else {
+    st.modo = 'admin_libre';
+    st.estado = 'admin_libre';
+    st.finTs = null;
+    st.minutosContratados = 0;
+    st.precioAcordado = 0;
+  }
+  saveCyberStations(companyId, stations);
+  const audit = appendAudit(
+    companyId,
+    admin.nombre,
+    'Cyber Desbloqueo Remoto',
+    `${st.nombre} desbloqueada desde terminal (${mode === 'fijo' ? `${minutes || 60} min` : 'Sin tiempo / Libre'})`
+  );
+  broadcastToCompany(companyId, 'actualizar_auditoria', audit);
+  emitCyberState(companyId, resolveRequestOrigin(req));
+  res.json({
+    ok: true,
+    estado: st.estado,
+    modo: st.modo,
+    remainingSec: getStationRemainingSeconds(st, nowTs),
+    autorizadoPor: admin.nombre,
+  });
+});
 
 // ==========================================
 // VITE / STATIC SPA SERVING

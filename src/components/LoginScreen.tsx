@@ -406,7 +406,16 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onAuthenticated }) => 
           Authorization: `Bearer ${accessToken}`,
           ...getTunnelHeaders(googleLoginUrl),
         },
-        body: JSON.stringify({ companyId: connectedCompany?.id }),
+        body: JSON.stringify({
+          companyId: connectedCompany?.id,
+          requireUserSelect: (() => {
+            try {
+              return sessionStorage.getItem('cistek_require_user_select') === '1';
+            } catch {
+              return false;
+            }
+          })(),
+        }),
       });
       const contentType = rawRes.headers.get('content-type') || '';
       if (!contentType.includes('application/json')) {
@@ -461,6 +470,8 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onAuthenticated }) => 
           role: 'admin',
         });
         setFirstAdminEmail(data.company?.correo || '');
+        setUserIdentifier('');
+        setUserPass('');
         setStep(data.needsFirstAdmin ? 'first_admin' : 'user_login');
       }
     },
@@ -604,9 +615,22 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onAuthenticated }) => 
         body: JSON.stringify({
           correo: directEmail,
           password: directPass,
+          companyId: connectedCompany?.id,
+          requireUserSelect: (() => {
+            try {
+              return sessionStorage.getItem('cistek_require_user_select') === '1';
+            } catch {
+              return false;
+            }
+          })(),
         }),
       });
       if (res.mode === 'user' && res.token && res.user) {
+        try {
+          sessionStorage.removeItem('cistek_require_user_select');
+        } catch {
+          // Ignore
+        }
         if (rememberDevice && res.company?.id !== 'master') {
           saveRememberedCompany(res.company);
         }
@@ -617,6 +641,8 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onAuthenticated }) => 
         setConnectedCompany(res.company);
         if (rememberDevice) saveRememberedCompany(res.company);
         setFirstAdminEmail(res.company?.correo || directEmail);
+        setUserIdentifier('');
+        setUserPass('');
         setStep(res.needsFirstAdmin ? 'first_admin' : 'user_login');
       }
     } catch (err) {
@@ -691,6 +717,8 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onAuthenticated }) => 
       setConnectedCompany(data.company);
       if (rememberDevice) saveRememberedCompany(data.company);
       setFirstAdminEmail(data.company?.correo || '');
+      setUserIdentifier('');
+      setUserPass('');
       setStep(data.needsFirstAdmin ? 'first_admin' : 'user_login');
     } catch (err) {
       const apiErr = err as Error & { expired?: boolean; correo?: string };
@@ -816,6 +844,11 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onAuthenticated }) => 
           }),
         }
       );
+      try {
+        sessionStorage.removeItem('cistek_require_user_select');
+      } catch {
+        // Ignore
+      }
       if (rememberDevice) saveRememberedCompany(res.company);
       setAuthToken(res.token);
       onAuthenticated(res.token, res.company, res.user);
