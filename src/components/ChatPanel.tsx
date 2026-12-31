@@ -58,6 +58,7 @@ interface ChatPanelProps {
   incomingMessages: ChatMessage[];
   incomingTyping?: { emisor: string; destino: string; typing: boolean; ts: number } | null;
   incomingReadReceipt?: { conversacion: string; lector: string; ts: number } | null;
+  reloadSignal?: { conv: string; ts: number } | null;
   onToggleDock?: () => void;
   onSendTyping?: (destino: string, typing: boolean) => void;
   gymOnlyMode?: boolean;
@@ -110,6 +111,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
   incomingMessages,
   incomingTyping,
   incomingReadReceipt,
+  reloadSignal,
   onToggleDock,
   onSendTyping,
   gymOnlyMode = false,
@@ -221,6 +223,16 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
       void loadHistory(activeChat, 0, false);
     }
   }, [open, activeChat]);
+
+  useEffect(() => {
+    if (!reloadSignal || !activeChat) return;
+    if (reloadSignal.conv === activeChat) {
+      setMessages([]);
+      setTotalMsgs(0);
+      setOffset(0);
+      if (open) void loadHistory(activeChat, 0, false);
+    }
+  }, [reloadSignal, activeChat, open]);
 
   useEffect(() => {
     if (!open || !activeChat || incomingMessages.length === 0) return;

@@ -67,6 +67,18 @@
   background-color: var(--cistek-accent-soft) !important;
 }
 
+.cistek-logo-bubble {
+  border-color: var(--cistek-accent);
+  box-shadow:
+    0 0 0 2px color-mix(in srgb, var(--cistek-accent) 28%, transparent),
+    0 4px 14px var(--cistek-accent-soft);
+}
+
+.cistek-bubble-header {
+  background: linear-gradient(135deg, var(--cistek-accent) 0%, var(--cistek-accent-hover) 100%);
+  color: #ffffff;
+}
+
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }

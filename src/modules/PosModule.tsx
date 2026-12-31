@@ -85,6 +85,8 @@ interface PosModuleProps {
   compras: PurchaseRecord[];
   cuentasClientes: AccountLedgerEntry[];
   cuentasEmp?: AccountLedgerEntry[];
+  livePosSettings?: PosSettingsConfig | null;
+  liveRoutes?: DeliveryRouteRecord[] | null;
   onLocalBootstrapUpdate?: (updater: (prev: BootstrapData) => BootstrapData) => void;
   notify: (title: string, msg: string) => void;
 }
@@ -140,6 +142,8 @@ export const PosModule: React.FC<PosModuleProps> = ({
   compras,
   cuentasClientes,
   cuentasEmp = [],
+  livePosSettings,
+  liveRoutes,
   onLocalBootstrapUpdate,
   notify,
 }) => {
@@ -296,6 +300,18 @@ export const PosModule: React.FC<PosModuleProps> = ({
       })
       .catch(() => undefined);
   }, [company.id, username, canSell]);
+
+  useEffect(() => {
+    if (livePosSettings && livePosSettings.ticketFormat) {
+      setPosSettings(livePosSettings);
+    }
+  }, [livePosSettings]);
+
+  useEffect(() => {
+    if (Array.isArray(liveRoutes)) {
+      setRoutes(liveRoutes);
+    }
+  }, [liveRoutes]);
 
   const sellerOptions = useMemo(() => {
     const names = new Set<string>([username]);

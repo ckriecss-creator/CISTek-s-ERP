@@ -410,7 +410,10 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onAuthenticated }) => 
           companyId: connectedCompany?.id,
           requireUserSelect: (() => {
             try {
-              return sessionStorage.getItem('cistek_require_user_select') === '1';
+              return (
+                sessionStorage.getItem('cistek_require_user_select') === '1' ||
+                localStorage.getItem('cistek_require_user_select') === '1'
+              );
             } catch {
               return false;
             }
@@ -437,6 +440,12 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onAuthenticated }) => 
       setBridgePasteToken('');
 
       if (data.mode === 'user') {
+        try {
+          sessionStorage.removeItem('cistek_require_user_select');
+          localStorage.removeItem('cistek_require_user_select');
+        } catch {
+          // Ignore
+        }
         if (rememberDevice && data.company?.id !== 'master') {
           saveRememberedCompany(data.company);
         }
@@ -618,7 +627,10 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onAuthenticated }) => 
           companyId: connectedCompany?.id,
           requireUserSelect: (() => {
             try {
-              return sessionStorage.getItem('cistek_require_user_select') === '1';
+              return (
+                sessionStorage.getItem('cistek_require_user_select') === '1' ||
+                localStorage.getItem('cistek_require_user_select') === '1'
+              );
             } catch {
               return false;
             }
@@ -628,6 +640,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onAuthenticated }) => 
       if (res.mode === 'user' && res.token && res.user) {
         try {
           sessionStorage.removeItem('cistek_require_user_select');
+          localStorage.removeItem('cistek_require_user_select');
         } catch {
           // Ignore
         }
@@ -846,6 +859,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onAuthenticated }) => 
       );
       try {
         sessionStorage.removeItem('cistek_require_user_select');
+        localStorage.removeItem('cistek_require_user_select');
       } catch {
         // Ignore
       }

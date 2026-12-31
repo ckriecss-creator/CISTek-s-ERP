@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import { apiRequest } from '../lib/api';
+import { CyberBlockersSection } from './CyberBlockersSection';
 import { ServerQrPairing } from './ServerQrPairing';
 import {
   downloadPortableBackupFile,
@@ -1554,6 +1555,14 @@ export const PreferencesModal: React.FC<PreferencesModalProps> = ({
               </div>
             </div>
           )}
+
+          {/* BLOQUEADORES CYBER REGISTRADOS */}
+          {company &&
+            (role === 'admin' ||
+              role === 'creador' ||
+              (company.areas_personalizadas || []).some(
+                (a) => a.activa && (a.id === 'cyber' || /cyber|ciber/i.test(a.nombre || ''))
+              )) && <CyberBlockersSection open={open} notify={notify} />}
         </div>
 
         <div className="mt-6 flex gap-2">

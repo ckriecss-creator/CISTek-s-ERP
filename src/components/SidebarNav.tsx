@@ -41,6 +41,7 @@ import type {
   SystemConfig,
 } from '../types/erp';
 import { PWAInstallButton } from './PWAInstallButton';
+import { BrandLogoBubbles } from './BrandLogoBubbles';
 import { getBundledAppVersion } from '../lib/updater';
 import { isNativeAndroid } from '../lib/notifications';
 
@@ -318,6 +319,13 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
   const isOperativoDash = dashboardLayout === 'operativo';
   const isAnaliticoDash = dashboardLayout === 'analitico';
 
+  const activeSectionTitle =
+    activeModule === 'inicio'
+      ? 'Dashboard'
+      : navItems.find((i) => i.key === activeModule)?.shortLabel ||
+        navItems.find((i) => i.key === activeModule)?.label ||
+        company.nombre;
+
   const seasonalStripeEl = seasonalTheme ? (
     <div
       className="h-1 w-full shrink-0"
@@ -368,78 +376,82 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
       {/* ==================================================
           MOBILE TOP BAR (Android/Smartphone) — THEMED
           ================================================== */}
-      <header className="cistek-panel-menu sticky top-0 z-30 flex flex-col border-b border-slate-200 backdrop-blur-md dark:border-white/10 lg:hidden">
+      <header className="cistek-bubble-header sticky top-0 z-30 flex flex-col shadow-md lg:hidden">
         {seasonalStripeEl}
-        <div className="flex h-14 items-center justify-between px-3">
-        <div className="flex min-w-0 items-center gap-2.5">
-          <button
-            type="button"
-            onClick={() => setMobileDrawerOpen(true)}
-            aria-label="Abrir menú"
-            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
-          >
-            <Menu className="h-5 w-5" />
-          </button>
-          <img
-            src={sys.logo ? buildUploadUrl(company.id, sys.logo) : '/cistek-logo.png'}
-            alt={company.nombre}
-            className="h-9 w-9 shrink-0 rounded-lg object-cover shadow-xs"
-            referrerPolicy="no-referrer"
-          />
-          <span className="truncate text-sm font-bold text-slate-900 dark:text-white">
-            {company.nombre}
-          </span>
-        </div>
-        <div className="flex shrink-0 items-center gap-1.5">
-          <button
-            type="button"
-            onClick={onRequestNotifications}
-            aria-label="Activar notificaciones y vibración"
-            title={
-              notifPermission === 'granted'
-                ? 'Notificaciones de pantalla bloqueada activas'
-                : 'Activar notificaciones y vibración'
-            }
-            className={`flex h-11 w-11 items-center justify-center rounded-xl border ${
-              notifPermission === 'granted'
-                ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
-                : 'border-amber-500/40 bg-amber-500/15 text-amber-600 dark:text-amber-400'
-            }`}
-          >
-            {notifPermission === 'granted' ? (
-              <BellRing className="h-5 w-5" />
-            ) : (
-              <Bell className="h-5 w-5" />
-            )}
-          </button>
-          <button
-            type="button"
-            onClick={onToggleFullscreen}
-            aria-label={isFullscreen ? 'Salir de pantalla completa' : 'Activar pantalla completa'}
-            title={isFullscreen ? 'Salir de pantalla completa' : 'Pantalla completa (POS táctil)'}
-            className={`flex h-11 w-11 items-center justify-center rounded-xl border ${
-              isFullscreen
-                ? 'border-sky-500/50 bg-sky-500/15 text-sky-600 dark:text-sky-400'
-                : 'border-slate-200 bg-white/80 text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:bg-white/5 dark:text-slate-200 dark:hover:bg-slate-800'
-            }`}
-          >
-            {isFullscreen ? <Minimize2 className="h-5 w-5" /> : <Maximize2 className="h-5 w-5" />}
-          </button>
-          <PWAInstallButton compact />
-          <button
-            type="button"
-            onClick={onOpenChat}
-            aria-label="Abrir chat"
-            className="relative flex h-11 w-11 items-center justify-center rounded-xl bg-blue-600 text-white"
-          >
-            <MessageSquare className="h-5 w-5" />
-            {unreadTotal > 0 && (
-              <span className="absolute -right-1 -top-1 rounded-full bg-red-600 px-1.5 text-[10px] font-bold text-white tabular-nums">
-                {unreadTotal}
-              </span>
-            )}
-          </button>
-        </div>
+        <div className="flex h-15 items-center justify-between gap-2 px-3">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => setMobileDrawerOpen(true)}
+              aria-label="Abrir menú"
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-white hover:bg-white/15"
+            >
+              <Menu className="h-6 w-6" />
+            </button>
+            <BrandLogoBubbles
+              companyId={company.id}
+              companyName={company.nombre}
+              companyLogo={sys.logo}
+              size="md"
+              layout="row"
+              surface="accent"
+              onClick={() => handleSelect('inicio')}
+              title={`${company.nombre} · CISTek ERP`}
+            />
+            <span className="truncate text-base font-bold tracking-tight text-white">
+              {activeSectionTitle}
+            </span>
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              onClick={onRequestNotifications}
+              aria-label="Activar notificaciones y vibración"
+              title={
+                notifPermission === 'granted'
+                  ? 'Notificaciones de pantalla bloqueada activas'
+                  : 'Activar notificaciones y vibración'
+              }
+              className={`flex h-10 w-10 items-center justify-center rounded-xl border ${
+                notifPermission === 'granted'
+                  ? 'border-white/35 bg-white/20 text-white'
+                  : 'border-amber-200/70 bg-amber-400/25 text-white'
+              }`}
+            >
+              {notifPermission === 'granted' ? (
+                <BellRing className="h-5 w-5" />
+              ) : (
+                <Bell className="h-5 w-5" />
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={onToggleFullscreen}
+              aria-label={isFullscreen ? 'Salir de pantalla completa' : 'Activar pantalla completa'}
+              title={isFullscreen ? 'Salir de pantalla completa' : 'Pantalla completa (POS táctil)'}
+              className={`flex h-10 w-10 items-center justify-center rounded-xl border ${
+                isFullscreen
+                  ? 'border-white/50 bg-white/25 text-white'
+                  : 'border-white/25 bg-white/10 text-white hover:bg-white/20'
+              }`}
+            >
+              {isFullscreen ? <Minimize2 className="h-5 w-5" /> : <Maximize2 className="h-5 w-5" />}
+            </button>
+            <PWAInstallButton compact />
+            <button
+              type="button"
+              onClick={onOpenChat}
+              aria-label="Abrir chat"
+              className="relative flex h-10 w-10 items-center justify-center rounded-xl border border-white/30 bg-white/20 text-white hover:bg-white/30"
+            >
+              <MessageSquare className="h-5 w-5" />
+              {unreadTotal > 0 && (
+                <span className="absolute -right-1 -top-1 rounded-full bg-red-600 px-1.5 text-[10px] font-bold text-white tabular-nums shadow-xs">
+                  {unreadTotal}
+                </span>
+              )}
+            </button>
+          </div>
         </div>
       </header>
 
@@ -452,19 +464,29 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
           />
           <div className="cistek-panel-menu relative z-10 flex h-full w-72 max-w-[85vw] flex-col border-r border-slate-200 dark:border-white/10">
             {seasonalStripeEl}
-            <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3 dark:border-slate-800">
-              <div className="min-w-0">
-                <div className="truncate text-sm font-bold text-slate-900 dark:text-white">
-                  {user.nombre}
-                </div>
-                <div className="truncate text-xs text-slate-500">
-                  {user.role} · {company.nombre}
+            <div className="cistek-bubble-header flex items-center justify-between gap-2 px-4 py-3.5 shadow-xs">
+              <div className="flex min-w-0 items-center gap-2.5">
+                <BrandLogoBubbles
+                  companyId={company.id}
+                  companyName={company.nombre}
+                  companyLogo={sys.logo}
+                  size="sm"
+                  layout="row"
+                  surface="accent"
+                />
+                <div className="min-w-0">
+                  <div className="truncate text-sm font-bold text-white">
+                    {user.nombre}
+                  </div>
+                  <div className="truncate text-[11px] text-white/80">
+                    {user.role} · {company.nombre}
+                  </div>
                 </div>
               </div>
               <button
                 type="button"
                 onClick={() => setMobileDrawerOpen(false)}
-                className="flex h-10 w-10 items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-white/90 hover:bg-white/15"
               >
                 <X className="h-5 w-5" />
               </button>
@@ -654,18 +676,20 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
             }`}
           >
             {/* Brand */}
-            <div className="flex shrink-0 items-center gap-2.5">
-              <img
-                src={sys.logo ? buildUploadUrl(company.id, sys.logo) : '/cistek-logo.png'}
-                alt={company.nombre}
-                className={`rounded-xl object-cover shadow-xs ${
-                  dashboardLayout === 'compacto' ? 'h-8 w-8' : 'h-10 w-10'
-                }`}
-                referrerPolicy="no-referrer"
+            <div className="flex shrink-0 items-center gap-3">
+              <BrandLogoBubbles
+                companyId={company.id}
+                companyName={company.nombre}
+                companyLogo={sys.logo}
+                size={dashboardLayout === 'compacto' ? 'sm' : 'md'}
+                layout="row"
+                surface="panel"
+                onClick={() => handleSelect('inicio')}
+                title={`${company.nombre} · CISTek ERP`}
               />
               <div className="min-w-0 leading-tight">
-                <div className="max-w-[160px] truncate text-xs font-bold text-slate-900 dark:text-white">
-                  {company.nombre}
+                <div className="max-w-[160px] truncate text-xs font-extrabold text-slate-900 dark:text-white">
+                  {activeModule === 'inicio' ? company.nombre : activeSectionTitle}
                 </div>
                 {dashboardLayout !== 'compacto' && (
                   <div className="truncate text-[10px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
@@ -866,31 +890,22 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
           )}
 
           {/* .nav-top */}
-          <div className="shrink-0 border-b border-slate-200 px-3 pt-6 pb-4 dark:border-white/10">
-            <div className="mb-3 flex min-h-[56px] items-center justify-center">
-              {sys.logo ? (
-                <img
-                  src={buildUploadUrl(company.id, sys.logo)}
-                  alt={company.nombre}
-                  className={`rounded-xl object-contain drop-shadow-xs ${
-                    isCompactRail ? 'h-11 w-11' : 'h-16 w-16'
-                  }`}
-                  referrerPolicy="no-referrer"
-                />
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => setCollapsed((c) => !c)}
-                  className="flex flex-col items-center justify-center gap-1.5 text-center"
-                >
-                  <img
-                    src="/cistek-logo.png"
-                    alt="CISTek's ERP"
-                    className={`rounded-xl object-cover shadow-sm transition-all ${
-                      isCompactRail ? 'h-11 w-11' : 'h-20 w-20'
-                    }`}
-                  />
-                </button>
+          <div className="shrink-0 border-b border-slate-200 px-3 pt-5 pb-4 dark:border-white/10">
+            <div className="mb-3 flex min-h-[56px] flex-col items-center justify-center gap-2">
+              <BrandLogoBubbles
+                companyId={company.id}
+                companyName={company.nombre}
+                companyLogo={sys.logo}
+                size={isCompactRail ? 'md' : 'lg'}
+                layout={isCompactRail ? 'stacked' : 'row'}
+                surface="panel"
+                onClick={() => setCollapsed((c) => !c)}
+                title={`${company.nombre} · CISTek ERP`}
+              />
+              {!isCompactRail && (
+                <span className="max-w-full truncate text-xs font-extrabold tracking-tight text-slate-800 dark:text-slate-100">
+                  {company.nombre}
+                </span>
               )}
             </div>
 

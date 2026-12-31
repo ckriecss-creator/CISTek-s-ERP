@@ -75,8 +75,10 @@ import type {
   CalendarEvent,
   ChatMessage,
   CyberStatePayload,
+  DeliveryRouteRecord,
   GlobalUiConfig,
   ModuleKey,
+  PosSettingsConfig,
   PostItNote,
   PublicCompany,
   PublicUser,
@@ -144,6 +146,9 @@ export default function App() {
   const [latestUpdates, setLatestUpdates] = useState<LatestUpdatesResponse | null>(null);
   const [canManageUpdates, setCanManageUpdates] = useState(false);
   const [cyberState, setCyberState] = useState<CyberStatePayload | null>(null);
+  const [livePosSettings, setLivePosSettings] = useState<PosSettingsConfig | null>(null);
+  const [liveRoutes, setLiveRoutes] = useState<DeliveryRouteRecord[] | null>(null);
+  const [chatReloadSignal, setChatReloadSignal] = useState<{ conv: string; ts: number } | null>(null);
 
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimerRef = useRef<number | null>(null);
@@ -636,6 +641,23 @@ export default function App() {
               case 'actualizar_cyber':
                 setCyberState(payload as CyberStatePayload);
                 return prev;
+              case 'actualizar_pos_settings':
+                setLivePosSettings(payload as PosSettingsConfig);
+                return prev;
+              case 'actualizar_rutas':
+                setLiveRoutes(Array.isArray(payload) ? (payload as DeliveryRouteRecord[]) : []);
+                return prev;
+              case 'fuerza_recarga_chat': {
+                const info = (payload || {}) as { conversacion?: string };
+                const conv = info.conversacion || 'GENERAL';
+                setChatReloadSignal({ conv, ts: Date.now() });
+                return {
+                  ...prev,
+                  chatSidebar: prev.chatSidebar.filter((m) =>
+                    conv === 'GENERAL' ? m.destino !== 'GENERAL' : true
+                  ),
+                };
+              }
               case 'usuarios_chat_actualizados':
                 return { ...prev, usuarios: payload as BootstrapData['usuarios'] };
               case 'sys_actualizado':
@@ -895,6 +917,9 @@ export default function App() {
     setAuthToken(null);
     setToken(null);
     setState(null);
+    setLivePosSettings(null);
+    setLiveRoutes(null);
+    setChatReloadSignal(null);
     setActiveModule('inicio');
   };
 
@@ -908,6 +933,7 @@ export default function App() {
     try {
       localStorage.removeItem('cistek_remembered_company');
       sessionStorage.setItem('cistek_require_user_select', '1');
+      localStorage.setItem('cistek_require_user_select', '1');
     } catch {
       // Ignore storage error
     }
@@ -916,6 +942,9 @@ export default function App() {
     setToken(null);
     setState(null);
     setCyberState(null);
+    setLivePosSettings(null);
+    setLiveRoutes(null);
+    setChatReloadSignal(null);
     setActiveModule('inicio');
   };
 
@@ -1388,6 +1417,8 @@ export default function App() {
             compras={state.compras}
             cuentasClientes={state.cuentasClientes}
             cuentasEmp={state.cuentasEmp}
+            livePosSettings={livePosSettings}
+            liveRoutes={liveRoutes}
             onLocalBootstrapUpdate={(updater) =>
               setState((prev) => (prev ? updater(prev) : prev))
             }
@@ -1539,6 +1570,7 @@ export default function App() {
             incomingMessages={incomingChatMsgs}
             incomingTyping={incomingTyping}
             incomingReadReceipt={incomingReadReceipt}
+            reloadSignal={chatReloadSignal}
             onToggleDock={() => void handleToggleChatDocked()}
             onSendTyping={(destino, typing) => {
               try {
@@ -1697,6 +1729,7 @@ export default function App() {
         incomingMessages={incomingChatMsgs}
         incomingTyping={incomingTyping}
         incomingReadReceipt={incomingReadReceipt}
+        reloadSignal={chatReloadSignal}
         onToggleDock={() => void handleToggleChatDocked()}
         onSendTyping={(destino, typing) => {
           try {

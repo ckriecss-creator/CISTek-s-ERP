@@ -3433,7 +3433,10 @@ const BACKUP_SECTION_FILES = new Set<string>([
   'config/compras.json',
   'config/inventario.json',
   'config/menu_dia.json',
+  'config/pos_catalogo.json',
+  'config/pos_settings.json',
   'config/proveedores.json',
+  'config/restaurante_menu.json',
   'config/sistema.json',
   CYBER_CONFIG_FILE,
   CYBER_STATIONS_FILE,
@@ -3451,10 +3454,12 @@ const BACKUP_SECTION_FILES = new Set<string>([
   'logs/cotizaciones.json',
   'logs/cuentas_clientes.json',
   'logs/cuentas_empleados.json',
+  'logs/envios_digitales.json',
   'logs/pedidos_pos.json',
   'logs/restaurante_historial.json',
   'logs/restaurante_mesas.json',
   'logs/restaurante_pedidos.json',
+  'logs/rutas_entregas.json',
   'logs/ventas.json',
   'scheduled/prog.json',
 ]);
@@ -5585,7 +5590,7 @@ app.post('/api/pos/inventory/ai-analyze', requireUserAuth, async (req: AuthedReq
     const focus = String((req.body as { focus?: string })?.focus ?? '').slice(0, 300);
     const inv = loadJson<ProductItem[]>(getCompanyFile(companyId, 'config/inventario.json'), []);
     const ventas = loadJson<Array<{ items?: Array<{ codigo?: string; qty?: number; cantidad?: number }> }>>(
-      getCompanyFile(companyId, 'config/ventas.json'),
+      getCompanyFile(companyId, 'logs/ventas.json'),
       []
     );
     const recentSalesQtyByCode: Record<string, number> = {};
