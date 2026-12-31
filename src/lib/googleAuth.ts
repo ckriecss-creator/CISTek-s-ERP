@@ -15,9 +15,57 @@ export const SCOPES = [
   'https://www.googleapis.com/auth/userinfo.profile',
 ];
 
+/** Default active HTTPS relay origin (override with VITE_GOOGLE_RELAY_ORIGIN when published or using a custom domain) */
+export const DEFAULT_DEV_GOOGLE_RELAY_ORIGIN =
+  'https://ais-dev-vhjhvkydbuvho2vgnqgqo7-597411182357.us-west1.run.app';
+
+export const BRIDGE_STATE_KEY = 'cistek_google_bridge_state';
+export const BRIDGE_REDIRECT_FLAG_KEY = 'cistek_google_bridge_redirect';
+
+function isIpv4OrPrivateHost(host: string): boolean {
+  const lower = (host || '').toLowerCase();
+  if (!lower) return true;
+  if (lower === 'localhost' || lower === '127.0.0.1' || lower === '0.0.0.0') return true;
+  if (/^100\.(6[4-9]|[7-9]\d|1[0-1]\d|12[0-7])\./.test(lower)) return true;
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(lower)) return true;
+  return false;
+}
+
+export function getConfiguredGoogleRelayOrigin(): string {
+  try {
+    const envVal = (
+      (import.meta as unknown as { env?: Record<string, string | undefined> }).env
+        ?.VITE_GOOGLE_RELAY_ORIGIN || ''
+    )
+      .trim()
+      .replace(/\/+$/, '');
+    if (/^https:\/\/[^\s/]+$/i.test(envVal)) {
+      return envVal;
+    }
+  } catch {
+    // Ignore env read errors
+  }
+  return DEFAULT_DEV_GOOGLE_RELAY_ORIGIN;
+}
+
 /** Authorized HTTPS origin hosted in Firebase Auth for external-browser Google Sign-In relay */
-export const AUTHORIZED_GOOGLE_RELAY_ORIGIN =
-  'https://ais-pre-vhjhvkydbuvho2vgnqgqo7-597411182357.us-west1.run.app';
+export const AUTHORIZED_GOOGLE_RELAY_ORIGIN = getConfiguredGoogleRelayOrigin();
+
+export function getGoogleRelayOrigin(): string {
+  if (typeof window !== 'undefined') {
+    // When running locally on PC / Electron (localhost or 127.0.0.1), open the bridge
+    // directly on the local server using "localhost" (always authorized in Firebase Auth)
+    // so login works reliably with zero dependency on external preview/published URLs.
+    if (canUseLocalhostGoogleCallback()) {
+      const port = window.location.port ? `:${window.location.port}` : '';
+      return `http://localhost${port}`;
+    }
+    if (window.location.protocol === 'https:' && !isIpv4OrPrivateHost(window.location.hostname)) {
+      return window.location.origin;
+    }
+  }
+  return getConfiguredGoogleRelayOrigin();
+}
 
 const provider = new GoogleAuthProvider();
 SCOPES.forEach((scope) => provider.addScope(scope));
@@ -43,10 +91,11 @@ export function needsExternalGoogleBrowser(): boolean {
   if (isNativeCapacitorApp() || isElectronApp() || isInAppWebView()) return true;
   const host = window.location.hostname.toLowerCase();
   const proto = window.location.protocol;
+  // Normal desktop browser on http://localhost can run Firebase popup directly
+  // (with localhost bridge fallback if blocked).
+  if (proto === 'http:' && host === 'localhost') return false;
   if (proto === 'http:' || proto === 'file:' || proto === 'capacitor:') return true;
-  if (host === 'localhost' || host === '127.0.0.1' || host === '0.0.0.0') return true;
-  if (/^100\.(6[4-9]|[7-9]\d|1[0-1]\d|12[0-7])\./.test(host)) return true;
-  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host)) return true;
+  if (isIpv4OrPrivateHost(host)) return true;
   return false;
 }
 
@@ -87,7 +136,7 @@ export function buildExternalGoogleRelayUrl(code: string): string {
   if (canUseLocalhostGoogleCallback() && typeof window !== 'undefined') {
     params.set('callback', window.location.origin);
   }
-  return `${AUTHORIZED_GOOGLE_RELAY_ORIGIN}/?${params.toString()}`;
+  return `${getGoogleRelayOrigin()}/?${params.toString()}`;
 }
 
 export function extractGoogleBridgeParams(): {
@@ -97,9 +146,26 @@ export function extractGoogleBridgeParams(): {
 } {
   if (typeof window === 'undefined') return { active: false, code: '', callback: '' };
   const params = new URLSearchParams(window.location.search);
-  const active = params.get('google_bridge') === '1';
-  const code = (params.get('code') || '').trim();
-  const rawCallback = (params.get('callback') || '').trim();
+  const queryActive = params.get('google_bridge') === '1';
+  let redirectPending = false;
+  let storedCode = '';
+  let storedCallback = '';
+  try {
+    redirectPending = sessionStorage.getItem(BRIDGE_REDIRECT_FLAG_KEY) === '1';
+    if (redirectPending && !queryActive) {
+      const saved = sessionStorage.getItem(BRIDGE_STATE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved) as { code?: string; callback?: string };
+        storedCode = (parsed.code || '').trim();
+        storedCallback = (parsed.callback || '').trim();
+      }
+    }
+  } catch {
+    // ignore storage errors
+  }
+  const active = queryActive || redirectPending;
+  const code = (params.get('code') || storedCode || '').trim();
+  const rawCallback = (params.get('callback') || storedCallback || '').trim();
   const safeCallback = /^http:\/\/(localhost|127\.0\.0\.1)(:\d{1,5})?$/.test(rawCallback)
     ? rawCallback
     : '';

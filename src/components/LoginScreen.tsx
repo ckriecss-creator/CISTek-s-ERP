@@ -503,10 +503,8 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onAuthenticated }) => 
     setBridgeCopied(false);
     setBridgeOpen(true);
 
-    if (autoOpen) {
-      await openUrlInExternalBrowser(url);
-    }
-
+    // Register bridge code on the local server BEFORE opening the external browser
+    // so an immediate OAuth callback never hits "Código no iniciado en este equipo".
     if (canUseLocalhostGoogleCallback()) {
       try {
         await fetch(buildApiUrl('/api/auth/google-browser/start'), {
@@ -551,6 +549,10 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onAuthenticated }) => 
       } catch {
         setBridgePolling(false);
       }
+    }
+
+    if (autoOpen) {
+      await openUrlInExternalBrowser(url);
     }
   }, [finishGoogleLogin, stopBridgePolling]);
 
@@ -1056,8 +1058,25 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onAuthenticated }) => 
         </div>
 
         {error && (
-          <div className="mb-4 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-700 dark:border-red-900/50 dark:bg-red-950/40 dark:text-red-300">
-            {error}
+          <div className="mb-4 space-y-2 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-700 dark:border-red-900/50 dark:bg-red-950/40 dark:text-red-300">
+            <div>{error}</div>
+            {step === 'google_entry' && directEmail.trim().includes('@') && (
+              <button
+                type="button"
+                onClick={() => {
+                  const clean = directEmail.trim();
+                  setManCorreo(clean);
+                  setManAdminPass(directPass.trim().length >= 6 ? directPass.trim() : '');
+                  setError('');
+                  setSuccess('');
+                  setStep('manual_register');
+                }}
+                className="inline-flex min-h-[32px] w-full items-center justify-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2.5 text-[11px] font-bold text-emerald-700 transition hover:bg-emerald-500/20 dark:text-emerald-300"
+              >
+                <UserPlus className="h-3.5 w-3.5" />
+                <span>¿Correo nuevo? Crear empresa y activar 30 días gratis</span>
+              </button>
+            )}
           </div>
         )}
         {success && (

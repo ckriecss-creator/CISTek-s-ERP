@@ -113707,6 +113707,8 @@ function appendPosProductHistory(companyId, entry) {
   return trimmed;
 }
 function getFirebaseWebApiKey() {
+  const envKey = (process.env.FIREBASE_WEB_API_KEY || "").trim();
+  if (envKey) return envKey;
   const candidates = [
     import_path6.default.join(DATA_DIR, "firebase-applet-config.json"),
     import_path6.default.join(BASE_DIR, "firebase-applet-config.json"),

@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { CheckCircle2, Copy, ExternalLink, ShieldCheck } from 'lucide-react';
 import {
+  BRIDGE_REDIRECT_FLAG_KEY,
+  BRIDGE_STATE_KEY,
   buildAndroidChromeIntentUrl,
   extractGoogleBridgeParams,
   googleSignIn,
@@ -9,8 +11,6 @@ import {
   isInAppWebView,
   readGoogleRedirectResult,
 } from '../lib/googleAuth';
-
-const BRIDGE_STATE_KEY = 'cistek_google_bridge_state';
 
 export const GoogleBridgeRelay: React.FC = () => {
   const initialParams = extractGoogleBridgeParams();
@@ -56,18 +56,40 @@ export const GoogleBridgeRelay: React.FC = () => {
     async (token: string, userEmail: string) => {
       setAccessToken(token);
       setEmail(userEmail);
-      if (callback && code) {
-        try {
-          const res = await fetch(`${callback}/api/auth/google-browser/complete`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ code, accessToken: token }),
-          });
-          if (res.ok) {
-            setAutoSent(true);
+      try {
+        sessionStorage.removeItem(BRIDGE_REDIRECT_FLAG_KEY);
+      } catch {
+        // ignore storage errors
+      }
+      if (code) {
+        const targets: string[] = [];
+        if (callback) {
+          targets.push(`${callback}/api/auth/google-browser/complete`);
+        }
+        // If relay runs on the local PC server (localhost or 127.0.0.1), also try relative endpoint
+        // in case IPv4/IPv6 loopback differs between callback and current browser origin.
+        if (
+          typeof window !== 'undefined' &&
+          window.location.protocol === 'http:' &&
+          (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') &&
+          !targets.includes('/api/auth/google-browser/complete')
+        ) {
+          targets.push('/api/auth/google-browser/complete');
+        }
+        for (const target of targets) {
+          try {
+            const res = await fetch(target, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ code, accessToken: token }),
+            });
+            if (res.ok) {
+              setAutoSent(true);
+              break;
+            }
+          } catch {
+            // Try next target or fall back to manual copy/paste
           }
-        } catch {
-          // Fallback: user can copy/paste the token manually
         }
       }
     },
@@ -80,10 +102,21 @@ export const GoogleBridgeRelay: React.FC = () => {
     void (async () => {
       try {
         const res = await readGoogleRedirectResult();
-        if (!active || !res) return;
+        if (!active) return;
+        try {
+          sessionStorage.removeItem(BRIDGE_REDIRECT_FLAG_KEY);
+        } catch {
+          // ignore
+        }
+        if (!res) return;
         await finalizeAuthorizedToken(res.accessToken, res.user.email || '');
       } catch (err) {
         if (!active) return;
+        try {
+          sessionStorage.removeItem(BRIDGE_REDIRECT_FLAG_KEY);
+        } catch {
+          // ignore
+        }
         setError((err as Error).message || 'No se pudo completar el regreso desde Google.');
       }
     })();
@@ -110,15 +143,21 @@ export const GoogleBridgeRelay: React.FC = () => {
     setBusy(true);
     setError('');
     try {
-      if (code || callback) {
-        try {
+      try {
+        sessionStorage.setItem(BRIDGE_REDIRECT_FLAG_KEY, '1');
+        if (code || callback) {
           sessionStorage.setItem(BRIDGE_STATE_KEY, JSON.stringify({ code, callback }));
-        } catch {
-          // ignore
         }
+      } catch {
+        // ignore
       }
       await googleSignInRedirect();
     } catch (err) {
+      try {
+        sessionStorage.removeItem(BRIDGE_REDIRECT_FLAG_KEY);
+      } catch {
+        // ignore
+      }
       setError((err as Error).message || 'No se pudo redirigir a Google.');
       setBusy(false);
     }

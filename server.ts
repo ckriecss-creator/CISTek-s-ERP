@@ -516,6 +516,8 @@ function appendPosProductHistory(
 }
 
 function getFirebaseWebApiKey(): string {
+  const envKey = (process.env.FIREBASE_WEB_API_KEY || '').trim();
+  if (envKey) return envKey;
   const candidates = [
     path.join(DATA_DIR, 'firebase-applet-config.json'),
     path.join(BASE_DIR, 'firebase-applet-config.json'),
