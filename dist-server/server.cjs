@@ -110721,6 +110721,7 @@ function sanitizeUserPublic(u) {
     role: u.role,
     telefono: u.telefono || "",
     direccion: u.direccion || "",
+    foto: u.foto || "",
     status: u.status,
     modulos: u.modulos,
     notas: u.notas || [],
@@ -114999,6 +115000,42 @@ app.post("/api/auth/change-password", requireUserAuth, (req, res) => {
   const audit = appendAudit(companyId, user.nombre, "Seguridad", "Cambi\xF3 su contrase\xF1a de acceso.");
   broadcastToCompany(companyId, "actualizar_auditoria", audit);
   res.json({ ok: true, message: "Contrase\xF1a actualizada correctamente." });
+});
+app.post("/api/user/profile-photo", requireUserAuth, (req, res) => {
+  const companyId = req.auth.companyId;
+  const userId = req.auth.userId;
+  const { foto } = req.body || {};
+  const users = loadCompanyUsers(companyId);
+  const user = users.find((u) => u.id === userId || u.nombre === req.auth.username);
+  if (!user || user.status === "baja") {
+    res.status(404).json({ error: "Usuario no encontrado." });
+    return;
+  }
+  const rawFoto = typeof foto === "string" ? foto.trim() : "";
+  if (rawFoto) {
+    if (rawFoto.includes("..") || rawFoto.includes("/") || rawFoto.includes("\\")) {
+      res.status(400).json({ error: "Nombre de foto inv\xE1lido." });
+      return;
+    }
+    if (!/\.(png|jpe?g|webp|gif)$/i.test(rawFoto)) {
+      res.status(400).json({ error: "Solo se permiten im\xE1genes PNG, JPG, WEBP o GIF." });
+      return;
+    }
+    user.foto = rawFoto;
+  } else {
+    user.foto = "";
+  }
+  saveUser(companyId, user);
+  const sanitized = sanitizeUserPublic(user);
+  broadcastToUser(companyId, user.nombre, "usuario_actualizado", sanitized);
+  const audit = appendAudit(
+    companyId,
+    user.nombre,
+    "Perfil",
+    user.foto ? "Actualiz\xF3 su foto de perfil." : "Elimin\xF3 su foto de perfil."
+  );
+  broadcastToCompany(companyId, "actualizar_auditoria", audit);
+  res.json({ ok: true, user: sanitized });
 });
 var GOOGLE_BRIDGE_TTL_MS = 5 * 60 * 1e3;
 var GOOGLE_BRIDGE_CODE_RE = /^[A-Za-z0-9_-]{8,64}$/;

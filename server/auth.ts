@@ -271,6 +271,7 @@ export function sanitizeUserPublic(u: UserRecord) {
     role: u.role,
     telefono: u.telefono || '',
     direccion: u.direccion || '',
+    foto: u.foto || '',
     status: u.status,
     modulos: u.modulos,
     notas: u.notas || [],

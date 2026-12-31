@@ -2120,6 +2120,47 @@ app.post('/api/auth/change-password', requireUserAuth, (req: AuthedRequest, res)
   res.json({ ok: true, message: 'Contraseña actualizada correctamente.' });
 });
 
+// Self-service profile photo update / removal
+app.post('/api/user/profile-photo', requireUserAuth, (req: AuthedRequest, res) => {
+  const companyId = req.auth!.companyId;
+  const userId = req.auth!.userId;
+  const { foto } = (req.body || {}) as { foto?: unknown };
+  const users = loadCompanyUsers(companyId);
+  const user = users.find((u) => u.id === userId || u.nombre === req.auth!.username);
+  if (!user || user.status === 'baja') {
+    res.status(404).json({ error: 'Usuario no encontrado.' });
+    return;
+  }
+
+  const rawFoto = typeof foto === 'string' ? foto.trim() : '';
+  if (rawFoto) {
+    // Allow only safe uploaded filename (no path traversal or external scheme)
+    if (rawFoto.includes('..') || rawFoto.includes('/') || rawFoto.includes('\\')) {
+      res.status(400).json({ error: 'Nombre de foto inválido.' });
+      return;
+    }
+    if (!/\.(png|jpe?g|webp|gif)$/i.test(rawFoto)) {
+      res.status(400).json({ error: 'Solo se permiten imágenes PNG, JPG, WEBP o GIF.' });
+      return;
+    }
+    user.foto = rawFoto;
+  } else {
+    user.foto = '';
+  }
+
+  saveUser(companyId, user);
+  const sanitized = sanitizeUserPublic(user);
+  broadcastToUser(companyId, user.nombre, 'usuario_actualizado', sanitized);
+  const audit = appendAudit(
+    companyId,
+    user.nombre,
+    'Perfil',
+    user.foto ? 'Actualizó su foto de perfil.' : 'Eliminó su foto de perfil.'
+  );
+  broadcastToCompany(companyId, 'actualizar_auditoria', audit);
+  res.json({ ok: true, user: sanitized });
+});
+
 // Ephemeral external-browser Google Sign-In relay (5 min TTL, single-use)
 const GOOGLE_BRIDGE_TTL_MS = 5 * 60 * 1000;
 const GOOGLE_BRIDGE_CODE_RE = /^[A-Za-z0-9_-]{8,64}$/;

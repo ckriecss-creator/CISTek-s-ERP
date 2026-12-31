@@ -174,6 +174,7 @@ export interface UserPreferences {
   chat_size?: number;
   chat_snd?: string;
   font?: string;
+  font_scale?: 'normal' | 'grande' | 'extra_grande';
   formato_hora?: '12' | '24';
   notif_duration?: number;
   alert_sound?: string;
@@ -203,6 +204,7 @@ export interface UserRecord {
   role: UserRole;
   telefono?: string;
   direccion?: string;
+  foto?: string;
   status: 'activo' | 'baja';
   modulos: ModulePermissions;
   notas: PostItNote[];

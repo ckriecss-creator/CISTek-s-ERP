@@ -133,6 +133,7 @@ export interface UserPreferences {
   chat_size?: number;
   chat_snd?: string;
   font?: string;
+  font_scale?: 'normal' | 'grande' | 'extra_grande';
   formato_hora?: '12' | '24';
   notif_duration?: number; // seconds, default 10 (0 = hasta cerrar)
   alert_sound?: string; // catalog id or 'custom:alert'
@@ -161,6 +162,7 @@ export interface PublicUser {
   role: UserRole;
   telefono?: string;
   direccion?: string;
+  foto?: string;
   status: 'activo' | 'baja';
   modulos: ModulePermissions;
   notas: PostItNote[];
@@ -835,6 +837,7 @@ export type ModuleKey =
   | 'contabilidad'
   | 'admin'
   | 'actualizaciones'
+  | 'cyber'
   | `area:${string}`;
 
 export type PosDashboardLayoutId =

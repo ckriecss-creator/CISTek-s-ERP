@@ -64,6 +64,7 @@ import { UserPanelModule } from './modules/UserPanelModule';
 import {
   DEFAULT_GLOBAL_UI,
   applyThemeToDocument,
+  applyTypographyToDocument,
   getSystemPrefersDark,
   resolveEffectiveColorTheme,
   resolveEffectiveSeasonalTheme,
@@ -281,6 +282,10 @@ export default function App() {
     effectiveGlobalUi.globalColorTheme,
     effectiveGlobalUi.seasonalMode,
   ]);
+
+  useEffect(() => {
+    applyTypographyToDocument(effectivePrefs.font, effectivePrefs.font_scale);
+  }, [effectivePrefs.font, effectivePrefs.font_scale]);
 
   // Guard active module against company rented activity or user permissions
   useEffect(() => {
@@ -1363,15 +1368,31 @@ export default function App() {
 
         {activeModule === 'usuario' && (
           <UserPanelModule
+            companyId={company.id}
             username={me.nombre}
             correo={me.correo}
+            foto={me.foto}
             role={me.role}
+            prefs={me.prefs || {}}
             alertas={state.alertas}
             cuentasEmp={state.cuentasEmp}
             breaks={state.breaks}
             onEmailLinked={(updatedUser) =>
               setState((prev) => (prev ? { ...prev, me: updatedUser } : prev))
             }
+            onUserUpdated={(updatedUser) =>
+              setState((prev) => (prev ? { ...prev, me: updatedUser } : prev))
+            }
+            onSavePrefs={async (nextPrefs) => {
+              const saved = await apiRequest<UserPreferences>('/api/user/prefs', {
+                method: 'POST',
+                body: JSON.stringify(nextPrefs),
+              });
+              setState((prev) =>
+                prev ? { ...prev, me: { ...prev.me, prefs: saved } } : prev
+              );
+              notify('Apariencia Actualizada', 'Fuente y tamaño de letra guardados.');
+            }}
             notify={notify}
           />
         )}
@@ -1503,6 +1524,21 @@ export default function App() {
           <UpdatesModule
             notify={(title, msg, kind) => notify(title, msg, kind)}
             onRefreshLatest={refreshLatestUpdates}
+          />
+        )}
+
+        {activeModule === 'cyber' && (
+          <CyberModule
+            companyId={company.id}
+            companyName={company.nombre}
+            userRole={me.role}
+            hasPosAccess={Boolean(company.modulos?.punto_venta)}
+            canConfigure={Boolean(
+              me.role === 'admin' || me.role === 'creador' || me.modulos?.configuracion
+            )}
+            onSelectModule={setActiveModule}
+            notify={(title, msg) => notify(title, msg)}
+            externalState={cyberState}
           />
         )}
 

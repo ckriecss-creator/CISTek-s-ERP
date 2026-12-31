@@ -192,6 +192,17 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
   const canSessionsOnly = Boolean(!canFullAccounting && !isPureGymMember && uMods.auditoria_sesiones);
   const hasAccountingAccess = canFullAccounting || canSessionsOnly;
 
+  const hasCyberCustomArea = (company.areas_personalizadas || []).some(
+    (a) => a.activa && (a.id === 'cyber' || /cyber|ciber/i.test(a.nombre || ''))
+  );
+  const hasCyberAccess =
+    !isPureGymMember &&
+    (isAdmin ||
+      Boolean(hasPosAccess) ||
+      Boolean(uMods.configuracion) ||
+      Boolean(uMods.extra_modulos?.cyber) ||
+      hasCyberCustomArea);
+
   const rawNavItems: NavItemDef[] = [
     {
       key: 'inicio',
@@ -199,7 +210,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
       shortLabel: 'Inicio',
       icon: LayoutDashboard,
       visible: !isPureGymMember,
-      pcColorClass: 'text-slate-400',
+      pcColorClass: 'text-slate-700 dark:text-slate-300',
     },
     {
       key: 'gimnasio',
@@ -207,7 +218,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
       shortLabel: 'Gimnasio',
       icon: Dumbbell,
       visible: hasGymAccess,
-      pcColorClass: 'text-cyan-400',
+      pcColorClass: 'text-cyan-700 dark:text-cyan-400',
     },
     {
       key: 'usuario',
@@ -215,7 +226,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
       shortLabel: 'Mi Panel',
       icon: UserCircle,
       visible: true,
-      pcColorClass: 'text-amber-400',
+      pcColorClass: 'text-amber-700 dark:text-amber-400',
     },
     {
       key: 'archivos',
@@ -223,7 +234,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
       shortLabel: 'Archivos',
       icon: FolderOpen,
       visible: !isPureGymMember && cMods.archivos && (uMods.archivos || isAdmin),
-      pcColorClass: 'text-orange-400',
+      pcColorClass: 'text-orange-700 dark:text-orange-400',
     },
     {
       key: 'punto_venta',
@@ -231,7 +242,15 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
       shortLabel: 'Ventas',
       icon: ShoppingCart,
       visible: Boolean(hasPosAccess),
-      pcColorClass: 'text-sky-400',
+      pcColorClass: 'text-sky-700 dark:text-sky-400',
+    },
+    {
+      key: 'cyber',
+      label: 'Cyber / PCs',
+      shortLabel: 'Cyber',
+      icon: Monitor,
+      visible: hasCyberAccess,
+      pcColorClass: 'text-indigo-700 dark:text-indigo-400',
     },
     {
       key: 'restaurante',
@@ -239,7 +258,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
       shortLabel: 'Cocina',
       icon: Utensils,
       visible: Boolean(hasRestAccess),
-      pcColorClass: 'text-red-400',
+      pcColorClass: 'text-red-700 dark:text-red-400',
     },
     {
       key: 'calendario',
@@ -247,7 +266,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
       shortLabel: 'Agenda',
       icon: Calendar,
       visible: true,
-      pcColorClass: 'text-slate-400',
+      pcColorClass: 'text-slate-700 dark:text-slate-300',
     },
     {
       key: 'contabilidad',
@@ -255,7 +274,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
       shortLabel: canSessionsOnly ? 'Sesiones' : 'Contab.',
       icon: BookOpen,
       visible: hasAccountingAccess,
-      pcColorClass: 'text-emerald-400',
+      pcColorClass: 'text-emerald-700 dark:text-emerald-400',
     },
     {
       key: 'admin',
@@ -263,7 +282,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
       shortLabel: 'Admin',
       icon: Settings,
       visible: isAdmin && cMods.configuracion,
-      pcColorClass: 'text-green-400',
+      pcColorClass: 'text-green-700 dark:text-green-400',
     },
     {
       key: 'actualizaciones',
@@ -271,10 +290,17 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
       shortLabel: 'Updates',
       icon: CloudDownload,
       visible: canManageUpdates,
-      pcColorClass: 'text-sky-400',
+      pcColorClass: 'text-sky-700 dark:text-sky-400',
     },
     ...(company.areas_personalizadas || [])
-      .filter((a) => a.activa && a.id && a.nombre)
+      .filter(
+        (a) =>
+          a.activa &&
+          a.id &&
+          a.nombre &&
+          a.id !== 'cyber' &&
+          !/cyber|ciber/i.test(a.nombre)
+      )
       .map<NavItemDef>((a) => {
         const iconComp =
           a.icon === 'monitor'
@@ -292,7 +318,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
           shortLabel: a.nombre.split(/[\/ ]/)[0] || a.nombre,
           icon: iconComp,
           visible: isAdmin || Boolean(uMods.extra_modulos?.[a.id]),
-          pcColorClass: 'text-indigo-400',
+          pcColorClass: 'text-indigo-700 dark:text-indigo-400',
         };
       }),
   ];
@@ -828,8 +854,8 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
               title={isFullscreen ? 'Salir de pantalla completa' : 'Pantalla completa (POS táctil)'}
               className={`flex h-10 w-10 items-center justify-center rounded-lg transition-colors ${
                 isFullscreen
-                  ? 'bg-sky-500/20 text-sky-400'
-                  : 'text-sky-400 hover:bg-slate-800'
+                  ? 'bg-sky-500/20 text-sky-700 dark:text-sky-400'
+                  : 'text-sky-700 hover:bg-sky-500/10 dark:text-sky-400 dark:hover:bg-slate-800'
               }`}
             >
               {isFullscreen ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
@@ -837,7 +863,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
             <button
               type="button"
               onClick={onOpenPreferences}
-              className="flex h-10 w-10 items-center justify-center rounded-lg text-purple-400 hover:bg-slate-800"
+              className="flex h-10 w-10 items-center justify-center rounded-lg text-purple-700 hover:bg-purple-500/10 dark:text-purple-400 dark:hover:bg-slate-800"
               title="Personalizar UI"
             >
               <Paintbrush className="h-4 w-4" />
@@ -845,7 +871,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
             <button
               type="button"
               onClick={onOpenBreak}
-              className="flex h-10 w-10 items-center justify-center rounded-lg text-amber-400 hover:bg-slate-800"
+              className="flex h-10 w-10 items-center justify-center rounded-lg text-amber-700 hover:bg-amber-500/10 dark:text-amber-400 dark:hover:bg-slate-800"
               title="Tomar Break"
             >
               <Coffee className="h-4 w-4" />
@@ -938,11 +964,18 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
 
             {/* User info box */}
             {!isCompactRail && (
-              <div className="text-center">
-                <div className="truncate text-base font-bold text-amber-500 dark:text-yellow-400">
+              <div className="flex flex-col items-center gap-1.5 text-center">
+                {user.foto && (
+                  <img
+                    src={buildUploadUrl(company.id, user.foto)}
+                    alt={user.nombre}
+                    className="h-12 w-12 rounded-full border-2 border-[var(--cistek-accent)] object-cover shadow-xs"
+                  />
+                )}
+                <div className="max-w-full truncate text-base font-bold text-amber-700 dark:text-yellow-400">
                   {user.nombre}
                 </div>
-                <small className="block truncate text-[10px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                <small className="block truncate text-[10px] font-medium uppercase tracking-wider text-slate-600 dark:text-slate-400">
                   {user.role}
                 </small>
               </div>
@@ -952,21 +985,21 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
           {/* .nav-scroll */}
           <nav className="flex-1 space-y-1 overflow-y-auto py-3">
             {!isPureGymMember &&
-              renderDesktopNavBtn('inicio', 'Dashboard Operativo', LayoutDashboard, 'text-slate-500 dark:text-slate-300')}
+              renderDesktopNavBtn('inicio', 'Dashboard Operativo', LayoutDashboard, 'text-slate-700 dark:text-slate-300')}
             {hasGymAccess &&
               renderDesktopNavBtn(
                 'gimnasio',
                 isPureGymMember ? 'Mi Gimnasio y Rutinas' : 'Gimnasio & Socios',
                 Dumbbell,
-                'text-cyan-500 dark:text-cyan-400'
+                'text-cyan-700 dark:text-cyan-400'
               )}
-            {renderDesktopNavBtn('usuario', 'Mi Panel Usuario', UserCircle, 'text-amber-500 dark:text-yellow-400')}
+            {renderDesktopNavBtn('usuario', 'Mi Panel Usuario', UserCircle, 'text-amber-700 dark:text-yellow-400')}
 
             <button
               type="button"
               title="Personalizar UI"
               onClick={onOpenPreferences}
-              className={`mx-2.5 flex min-h-[40px] w-[calc(100%-1.25rem)] items-center gap-3.5 px-4 py-2 text-[13px] font-bold text-purple-500 transition-colors hover:bg-blue-600 hover:text-white dark:text-purple-400 ${
+              className={`mx-2.5 flex min-h-[40px] w-[calc(100%-1.25rem)] items-center gap-3.5 px-4 py-2 text-[13px] font-bold text-purple-700 transition-colors hover:bg-blue-600 hover:text-white dark:text-purple-400 ${
                 isFloatingBento ? 'rounded-2xl' : 'rounded-lg'
               } ${isCompactRail ? 'justify-center px-0' : ''}`}
             >

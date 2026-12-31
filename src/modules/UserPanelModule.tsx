@@ -1,28 +1,57 @@
-import React, { useState } from 'react';
-import { Coffee, Link2, Mail, Play, Search, Wallet } from 'lucide-react';
-import { apiRequest } from '../lib/api';
+import React, { useRef, useState } from 'react';
+import {
+  Camera,
+  Coffee,
+  KeyRound,
+  Link2,
+  Mail,
+  Play,
+  Search,
+  Trash2,
+  Type,
+  Wallet,
+} from 'lucide-react';
+import { apiRequest, buildUploadUrl, uploadFile } from '../lib/api';
 import { googleSignIn } from '../lib/googleAuth';
-import type { AccountLedgerEntry, AlertItem, BreakStatus, PublicUser, UserRole } from '../types/erp';
+import { FONT_FAMILY_OPTIONS, FONT_SCALE_OPTIONS, type FontScaleId } from '../lib/themes';
+import type {
+  AccountLedgerEntry,
+  AlertItem,
+  BreakStatus,
+  PublicUser,
+  UserPreferences,
+  UserRole,
+} from '../types/erp';
 
 interface UserPanelModuleProps {
+  companyId: string;
   username: string;
   correo?: string;
+  foto?: string;
   role: UserRole;
+  prefs?: UserPreferences;
   alertas: AlertItem[];
   cuentasEmp: AccountLedgerEntry[];
   breaks: Record<string, BreakStatus>;
   onEmailLinked?: (user: PublicUser) => void;
+  onUserUpdated?: (user: PublicUser) => void;
+  onSavePrefs?: (prefs: UserPreferences) => Promise<void>;
   notify: (title: string, msg: string) => void;
 }
 
 export const UserPanelModule: React.FC<UserPanelModuleProps> = ({
+  companyId,
   username,
   correo,
+  foto,
   role,
+  prefs = {},
   alertas,
   cuentasEmp,
   breaks,
   onEmailLinked,
+  onUserUpdated,
+  onSavePrefs,
   notify,
 }) => {
   const isAdmin = role === 'admin' || role === 'creador';
@@ -30,6 +59,20 @@ export const UserPanelModule: React.FC<UserPanelModuleProps> = ({
   const [search, setSearch] = useState('');
   const [breakReason, setBreakReason] = useState('Salida a Comer');
   const [linkingGmail, setLinkingGmail] = useState(false);
+
+  // Profile photo state
+  const photoInputRef = useRef<HTMLInputElement | null>(null);
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
+
+  // Password change state
+  const [curPass, setCurPass] = useState('');
+  const [newPass, setNewPass] = useState('');
+  const [confirmPass, setConfirmPass] = useState('');
+  const [passBusy, setPassBusy] = useState(false);
+  const [passMsg, setPassMsg] = useState('');
+  const [passMsgOk, setPassMsgOk] = useState(true);
+
+  const [savingTypo, setSavingTypo] = useState(false);
 
   const myBreak = breaks[username];
 
@@ -90,6 +133,111 @@ export const UserPanelModule: React.FC<UserPanelModuleProps> = ({
       setLinkingGmail(false);
     }
   };
+
+  const handleProfilePhotoSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      notify('Foto de Perfil', 'Selecciona una imagen válida (JPG, PNG, WEBP o GIF).');
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      notify('Foto de Perfil', 'La imagen debe pesar menos de 5 MB.');
+      return;
+    }
+    setUploadingPhoto(true);
+    try {
+      const up = await uploadFile(file);
+      const filename = (up as { filename?: string; url?: string }).filename ||
+        String((up as { url?: string }).url || '').split('/').pop() ||
+        '';
+      if (!filename) throw new Error('No se recibió el nombre del archivo subido.');
+      const res = await apiRequest<{ ok: boolean; user: PublicUser }>('/api/user/profile-photo', {
+        method: 'POST',
+        body: JSON.stringify({ foto: filename }),
+      });
+      if (res.user) onUserUpdated?.(res.user);
+      notify('Foto de Perfil', 'Tu foto de perfil fue actualizada.');
+    } catch (err) {
+      notify('Error al subir foto', (err as Error).message);
+    } finally {
+      setUploadingPhoto(false);
+    }
+  };
+
+  const handleRemoveProfilePhoto = async () => {
+    setUploadingPhoto(true);
+    try {
+      const res = await apiRequest<{ ok: boolean; user: PublicUser }>('/api/user/profile-photo', {
+        method: 'POST',
+        body: JSON.stringify({ foto: '' }),
+      });
+      if (res.user) onUserUpdated?.(res.user);
+      notify('Foto de Perfil', 'Foto eliminada.');
+    } catch (err) {
+      notify('Error', (err as Error).message);
+    } finally {
+      setUploadingPhoto(false);
+    }
+  };
+
+  const handleChangeOwnPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPassMsg('');
+    if (!curPass.trim() || !newPass.trim()) {
+      setPassMsgOk(false);
+      setPassMsg('Ingresa tu contraseña actual y la nueva.');
+      return;
+    }
+    if (newPass.trim().length < 6) {
+      setPassMsgOk(false);
+      setPassMsg('La nueva contraseña debe tener al menos 6 caracteres.');
+      return;
+    }
+    if (newPass.trim() !== confirmPass.trim()) {
+      setPassMsgOk(false);
+      setPassMsg('Las contraseñas nuevas no coinciden.');
+      return;
+    }
+    setPassBusy(true);
+    try {
+      const res = await apiRequest<{ ok: boolean; message?: string }>('/api/auth/change-password', {
+        method: 'POST',
+        body: JSON.stringify({ currentPassword: curPass, newPassword: newPass }),
+      });
+      setCurPass('');
+      setNewPass('');
+      setConfirmPass('');
+      setPassMsgOk(true);
+      setPassMsg(res.message || 'Contraseña actualizada correctamente.');
+      notify('Seguridad', 'Tu contraseña ha sido actualizada.');
+    } catch (err) {
+      setPassMsgOk(false);
+      setPassMsg((err as Error).message || 'No se pudo cambiar la contraseña.');
+    } finally {
+      setPassBusy(false);
+    }
+  };
+
+  const handleQuickTypo = async (patch: { font?: string; font_scale?: FontScaleId }) => {
+    if (!onSavePrefs) return;
+    setSavingTypo(true);
+    try {
+      await onSavePrefs({ ...prefs, ...patch });
+    } catch (err) {
+      notify('Error', (err as Error).message);
+    } finally {
+      setSavingTypo(false);
+    }
+  };
+
+  const initials = (username || 'US')
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((w) => w[0]?.toUpperCase() || '')
+    .join('');
 
   return (
     <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
@@ -241,8 +389,171 @@ export const UserPanelModule: React.FC<UserPanelModuleProps> = ({
         </section>
       </div>
 
-      {/* RIGHT: BREAK CONTROL & ADMIN MONITOR */}
+      {/* RIGHT: PROFILE PHOTO, PASSWORD, TYPOGRAPHY, BREAK & MONITOR */}
       <div className="space-y-6 lg:col-span-5">
+        <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+          <h2 className="mb-3 flex items-center gap-2 text-base font-bold text-slate-900 dark:text-white">
+            <Camera className="h-4 w-4 text-blue-600 dark:text-blue-400" />
+            <span>Mi Foto de Perfil</span>
+          </h2>
+          <div className="flex items-center gap-4">
+            {foto ? (
+              <img
+                src={buildUploadUrl(companyId, foto)}
+                alt={username}
+                className="h-20 w-20 shrink-0 rounded-full border-2 border-[var(--cistek-accent)] object-cover shadow-sm"
+              />
+            ) : (
+              <div
+                className="flex h-20 w-20 shrink-0 items-center justify-center rounded-full border-2 border-[var(--cistek-accent)] text-xl font-extrabold text-white shadow-sm"
+                style={{
+                  background:
+                    'linear-gradient(135deg, var(--cistek-accent) 0%, var(--cistek-accent-hover) 100%)',
+                }}
+              >
+                {initials || 'US'}
+              </div>
+            )}
+            <div className="min-w-0 flex-1 space-y-2">
+              <div className="truncate text-sm font-bold text-slate-900 dark:text-white">
+                {username}
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <input
+                  ref={photoInputRef}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp,image/gif"
+                  onChange={(e) => void handleProfilePhotoSelected(e)}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  disabled={uploadingPhoto}
+                  onClick={() => photoInputRef.current?.click()}
+                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-blue-600 px-3 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-60"
+                >
+                  <Camera className="h-3.5 w-3.5" />
+                  <span>{uploadingPhoto ? 'Subiendo...' : foto ? 'Cambiar Foto' : 'Subir Foto'}</span>
+                </button>
+                {foto && (
+                  <button
+                    type="button"
+                    disabled={uploadingPhoto}
+                    onClick={() => void handleRemoveProfilePhoto()}
+                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-red-300 bg-red-50 px-3 text-xs font-semibold text-red-700 hover:bg-red-100 disabled:opacity-60 dark:border-red-900/50 dark:bg-red-950/30 dark:text-red-300"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    <span>Quitar</span>
+                  </button>
+                )}
+              </div>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                PNG, JPG, WEBP o GIF (máx. 5 MB). Se mostrará en el menú lateral.
+              </p>
+            </div>
+          </div>
+        </section>
+
+        <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+          <h2 className="mb-3 flex items-center gap-2 text-base font-bold text-slate-900 dark:text-white">
+            <KeyRound className="h-4 w-4 text-blue-600 dark:text-blue-400" />
+            <span>Cambiar Contraseña</span>
+          </h2>
+          <form onSubmit={(e) => void handleChangeOwnPassword(e)} className="space-y-2.5">
+            <input
+              type="password"
+              autoComplete="current-password"
+              value={curPass}
+              onChange={(e) => setCurPass(e.target.value)}
+              placeholder="Contraseña actual"
+              className="min-h-[42px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm dark:border-slate-800 dark:bg-slate-950"
+            />
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <input
+                type="password"
+                autoComplete="new-password"
+                value={newPass}
+                onChange={(e) => setNewPass(e.target.value)}
+                placeholder="Nueva (mín. 6)"
+                className="min-h-[42px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm dark:border-slate-800 dark:bg-slate-950"
+              />
+              <input
+                type="password"
+                autoComplete="new-password"
+                value={confirmPass}
+                onChange={(e) => setConfirmPass(e.target.value)}
+                placeholder="Confirmar nueva"
+                className="min-h-[42px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm dark:border-slate-800 dark:bg-slate-950"
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={passBusy}
+              className="inline-flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl bg-blue-600 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-60"
+            >
+              <KeyRound className="h-4 w-4" />
+              <span>{passBusy ? 'Actualizando...' : 'Actualizar Contraseña'}</span>
+            </button>
+            {passMsg && (
+              <p
+                className={`text-xs font-semibold ${
+                  passMsgOk
+                    ? 'text-emerald-600 dark:text-emerald-400'
+                    : 'text-red-600 dark:text-red-400'
+                }`}
+              >
+                {passMsg}
+              </p>
+            )}
+          </form>
+        </section>
+
+        {onSavePrefs && (
+          <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+            <h2 className="mb-3 flex items-center gap-2 text-base font-bold text-slate-900 dark:text-white">
+              <Type className="h-4 w-4 text-blue-600 dark:text-blue-400" />
+              <span>Fuente y Tamaño de Letra</span>
+            </h2>
+            <div className="space-y-3">
+              <select
+                value={prefs.font || 'jakarta'}
+                disabled={savingTypo}
+                onChange={(e) => void handleQuickTypo({ font: e.target.value })}
+                className="min-h-[42px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm dark:border-slate-800 dark:bg-slate-950"
+              >
+                {FONT_FAMILY_OPTIONS.map((f) => (
+                  <option key={f.id} value={f.id}>
+                    {f.nombre} — {f.descripcion}
+                  </option>
+                ))}
+              </select>
+              <div className="grid grid-cols-3 gap-2">
+                {FONT_SCALE_OPTIONS.map((opt) => {
+                  const active = (prefs.font_scale || 'normal') === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      disabled={savingTypo}
+                      onClick={() => void handleQuickTypo({ font_scale: opt.id })}
+                      className={`min-h-[44px] rounded-xl border px-2 py-1.5 text-center transition-all disabled:opacity-60 ${
+                        active
+                          ? 'border-blue-600 bg-blue-600 text-white'
+                          : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-200'
+                      }`}
+                    >
+                      <span className="block text-xs font-bold">{opt.nombre}</span>
+                      <span className={`block text-[10px] ${active ? 'text-white/85' : 'text-slate-500'}`}>
+                        {opt.px}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </section>
+        )}
+
         <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
           <h2 className="mb-2 flex items-center gap-2 text-base font-bold text-slate-900 dark:text-white">
             <Mail className="h-4 w-4 text-blue-500" />

@@ -831,7 +831,106 @@ export function applyThemeToDocument(
   }
 }
 
+export type FontFamilyId = 'jakarta' | 'inter' | 'poppins' | 'atkinson' | 'serif' | 'mono';
+export type FontScaleId = 'normal' | 'grande' | 'extra_grande';
+
+const TYPOGRAPHY_CACHE_KEY = 'cistek_last_typography';
+
+export const FONT_FAMILY_OPTIONS: Array<{
+  id: FontFamilyId;
+  nombre: string;
+  descripcion: string;
+  stack: string;
+  sample: string;
+}> = [
+  {
+    id: 'jakarta',
+    nombre: 'Plus Jakarta Sans',
+    descripcion: 'Original moderna y equilibrada',
+    stack: "'Plus Jakarta Sans', system-ui, -apple-system, sans-serif",
+    sample: 'Aa Bb 123',
+  },
+  {
+    id: 'inter',
+    nombre: 'Inter',
+    descripcion: 'Muy limpia para tablas y cifras',
+    stack: "'Inter', system-ui, -apple-system, sans-serif",
+    sample: 'Aa Bb 123',
+  },
+  {
+    id: 'poppins',
+    nombre: 'Poppins',
+    descripcion: 'Geométrica amigable y clara',
+    stack: "'Poppins', system-ui, -apple-system, sans-serif",
+    sample: 'Aa Bb 123',
+  },
+  {
+    id: 'atkinson',
+    nombre: 'Atkinson (Alta Lectura)',
+    descripcion: 'Diseñada para facilitar la lectura',
+    stack: "'Atkinson Hyperlegible', system-ui, -apple-system, sans-serif",
+    sample: 'Aa Bb 123',
+  },
+  {
+    id: 'serif',
+    nombre: 'Merriweather Clásica',
+    descripcion: 'Serif elegante de alto contraste',
+    stack: "'Merriweather', Georgia, serif",
+    sample: 'Aa Bb 123',
+  },
+  {
+    id: 'mono',
+    nombre: 'JetBrains Mono',
+    descripcion: 'Técnica espaciada para códigos',
+    stack: "'JetBrains Mono', ui-monospace, SFMono-Regular, monospace",
+    sample: 'Aa Bb 123',
+  },
+];
+
+export const FONT_SCALE_OPTIONS: Array<{
+  id: FontScaleId;
+  nombre: string;
+  detalle: string;
+  px: string;
+}> = [
+  { id: 'normal', nombre: 'Normal', detalle: 'Tamaño original', px: '100%' },
+  { id: 'grande', nombre: 'Grande', detalle: 'Más fácil de leer', px: '110%' },
+  { id: 'extra_grande', nombre: 'Extra Grande', detalle: 'Alta legibilidad', px: '119%' },
+];
+
+export function applyTypographyToDocument(
+  fontId?: string,
+  fontScale?: FontScaleId | string
+): void {
+  if (typeof document === 'undefined') return;
+  const root = document.documentElement;
+  const matchedFont =
+    FONT_FAMILY_OPTIONS.find((f) => f.id === fontId) || FONT_FAMILY_OPTIONS[0];
+  const resolvedScale: FontScaleId =
+    fontScale === 'grande' || fontScale === 'extra_grande' ? fontScale : 'normal';
+  root.style.setProperty('--font-sans', matchedFont.stack);
+  root.dataset.fontFamily = matchedFont.id;
+  root.dataset.fontScale = resolvedScale;
+  try {
+    localStorage.setItem(
+      TYPOGRAPHY_CACHE_KEY,
+      JSON.stringify({ font: matchedFont.id, scale: resolvedScale })
+    );
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 export function applyCachedThemeEarly(): void {
+  try {
+    const typoRaw = localStorage.getItem(TYPOGRAPHY_CACHE_KEY);
+    if (typoRaw) {
+      const t = JSON.parse(typoRaw) as { font?: string; scale?: string };
+      applyTypographyToDocument(t?.font, t?.scale);
+    }
+  } catch {
+    // Ignore corrupted typography cache
+  }
   try {
     const raw = localStorage.getItem(THEME_CACHE_KEY);
     if (!raw) return;

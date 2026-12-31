@@ -25,6 +25,19 @@
     --cistek-border: #1e293b;
   }
 
+  html {
+    font-size: 16px;
+    transition: font-size 160ms ease;
+  }
+
+  html[data-font-scale="grande"] {
+    font-size: 17.5px;
+  }
+
+  html[data-font-scale="extra_grande"] {
+    font-size: 19px;
+  }
+
   html,
   body {
     font-family: var(--font-sans);

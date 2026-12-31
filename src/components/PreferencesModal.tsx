@@ -51,8 +51,11 @@ import {
 } from '../lib/soundCatalog';
 import {
   COLOR_THEMES,
+  FONT_FAMILY_OPTIONS,
+  FONT_SCALE_OPTIONS,
   SEASONAL_THEMES,
   resolveEffectiveSeasonalTheme,
+  type FontScaleId,
 } from '../lib/themes';
 import {
   CALENDAR_THEME_OPTIONS,
@@ -134,6 +137,8 @@ export const PreferencesModal: React.FC<PreferencesModalProps> = ({
   );
   const [chatSize, setChatSize] = useState<number>(prefs.chat_size || 13);
   const [formatoHora, setFormatoHora] = useState<'12' | '24'>(prefs.formato_hora || '12');
+  const [fontFamily, setFontFamily] = useState<string>(prefs.font || 'jakarta');
+  const [fontScale, setFontScale] = useState<FontScaleId>(prefs.font_scale || 'normal');
 
   const activeSeasonal = resolveEffectiveSeasonalTheme(globalUi, new Date(), fondoTemporada);
   const colorLockedByCreator = Boolean(globalUi?.forceGlobalColorTheme && globalUi.globalColorTheme);
@@ -223,6 +228,8 @@ export const PreferencesModal: React.FC<PreferencesModalProps> = ({
     setLayout(prefs.layout || 'layout-left');
     setChatSize(prefs.chat_size || 13);
     setFormatoHora(prefs.formato_hora || '12');
+    setFontFamily(prefs.font || 'jakarta');
+    setFontScale(prefs.font_scale || 'normal');
     setNotifDuration(prefs.notif_duration ?? DEFAULT_NOTIF_DURATION_SEC);
     setAlertSound(prefs.alert_sound || DEFAULT_ALERT_SOUND_ID);
     setCalendarSound(prefs.calendar_sound || DEFAULT_CALENDAR_SOUND_ID);
@@ -590,6 +597,8 @@ export const PreferencesModal: React.FC<PreferencesModalProps> = ({
       layout,
       chat_size: chatSize,
       formato_hora: formatoHora,
+      font: fontFamily,
+      font_scale: fontScale,
       notif_duration: notifDuration,
       alert_sound: alertSound,
       calendar_sound: calendarSound,
@@ -619,6 +628,8 @@ export const PreferencesModal: React.FC<PreferencesModalProps> = ({
         layout,
         chat_size: chatSize,
         formato_hora: formatoHora,
+        font: fontFamily,
+        font_scale: fontScale,
         notif_duration: notifDuration,
         alert_sound: alertSound,
         calendar_sound: calendarSound,
@@ -685,6 +696,80 @@ export const PreferencesModal: React.FC<PreferencesModalProps> = ({
                 <option value="12">12 Horas (AM / PM)</option>
                 <option value="24">24 Horas</option>
               </select>
+            </div>
+          </div>
+
+          {/* TIPOGRAFÍA Y TAMAÑO DE LETRA (Accesibilidad en todos los dashboards) */}
+          <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 dark:border-slate-800 dark:bg-slate-950/60">
+            <div>
+              <label className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                Fuente de Letra del Dashboard
+              </label>
+              <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
+                {FONT_FAMILY_OPTIONS.map((f) => {
+                  const selected = fontFamily === f.id;
+                  return (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => {
+                        setFontFamily(f.id);
+                        emitPreview({ font: f.id });
+                      }}
+                      className={`flex flex-col items-start rounded-lg border px-2.5 py-2 text-left transition-all ${
+                        selected
+                          ? 'border-blue-600 bg-blue-500/10 ring-1 ring-blue-600 dark:border-blue-400'
+                          : 'border-slate-200 bg-white hover:border-slate-300 dark:border-slate-800 dark:bg-slate-900'
+                      }`}
+                    >
+                      <span
+                        className="text-xs font-bold text-slate-900 dark:text-white"
+                        style={{ fontFamily: f.stack }}
+                      >
+                        {f.sample}
+                      </span>
+                      <span className="truncate text-[10px] font-medium text-slate-600 dark:text-slate-400">
+                        {f.nombre}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div>
+              <label className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                Tamaño de Letra (3 Niveles de Lectura)
+              </label>
+              <div className="grid grid-cols-3 gap-2">
+                {FONT_SCALE_OPTIONS.map((opt) => {
+                  const active = fontScale === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => {
+                        setFontScale(opt.id);
+                        emitPreview({ font_scale: opt.id });
+                      }}
+                      className={`flex min-h-[54px] flex-col items-center justify-center rounded-xl border px-2 py-1.5 text-center transition-all ${
+                        active
+                          ? 'border-blue-600 bg-blue-600 text-white shadow-xs'
+                          : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200'
+                      }`}
+                    >
+                      <span className="text-xs font-bold">{opt.nombre}</span>
+                      <span
+                        className={`text-[10px] ${
+                          active ? 'text-white/85' : 'text-slate-500 dark:text-slate-400'
+                        }`}
+                      >
+                        {opt.px} · {opt.detalle}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           </div>
 
