@@ -27,7 +27,6 @@ Al subir este repositorio a GitHub, la carpeta `.github/workflows/` compila auto
      - `CISTek-ERP-Setup-3.0.0-x64.exe` (instalador NSIS).
      - `CISTek-ERP-Portable-3.0.0-x64.exe` (versión portátil).
    - Tus datos y archivos se guardan de forma persistente en `%APPDATA%\CISTek ERP\cistek-data` (no se pierden al actualizar o reiniciar, incluso en la versión portátil). El registro de diagnóstico se guarda en `%APPDATA%\CISTek ERP\cistek-server.log`.
-   - Para activar las cuentas creadoras (`ckriecss@gmail.com` y `ckriecs@gmail.com`) en un equipo nuevo, usa el formulario **Activación Inicial de Creador** la primera vez que abras la app, o define `MASTER_ADMIN_PASSWORD` en `%APPDATA%\CISTek ERP\cistek-data\.env` (o en los **Secrets** de tu servidor).
    - Para que los teléfonos Android se conecten a tu PC por Wi-Fi/LAN, permite el tráfico entrante TCP en el puerto **3000** en el Firewall de Windows.
 2. **Android `.apk` (`Build Android APK`)**:
    - En GitHub ve a **Actions** → **Build Android APK** → **Run workflow**.
