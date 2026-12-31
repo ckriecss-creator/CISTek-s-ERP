@@ -181,17 +181,88 @@ export function deleteUserFile(companyId: string, userIdOrName: string): void {
   }
 }
 
-export function appendAudit(companyId: string, usuario: string, accion: string, detalle: string): AuditEntry[] {
+export interface AuditMeta {
+  usuario_role?: string;
+  modulo?: import('./types.ts').AuditModuleId;
+  tipo?: import('./types.ts').AuditActionType;
+  entidad?: string;
+  cambios?: import('./types.ts').AuditFieldChange[];
+  ip?: string;
+}
+
+function inferAuditMeta(accion: string): {
+  modulo: import('./types.ts').AuditModuleId;
+  tipo: import('./types.ts').AuditActionType;
+} {
+  const a = (accion || '').toLowerCase();
+  let modulo: import('./types.ts').AuditModuleId = 'sistema';
+  if (/sesi[oó]n|turno|break|permiso|salida de empresa/.test(a)) modulo = 'sesiones';
+  else if (/contabil|gasto|egreso|pr[eé]stamo|empleado/.test(a)) modulo = 'contabilidad';
+  else if (/usuario|personal|contrase[nñ]a|perfil|seguridad/.test(a)) modulo = 'usuarios';
+  else if (/producto|inventario/.test(a)) modulo = 'pos_inventario';
+  else if (/venta|ticket|devoluci[oó]n|cotizaci[oó]n|pedido|cfdi/.test(a)) modulo = 'pos_ventas';
+  else if (/compra|factura/.test(a)) modulo = 'pos_compras';
+  else if (/caja|corte/.test(a)) modulo = 'pos_caja';
+  else if (/cliente/.test(a)) modulo = 'pos_clientes';
+  else if (/proveedor/.test(a)) modulo = 'pos_proveedores';
+  else if (/ruta|traslado|bodega|repartidor/.test(a)) modulo = 'pos_rutas';
+  else if (/config pos|pos cat[aá]logo|b[aá]scula/.test(a)) modulo = 'pos_config';
+  else if (/restaurante|mesa|cocina|men[uú]|platillo/.test(a)) modulo = 'restaurante';
+  else if (/gimnasio|socio|rutina|promo|visita/.test(a)) modulo = 'gimnasio';
+  else if (/cyber|estaci[oó]n|bloqueador/.test(a)) modulo = 'cyber';
+  else if (/archivo|carpeta|cuota|almac[eé]n/.test(a)) modulo = 'archivos';
+  else if (/calendario|evento|agenda/.test(a)) modulo = 'calendario';
+  else if (/tarea|alerta|nota|post-it/.test(a)) modulo = 'tareas';
+  else if (/chat/.test(a)) modulo = 'chat';
+  else if (/empresa|suscripci[oó]n|licencia|key|master/.test(a)) modulo = 'empresas';
+  else if (/config|actualiz|sistema|backup|respaldo|helpdesk/.test(a)) modulo = 'configuracion';
+
+  let tipo: import('./types.ts').AuditActionType = 'otro';
+  if (/abono/.test(a)) tipo = 'abono';
+  else if (/cargo|pr[eé]stamo/.test(a)) tipo = 'cargo';
+  else if (/pago|cobro/.test(a)) tipo = 'pago';
+  else if (/devoluci[oó]n/.test(a)) tipo = 'devolucion';
+  else if (/compra/.test(a)) tipo = 'compra';
+  else if (/venta/.test(a)) tipo = 'venta';
+  else if (/elimin|borr|vac[ií]|baja|cancel/.test(a)) tipo = 'eliminar';
+  else if (/crea|alta|nuev|registr|agreg|gener/.test(a)) tipo = 'crear';
+  else if (/modif|edit|actualiz|cambi/.test(a)) tipo = 'editar';
+  else if (/sesi[oó]n|turno|break|salida/.test(a)) tipo = 'sesion';
+  else if (/permiso|rol|desvincul/.test(a)) tipo = 'permiso';
+  else if (/config/.test(a)) tipo = 'config';
+
+  return { modulo, tipo };
+}
+
+export function appendAudit(
+  companyId: string,
+  usuario: string,
+  accion: string,
+  detalle: string,
+  meta?: AuditMeta
+): AuditEntry[] {
+  const now = new Date();
   const auditPath = getCompanyFile(companyId, 'logs/auditoria.json');
   const audit = loadJson<AuditEntry[]>(auditPath, []);
-  audit.push({
-    fecha_hora: formatDateTime12h(new Date()),
+  const inferred = inferAuditMeta(accion);
+  const entry: AuditEntry = {
+    id: `aud_${now.getTime()}_${Math.random().toString(36).slice(2, 8)}`,
+    fecha: formatDate10(now),
+    fecha_hora: formatDateTime12h(now),
+    ts: now.getTime(),
     usuario,
+    ...(meta?.usuario_role ? { usuario_role: meta.usuario_role } : {}),
+    modulo: meta?.modulo || inferred.modulo,
+    tipo: meta?.tipo || inferred.tipo,
     accion,
+    ...(meta?.entidad ? { entidad: meta.entidad } : {}),
     detalle,
-  });
-  // Keep latest 500 entries to prevent unbounded disk growth
-  const trimmed = audit.slice(-500);
+    ...(meta?.cambios && meta.cambios.length > 0 ? { cambios: meta.cambios } : {}),
+    ...(meta?.ip ? { ip: meta.ip } : {}),
+  };
+  audit.push(entry);
+  // Keep latest 3000 entries to prevent unbounded disk growth while preserving rich history
+  const trimmed = audit.slice(-3000);
   saveJson(auditPath, trimmed);
   return trimmed;
 }

@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from 'react';
 import {
-  Activity,
   Bell,
   Building2,
   CalendarClock,
@@ -38,6 +37,7 @@ import {
 import { TailscaleConfigSection } from '../components/TailscaleConfigSection';
 import { ServerPromoteSection } from '../components/ServerPromoteSection';
 import { SessionAuditPanel } from '../components/SessionAuditPanel';
+import { SystemAuditPanel } from '../components/SystemAuditPanel';
 import { UserAvatar } from '../components/UserAvatar';
 import {
   DEFAULT_ALERT_SOUND_ID,
@@ -295,9 +295,6 @@ export const AdminModule: React.FC<AdminModuleProps> = ({
   const [newExtraName, setNewExtraName] = useState('');
   const [newExtraMonto, setNewExtraMonto] = useState('299');
   const [newExtraIcon, setNewExtraIcon] = useState<CustomAreaDef['icon']>('monitor');
-
-  // Audit filter
-  const [auditSearch, setAuditSearch] = useState('');
 
   const loadAdminData = async () => {
     try {
@@ -2790,64 +2787,23 @@ export const AdminModule: React.FC<AdminModuleProps> = ({
         title="Control de Sesiones, Cierres y Salidas"
       />
 
-      <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2 text-blue-600 dark:text-blue-400">
-            <Activity className="h-5 w-5" />
-            <h2 className="text-base font-bold text-slate-900 dark:text-white">
-              Bitácora de Auditoría Operativa
-            </h2>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            <input
-              type="text"
-              placeholder="Filtrar auditoría..."
-              value={auditSearch}
-              onChange={(e) => setAuditSearch(e.target.value)}
-              className="min-h-[38px] rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs dark:border-slate-700 dark:bg-slate-950"
-            />
-            <button
-              type="button"
-              onClick={async () => {
-                await apiRequest('/api/chat/clear-general', { method: 'POST' });
-                notify('Chat General Vaciado', 'Se eliminó el historial público.');
-              }}
-              className="min-h-[38px] rounded-xl bg-red-600/10 px-3 text-xs font-semibold text-red-600 hover:bg-red-600/20 dark:text-red-400"
-            >
-              Vaciar Chat General
-            </button>
-          </div>
-        </div>
-
-        <div className="max-h-72 space-y-2 overflow-y-auto">
-          {auditoria.length === 0 ? (
-            <p className="py-8 text-center text-xs text-slate-500">Sin eventos registrados.</p>
-          ) : (
-            [...auditoria]
-              .reverse()
-              .filter(
-                (a) =>
-                  !auditSearch.trim() ||
-                  a.usuario.toLowerCase().includes(auditSearch.toLowerCase()) ||
-                  a.accion.toLowerCase().includes(auditSearch.toLowerCase()) ||
-                  a.detalle.toLowerCase().includes(auditSearch.toLowerCase())
-              )
-              .map((a, idx) => (
-                <div
-                  key={idx}
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs dark:border-slate-800 dark:bg-slate-950"
-                >
-                  <div>
-                    <span className="font-bold text-slate-900 dark:text-white">{a.usuario}</span> ·{' '}
-                    <span className="font-semibold text-blue-600 dark:text-blue-400">{a.accion}</span> —{' '}
-                    <span className="text-slate-600 dark:text-slate-300">{a.detalle}</span>
-                  </div>
-                  <span className="font-mono text-[11px] text-slate-500 tabular-nums">{a.fecha_hora}</span>
-                </div>
-              ))
-          )}
-        </div>
-      </section>
+      <SystemAuditPanel
+        entries={auditoria}
+        users={usersList}
+        title="Bitácora General de Movimientos del Sistema"
+        headerAction={
+          <button
+            type="button"
+            onClick={async () => {
+              await apiRequest('/api/chat/clear-general', { method: 'POST' });
+              notify('Chat General Vaciado', 'Se eliminó el historial público.');
+            }}
+            className="min-h-[38px] rounded-xl bg-red-600/10 px-3 text-xs font-semibold text-red-600 hover:bg-red-600/20 dark:text-red-400"
+          >
+            Vaciar Chat General
+          </button>
+        }
+      />
     </div>
   );
 };

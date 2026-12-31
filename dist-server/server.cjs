@@ -110380,16 +110380,66 @@ function deleteUserFile(companyId, userIdOrName) {
     import_fs2.default.unlinkSync(target);
   }
 }
-function appendAudit(companyId, usuario, accion, detalle) {
+function inferAuditMeta(accion) {
+  const a = (accion || "").toLowerCase();
+  let modulo = "sistema";
+  if (/sesi[oó]n|turno|break|permiso|salida de empresa/.test(a)) modulo = "sesiones";
+  else if (/contabil|gasto|egreso|pr[eé]stamo|empleado/.test(a)) modulo = "contabilidad";
+  else if (/usuario|personal|contrase[nñ]a|perfil|seguridad/.test(a)) modulo = "usuarios";
+  else if (/producto|inventario/.test(a)) modulo = "pos_inventario";
+  else if (/venta|ticket|devoluci[oó]n|cotizaci[oó]n|pedido|cfdi/.test(a)) modulo = "pos_ventas";
+  else if (/compra|factura/.test(a)) modulo = "pos_compras";
+  else if (/caja|corte/.test(a)) modulo = "pos_caja";
+  else if (/cliente/.test(a)) modulo = "pos_clientes";
+  else if (/proveedor/.test(a)) modulo = "pos_proveedores";
+  else if (/ruta|traslado|bodega|repartidor/.test(a)) modulo = "pos_rutas";
+  else if (/config pos|pos cat[aá]logo|b[aá]scula/.test(a)) modulo = "pos_config";
+  else if (/restaurante|mesa|cocina|men[uú]|platillo/.test(a)) modulo = "restaurante";
+  else if (/gimnasio|socio|rutina|promo|visita/.test(a)) modulo = "gimnasio";
+  else if (/cyber|estaci[oó]n|bloqueador/.test(a)) modulo = "cyber";
+  else if (/archivo|carpeta|cuota|almac[eé]n/.test(a)) modulo = "archivos";
+  else if (/calendario|evento|agenda/.test(a)) modulo = "calendario";
+  else if (/tarea|alerta|nota|post-it/.test(a)) modulo = "tareas";
+  else if (/chat/.test(a)) modulo = "chat";
+  else if (/empresa|suscripci[oó]n|licencia|key|master/.test(a)) modulo = "empresas";
+  else if (/config|actualiz|sistema|backup|respaldo|helpdesk/.test(a)) modulo = "configuracion";
+  let tipo = "otro";
+  if (/abono/.test(a)) tipo = "abono";
+  else if (/cargo|pr[eé]stamo/.test(a)) tipo = "cargo";
+  else if (/pago|cobro/.test(a)) tipo = "pago";
+  else if (/devoluci[oó]n/.test(a)) tipo = "devolucion";
+  else if (/compra/.test(a)) tipo = "compra";
+  else if (/venta/.test(a)) tipo = "venta";
+  else if (/elimin|borr|vac[ií]|baja|cancel/.test(a)) tipo = "eliminar";
+  else if (/crea|alta|nuev|registr|agreg|gener/.test(a)) tipo = "crear";
+  else if (/modif|edit|actualiz|cambi/.test(a)) tipo = "editar";
+  else if (/sesi[oó]n|turno|break|salida/.test(a)) tipo = "sesion";
+  else if (/permiso|rol|desvincul/.test(a)) tipo = "permiso";
+  else if (/config/.test(a)) tipo = "config";
+  return { modulo, tipo };
+}
+function appendAudit(companyId, usuario, accion, detalle, meta) {
+  const now = /* @__PURE__ */ new Date();
   const auditPath = getCompanyFile(companyId, "logs/auditoria.json");
   const audit = loadJson(auditPath, []);
-  audit.push({
-    fecha_hora: formatDateTime12h(/* @__PURE__ */ new Date()),
+  const inferred = inferAuditMeta(accion);
+  const entry = {
+    id: `aud_${now.getTime()}_${Math.random().toString(36).slice(2, 8)}`,
+    fecha: formatDate10(now),
+    fecha_hora: formatDateTime12h(now),
+    ts: now.getTime(),
     usuario,
+    ...meta?.usuario_role ? { usuario_role: meta.usuario_role } : {},
+    modulo: meta?.modulo || inferred.modulo,
+    tipo: meta?.tipo || inferred.tipo,
     accion,
-    detalle
-  });
-  const trimmed = audit.slice(-500);
+    ...meta?.entidad ? { entidad: meta.entidad } : {},
+    detalle,
+    ...meta?.cambios && meta.cambios.length > 0 ? { cambios: meta.cambios } : {},
+    ...meta?.ip ? { ip: meta.ip } : {}
+  };
+  audit.push(entry);
+  const trimmed = audit.slice(-3e3);
   saveJson(auditPath, trimmed);
   return trimmed;
 }
@@ -113509,10 +113559,85 @@ function appendSessionLog(companyId, entry) {
     const parts = [entry.metodo_o_motivo];
     if (entry.autorizado_por) parts.push(`Autoriz\xF3: ${entry.autorizado_por}`);
     if (entry.ip) parts.push(`IP: ${entry.ip}`);
-    const audit = appendAudit(companyId, entry.usuario, labelMap[entry.tipo], parts.filter(Boolean).join(" \xB7 "));
+    const audit = appendAudit(
+      companyId,
+      entry.usuario,
+      labelMap[entry.tipo],
+      parts.filter(Boolean).join(" \xB7 "),
+      {
+        usuario_role: entry.role,
+        modulo: "sesiones",
+        tipo: "sesion",
+        entidad: entry.usuario,
+        ip: entry.ip
+      }
+    );
     broadcastToCompany(companyId, "actualizar_auditoria", audit);
   }
   return trimmed;
+}
+function recordAudit(companyId, req, usuario, accion, detalle, opts) {
+  const ip = req ? getClientIp(req) : void 0;
+  const role = opts.role || req?.auth?.role;
+  const audit = appendAudit(companyId, usuario, accion, detalle, {
+    usuario_role: role,
+    modulo: opts.modulo,
+    tipo: opts.tipo,
+    entidad: opts.entidad,
+    cambios: opts.cambios,
+    ip
+  });
+  broadcastToCompany(companyId, "actualizar_auditoria", audit);
+  return audit;
+}
+function fmtAuditScalar(v) {
+  if (v === void 0 || v === null || v === "") return "\u2014";
+  if (typeof v === "boolean") return v ? "S\xED" : "No";
+  if (typeof v === "number") return Number.isInteger(v) ? String(v) : v.toFixed(2);
+  if (Array.isArray(v)) {
+    const out = v.map((item) => typeof item === "object" && item !== null ? JSON.stringify(item) : String(item)).filter(Boolean);
+    return out.length > 0 ? out.join(", ") : "\u2014";
+  }
+  if (typeof v === "object") return JSON.stringify(v);
+  return String(v);
+}
+function diffGenericFields(prev, next, fields) {
+  const changes = [];
+  for (const f3 of fields) {
+    const before = f3.money ? `$${Number(prev[f3.key] ?? 0).toFixed(2)}` : fmtAuditScalar(prev[f3.key]);
+    const after = f3.money ? `$${Number(next[f3.key] ?? 0).toFixed(2)}` : fmtAuditScalar(next[f3.key]);
+    if (before !== after) {
+      changes.push({ campo: f3.label, antes: before, despues: after });
+    }
+  }
+  return changes;
+}
+function listEnabledModulos(modulos) {
+  if (!modulos) return [];
+  const labels = [
+    ["archivos", "Archivos"],
+    ["punto_venta", "POS"],
+    ["ventas", "Ventas"],
+    ["inventario_compras", "Inventario/Compras"],
+    ["repartidor", "Repartidor"],
+    ["restaurante", "Restaurante"],
+    ["restaurante_meseros", "Meseros"],
+    ["restaurante_cocina", "Cocina"],
+    ["restaurante_caja", "Caja Rest."],
+    ["gimnasio", "Gimnasio"],
+    ["gimnasio_coach", "Gym Coach"],
+    ["gimnasio_cliente", "Gym Socio"],
+    ["contabilidad", "Contabilidad"],
+    ["auditoria_sesiones", "Auditor\xEDa Sesiones"],
+    ["configuracion", "Admin/Config"]
+  ];
+  const out = labels.filter(([k]) => Boolean(modulos[k])).map(([, label]) => label);
+  if (modulos.extra_modulos) {
+    for (const [k, v] of Object.entries(modulos.extra_modulos)) {
+      if (v) out.push(`\xC1rea:${k}`);
+    }
+  }
+  return out;
 }
 var POS_PRODUCT_HISTORY_FILE = "logs/pos_productos_historial.json";
 function fmtHistVal(v) {
@@ -115735,6 +115860,14 @@ app.post("/api/alerts", requireUserAuth, (req, res) => {
   saveJson(p, alertas);
   broadcastAlertsFiltered(companyId, alertas);
   broadcastAlertSoundFiltered(companyId, alert);
+  recordAudit(
+    companyId,
+    req,
+    username,
+    "Crea Tarea / Alerta",
+    `Asunto: "${alert.asunto}" \xB7 Prioridad: ${alert.prioridad} \xB7 Para: ${alert.destinatarios.join(", ")}${alert.fecha_limite ? ` \xB7 L\xEDmite: ${alert.fecha_limite}` : ""}`,
+    { modulo: "tareas", tipo: "crear", entidad: alert.asunto }
+  );
   res.json(alert);
 });
 app.patch("/api/alerts/:id/accept", requireUserAuth, (req, res) => {
@@ -115852,9 +115985,25 @@ app.patch("/api/alerts/:id", requireUserAuth, (req, res) => {
     return;
   }
   if (asunto?.trim()) {
+    const prevAsunto = target.asunto;
     target.asunto = asunto.trim();
     saveJson(p, alertas);
     broadcastAlertsFiltered(companyId, alertas);
+    if (prevAsunto !== target.asunto) {
+      recordAudit(
+        companyId,
+        req,
+        username,
+        "Modifica Tarea / Alerta",
+        `Edit\xF3 tarea de "${prevAsunto}" a "${target.asunto}"`,
+        {
+          modulo: "tareas",
+          tipo: "editar",
+          entidad: target.asunto,
+          cambios: [{ campo: "Asunto", antes: prevAsunto, despues: target.asunto }]
+        }
+      );
+    }
   }
   res.json({ ok: true });
 });
@@ -115881,6 +116030,14 @@ app.delete("/api/alerts/:id", requireUserAuth, (req, res) => {
   const filtered = alertas.filter((a) => a.id !== req.params.id);
   saveJson(p, filtered);
   broadcastAlertsFiltered(companyId, filtered);
+  recordAudit(
+    companyId,
+    req,
+    username,
+    "Elimina Tarea / Alerta",
+    `Elimin\xF3 tarea "${target.asunto}" (Prioridad: ${target.prioridad}, Emisor: ${target.emisor})`,
+    { modulo: "tareas", tipo: "eliminar", entidad: target.asunto }
+  );
   res.json({ ok: true });
 });
 app.post("/api/alert-buttons", requireAdmin, (req, res) => {
@@ -115946,6 +116103,14 @@ app.post("/api/notes", requireUserAuth, (req, res) => {
   });
   saveUser(companyId, user);
   broadcastToUser(companyId, username, "actualizar_notas", user.notas);
+  recordAudit(
+    companyId,
+    req,
+    username,
+    "Crea Nota / Post-It",
+    `Nota "${asunto.trim()}"`,
+    { modulo: "tareas", tipo: "crear", entidad: asunto.trim() }
+  );
   res.json(user.notas);
 });
 app.delete("/api/notes/:id", requireUserAuth, (req, res) => {
@@ -115956,9 +116121,20 @@ app.delete("/api/notes/:id", requireUserAuth, (req, res) => {
     res.status(404).json({ error: "Usuario no encontrado" });
     return;
   }
+  const removedNote = (user.notas || []).find((n) => n.id === req.params.id);
   user.notas = (user.notas || []).filter((n) => n.id !== req.params.id);
   saveUser(companyId, user);
   broadcastToUser(companyId, username, "actualizar_notas", user.notas);
+  if (removedNote) {
+    recordAudit(
+      companyId,
+      req,
+      username,
+      "Elimina Nota / Post-It",
+      `Elimin\xF3 nota "${removedNote.asunto}"`,
+      { modulo: "tareas", tipo: "eliminar", entidad: removedNote.asunto }
+    );
+  }
   res.json(user.notas);
 });
 app.post("/api/preferences", requireUserAuth, (req, res) => {
@@ -116228,6 +116404,14 @@ app.get("/api/audit/sessions", requireUserAuth, (req, res) => {
   }
   const list = loadJson(
     getCompanyFile(companyId, "logs/sesiones_salidas.json"),
+    []
+  );
+  res.json(list);
+});
+app.get("/api/audit/events", requireAdmin, (req, res) => {
+  const companyId = req.auth.companyId;
+  const list = loadJson(
+    getCompanyFile(companyId, "logs/auditoria.json"),
     []
   );
   res.json(list);
@@ -117515,6 +117699,15 @@ app.post("/api/calendar", requireUserAuth, (req, res) => {
   });
   saveJson(p, events);
   broadcastCalendarFiltered(companyId, events);
+  const createdEvt = events[events.length - 1];
+  recordAudit(
+    companyId,
+    req,
+    username,
+    "Crea Evento Calendario",
+    `"${createdEvt.descripcion}" \xB7 Fecha/Hora: ${createdEvt.fecha_hora} \xB7 Asignado a: ${createdEvt.usuarios_asignados.join(", ")}`,
+    { modulo: "calendario", tipo: "crear", entidad: createdEvt.descripcion }
+  );
   res.json(events.filter((e2) => canUserSeeCalendarEvent(e2, username)));
 });
 app.patch("/api/calendar/:id", requireUserAuth, (req, res) => {
@@ -117566,6 +117759,14 @@ app.delete("/api/calendar/:id", requireUserAuth, (req, res) => {
   const events = all.filter((e2) => e2.id !== req.params.id);
   saveJson(p, events);
   broadcastCalendarFiltered(companyId, events);
+  recordAudit(
+    companyId,
+    req,
+    username,
+    "Elimina Evento Calendario",
+    `Elimin\xF3 "${target.descripcion}" (Programado: ${target.fecha_hora})`,
+    { modulo: "calendario", tipo: "eliminar", entidad: target.descripcion }
+  );
   res.json(events.filter((e2) => canUserSeeCalendarEvent(e2, username)));
 });
 app.get("/api/files/folders", requireUserAuth, (req, res) => {
@@ -117851,6 +118052,14 @@ app.delete("/api/files/folders/:id", requireUserAuth, (req, res) => {
   const updated = folders.filter((f3) => !toDelete.has(f3.id));
   saveJson(p, updated);
   broadcastAlmacenPerUser(companyId, updated);
+  recordAudit(
+    companyId,
+    req,
+    username,
+    "Elimina Carpeta",
+    `Elimin\xF3 carpeta "${target.nombre}" (${toDelete.size} carpeta(s) en total)`,
+    { modulo: "archivos", tipo: "eliminar", entidad: target.nombre }
+  );
   res.json(filterVisibleFolders(updated, username));
 });
 app.post("/api/files/folders/:id/link", requireUserAuth, (req, res) => {
@@ -117898,6 +118107,14 @@ app.post("/api/files/folders/:id/link", requireUserAuth, (req, res) => {
   });
   saveJson(p, folders);
   broadcastAlmacenPerUser(companyId, folders);
+  recordAudit(
+    companyId,
+    req,
+    username,
+    "Sube Archivo",
+    `Subi\xF3 "${originalName || filename}" en carpeta "${folder.nombre}"${expDateStr ? ` \xB7 Expira: ${expDateStr}` : " \xB7 Permanente"}`,
+    { modulo: "archivos", tipo: "crear", entidad: originalName || filename }
+  );
   res.json(filterVisibleFolders(folders, username));
 });
 app.delete("/api/files/folders/:folderId/files/:filename", requireUserAuth, (req, res) => {
@@ -117923,6 +118140,7 @@ app.delete("/api/files/folders/:folderId/files/:filename", requireUserAuth, (req
     res.status(403).json({ error: "Solo administradores pueden eliminar archivos compartidos" });
     return;
   }
+  const removedFile = (folder.archivos || []).find((a) => a.filename === targetName);
   folder.archivos = (folder.archivos || []).filter((a) => a.filename !== targetName);
   saveJson(p, folders);
   try {
@@ -117931,6 +118149,14 @@ app.delete("/api/files/folders/:folderId/files/:filename", requireUserAuth, (req
   } catch {
   }
   broadcastAlmacenPerUser(companyId, folders);
+  recordAudit(
+    companyId,
+    req,
+    username,
+    "Elimina Archivo",
+    `Elimin\xF3 "${removedFile?.originalName || targetName}" de carpeta "${folder.nombre}"`,
+    { modulo: "archivos", tipo: "eliminar", entidad: removedFile?.originalName || targetName }
+  );
   res.json(filterVisibleFolders(folders, username));
 });
 app.post("/api/pos/products", requireUserAuth, (req, res) => {
@@ -117989,8 +118215,20 @@ app.post("/api/pos/products", requireUserAuth, (req, res) => {
       resumen: changes.length > 0 ? `Modific\xF3 ${changes.length} campo(s) del producto.` : "Guard\xF3 el producto sin cambios en valores.",
       cambios: changes
     });
-    const audit = appendAudit(companyId, username, "Modifica Producto", `${cleanItem.codigo} - ${cleanItem.descripcion}`);
-    broadcastToCompany(companyId, "actualizar_auditoria", audit);
+    recordAudit(
+      companyId,
+      req,
+      username,
+      "Modifica Producto",
+      `${updatedProd.codigo} - ${updatedProd.descripcion}${changes.length > 0 ? ` (${changes.length} cambio(s))` : ""}`,
+      {
+        modulo: "pos_inventario",
+        tipo: "editar",
+        entidad: `${updatedProd.codigo} \xB7 ${updatedProd.descripcion}`,
+        cambios: changes.map((c) => ({ campo: c.campo, antes: c.antes, despues: c.despues })),
+        role: actor?.role
+      }
+    );
   } else {
     const createdProd = { ...cleanItem, stock: cleanItem.stock ?? 0 };
     inv.push(createdProd);
@@ -118004,8 +118242,19 @@ app.post("/api/pos/products", requireUserAuth, (req, res) => {
       origen: "Cat\xE1logo POS",
       resumen: `Alta de producto \xB7 Precio $${Number(createdProd.precio_1 || 0).toFixed(2)} \xB7 Costo $${Number(createdProd.costo_neto || 0).toFixed(2)} \xB7 Stock ${createdProd.stock ?? 0}`
     });
-    const audit = appendAudit(companyId, username, "Crea Producto", `${cleanItem.codigo} - ${cleanItem.descripcion}`);
-    broadcastToCompany(companyId, "actualizar_auditoria", audit);
+    recordAudit(
+      companyId,
+      req,
+      username,
+      "Crea Producto",
+      `${createdProd.codigo} - ${createdProd.descripcion} \xB7 Precio $${Number(createdProd.precio_1 || 0).toFixed(2)} \xB7 Costo $${Number(createdProd.costo_neto || 0).toFixed(2)} \xB7 Stock ${createdProd.stock ?? 0}`,
+      {
+        modulo: "pos_inventario",
+        tipo: "crear",
+        entidad: `${createdProd.codigo} \xB7 ${createdProd.descripcion}`,
+        role: actor?.role
+      }
+    );
   }
   saveJson(p, inv);
   broadcastToCompany(companyId, "actualizar_inventario", inv);
@@ -118275,6 +118524,7 @@ app.post("/api/pos/products/bulk", requireUserAuth, (req, res) => {
 });
 app.post("/api/pos/clients", requireUserAuth, (req, res) => {
   const companyId = req.auth.companyId;
+  const username = req.auth.username;
   const client = req.body;
   if (!client.clave?.trim() || !client.nombre?.trim()) {
     res.status(400).json({ error: "Clave y nombre requeridos" });
@@ -118283,18 +118533,60 @@ app.post("/api/pos/clients", requireUserAuth, (req, res) => {
   const p = getCompanyFile(companyId, "config/clientes.json");
   const clients = loadJson(p, []);
   const idx = clients.findIndex((c) => c.clave === client.clave);
-  if (idx >= 0) clients[idx] = client;
-  else clients.push(client);
+  if (idx >= 0) {
+    const prev = clients[idx];
+    clients[idx] = client;
+    const changes = diffGenericFields(prev, client, [
+      { key: "nombre", label: "Nombre" },
+      { key: "alias", label: "Alias" },
+      { key: "num_precio", label: "Lista de Precio" },
+      { key: "limite_credito", label: "L\xEDmite Cr\xE9dito", money: true },
+      { key: "dias_credito", label: "D\xEDas Cr\xE9dito" },
+      { key: "telefonos", label: "Tel\xE9fonos" },
+      { key: "correos", label: "Correos" }
+    ]);
+    recordAudit(
+      companyId,
+      req,
+      username,
+      "Modifica Cliente",
+      `${client.clave} - ${client.nombre}${changes.length ? ` (${changes.length} cambio(s))` : ""}`,
+      { modulo: "pos_clientes", tipo: "editar", entidad: `${client.clave} \xB7 ${client.nombre}`, cambios: changes }
+    );
+  } else {
+    clients.push(client);
+    recordAudit(
+      companyId,
+      req,
+      username,
+      "Crea Cliente",
+      `${client.clave} - ${client.nombre} \xB7 L\xEDmite cr\xE9dito $${Number(client.limite_credito || 0).toFixed(2)}`,
+      { modulo: "pos_clientes", tipo: "crear", entidad: `${client.clave} \xB7 ${client.nombre}` }
+    );
+  }
   saveJson(p, clients);
   broadcastToCompany(companyId, "actualizar_clientes", clients);
   res.json(clients);
 });
 app.delete("/api/pos/clients/:clave", requireUserAuth, (req, res) => {
   const companyId = req.auth.companyId;
+  const username = req.auth.username;
   const p = getCompanyFile(companyId, "config/clientes.json");
-  const clients = loadJson(p, []).filter((c) => c.clave !== req.params.clave);
+  const prevList = loadJson(p, []);
+  const target = prevList.find((c) => c.clave === req.params.clave);
+  const clients = prevList.filter((c) => c.clave !== req.params.clave);
   saveJson(p, clients);
   broadcastToCompany(companyId, "actualizar_clientes", clients);
+  if (target) {
+    recordAudit(
+      companyId,
+      req,
+      username,
+      "Elimina Cliente",
+      `Elimin\xF3 cliente ${target.clave} - ${target.nombre}`,
+      { modulo: "pos_clientes", tipo: "eliminar", entidad: `${target.clave} \xB7 ${target.nombre}` }
+    );
+  }
   res.json(clients);
 });
 app.post("/api/pos/clients/:clave/payment", requireUserAuth, (req, res) => {
@@ -118346,8 +118638,24 @@ app.post("/api/pos/clients/:clave/payment", requireUserAuth, (req, res) => {
     ...caja_nombre ? { caja_nombre: String(caja_nombre).slice(0, 80) } : {}
   });
   saveJson(cajaPath, caja);
+  const prevBal = cc.filter((e2) => e2.cliente === cliente).reduce((sum, e2) => sum + (e2.tipo === "Cargo" ? Number(e2.monto || 0) : -Number(e2.monto || 0)), 0);
+  const newBal = prevBal - Number(monto);
   broadcastToCompany(companyId, "actualizar_cuentas_clientes", cc);
   broadcastToCompany(companyId, "actualizar_caja", caja);
+  recordAudit(
+    companyId,
+    req,
+    username,
+    "Abono Cliente",
+    `Cliente: ${cliente} \xB7 Monto: $${Number(monto).toFixed(2)} (${metodo || "Efectivo"}${referencia ? ` Ref:${referencia}` : ""}) \xB7 Saldo: $${prevBal.toFixed(2)} \u2192 $${newBal.toFixed(2)}`,
+    {
+      modulo: "pos_clientes",
+      tipo: "abono",
+      entidad: cliente,
+      role: actor?.role,
+      cambios: [{ campo: "Saldo Cliente", antes: `$${prevBal.toFixed(2)}`, despues: `$${newBal.toFixed(2)}` }]
+    }
+  );
   res.json({ cuentasClientes: cc, caja });
 });
 app.post("/api/pos/employees/payment", requireUserAuth, (req, res) => {
@@ -118403,12 +118711,30 @@ app.post("/api/pos/employees/payment", requireUserAuth, (req, res) => {
     ...caja_nombre ? { caja_nombre: String(caja_nombre).slice(0, 80) } : {}
   });
   saveJson(cajaPath, caja);
+  const empName = empleado.trim();
+  const prevBal = ce.filter((e2) => e2.empleado === empName).reduce((sum, e2) => sum + (e2.tipo === "Cargo" ? Number(e2.monto || 0) : -Number(e2.monto || 0)), 0);
+  const newBal = prevBal - Number(monto);
   broadcastToCompany(companyId, "actualizar_cuentas_emp", ce);
   broadcastToCompany(companyId, "actualizar_caja", caja);
+  recordAudit(
+    companyId,
+    req,
+    username,
+    "Abono Empleado (POS)",
+    `Empleado: ${empName} \xB7 Abono: $${Number(monto).toFixed(2)} (${payMethod}${referencia ? ` Ref:${referencia}` : ""}) \xB7 Saldo: $${prevBal.toFixed(2)} \u2192 $${newBal.toFixed(2)}`,
+    {
+      modulo: "contabilidad",
+      tipo: "abono",
+      entidad: empName,
+      role: actor?.role,
+      cambios: [{ campo: "Saldo Empleado", antes: `$${prevBal.toFixed(2)}`, despues: `$${newBal.toFixed(2)}` }]
+    }
+  );
   res.json({ cuentasEmp: ce, caja });
 });
 app.post("/api/pos/suppliers", requireUserAuth, (req, res) => {
   const companyId = req.auth.companyId;
+  const username = req.auth.username;
   const sup = req.body;
   if (!sup.nombre?.trim()) {
     res.status(400).json({ error: "Raz\xF3n social requerida" });
@@ -118417,18 +118743,55 @@ app.post("/api/pos/suppliers", requireUserAuth, (req, res) => {
   const p = getCompanyFile(companyId, "config/proveedores.json");
   const sups = loadJson(p, []);
   const idx = sups.findIndex((s2) => s2.nombre === sup.nombre);
-  if (idx >= 0) sups[idx] = sup;
-  else sups.push(sup);
+  if (idx >= 0) {
+    const prev = sups[idx];
+    sups[idx] = sup;
+    const changes = diffGenericFields(prev, sup, [
+      { key: "nombre", label: "Nombre" },
+      { key: "alias", label: "Alias" },
+      { key: "telefonos", label: "Tel\xE9fonos" },
+      { key: "correos", label: "Correos" },
+      { key: "domicilio", label: "Domicilio" },
+      { key: "comentario", label: "Comentario" }
+    ]);
+    recordAudit(
+      companyId,
+      req,
+      username,
+      "Modifica Proveedor",
+      `Edit\xF3 proveedor ${sup.nombre}${changes.length ? ` (${changes.length} cambio(s))` : ""}`,
+      { modulo: "pos_proveedores", tipo: "editar", entidad: sup.nombre, cambios: changes }
+    );
+  } else {
+    sups.push(sup);
+    recordAudit(
+      companyId,
+      req,
+      username,
+      "Crea Proveedor",
+      `Dio de alta proveedor ${sup.nombre}`,
+      { modulo: "pos_proveedores", tipo: "crear", entidad: sup.nombre }
+    );
+  }
   saveJson(p, sups);
   broadcastToCompany(companyId, "actualizar_proveedores", sups);
   res.json(sups);
 });
 app.delete("/api/pos/suppliers/:nombre", requireUserAuth, (req, res) => {
   const companyId = req.auth.companyId;
+  const username = req.auth.username;
   const p = getCompanyFile(companyId, "config/proveedores.json");
   const sups = loadJson(p, []).filter((s2) => s2.nombre !== req.params.nombre);
   saveJson(p, sups);
   broadcastToCompany(companyId, "actualizar_proveedores", sups);
+  recordAudit(
+    companyId,
+    req,
+    username,
+    "Elimina Proveedor",
+    `Elimin\xF3 proveedor ${req.params.nombre}`,
+    { modulo: "pos_proveedores", tipo: "eliminar", entidad: req.params.nombre }
+  );
   res.json(sups);
 });
 app.post("/api/pos/sales", requireUserAuth, (req, res) => {
@@ -118550,6 +118913,19 @@ app.post("/api/pos/sales", requireUserAuth, (req, res) => {
   }
   broadcastToCompany(companyId, "actualizar_ventas", ventas);
   broadcastToCompany(companyId, "actualizar_inventario", inv);
+  recordAudit(
+    companyId,
+    req,
+    username,
+    "Venta POS",
+    `Folio #${sale.id} \xB7 Cliente: ${sale.cliente} \xB7 Total: $${sale.total.toFixed(2)} \xB7 Pago: ${sale.metodo_pago} \xB7 ${sale.productos.length} partida(s)${sale.caja_nombre ? ` \xB7 Caja: ${sale.caja_nombre}` : ""}`,
+    {
+      modulo: "pos_ventas",
+      tipo: "venta",
+      entidad: `Venta #${sale.id}`,
+      role: actor?.role
+    }
+  );
   res.json(sale);
 });
 app.post("/api/pos/sales/:id/return", requireUserAuth, (req, res) => {
@@ -118623,15 +118999,16 @@ app.post("/api/pos/sales/:id/return", requireUserAuth, (req, res) => {
     saveJson(cajaPath, caja);
     broadcastToCompany(companyId, "actualizar_caja", caja);
   }
-  const audit = appendAudit(
-    companyId,
-    username,
-    "Devoluci\xF3n Venta",
-    `Folio #${folio} - Reembolso $${refund.toFixed(2)}`
-  );
   broadcastToCompany(companyId, "actualizar_ventas", ventas);
   broadcastToCompany(companyId, "actualizar_inventario", inv);
-  broadcastToCompany(companyId, "actualizar_auditoria", audit);
+  recordAudit(
+    companyId,
+    req,
+    username,
+    "Devoluci\xF3n Venta",
+    `Folio #${folio} \xB7 Cliente: ${sale.cliente} \xB7 Reembolso: $${refund.toFixed(2)} \xB7 ${allReturned ? "Total" : "Parcial"}`,
+    { modulo: "pos_ventas", tipo: "devolucion", entidad: `Venta #${folio}` }
+  );
   res.json({ folio, reembolso: refund });
 });
 app.post("/api/pos/quotes", requireUserAuth, (req, res) => {
@@ -118658,6 +119035,14 @@ app.post("/api/pos/quotes", requireUserAuth, (req, res) => {
   });
   saveJson(p, quotes);
   broadcastToCompany(companyId, "actualizar_cotizaciones", quotes);
+  recordAudit(
+    companyId,
+    req,
+    username,
+    "Crea Cotizaci\xF3n",
+    `Cotizaci\xF3n #${nextId} \xB7 Cliente: ${body.cliente || "P\xFAblico General"} \xB7 Total: $${Number(body.total || 0).toFixed(2)}`,
+    { modulo: "pos_ventas", tipo: "crear", entidad: `Cotizaci\xF3n #${nextId}` }
+  );
   res.json(quotes);
 });
 app.patch("/api/pos/quotes/:id", requireUserAuth, (req, res) => {
@@ -118668,9 +119053,23 @@ app.patch("/api/pos/quotes/:id", requireUserAuth, (req, res) => {
   const quotes = loadJson(p, []);
   const q = quotes.find((x2) => x2.id === id);
   if (q && estado) {
+    const prevEstado = q.estado;
     q.estado = estado;
     saveJson(p, quotes);
     broadcastToCompany(companyId, "actualizar_cotizaciones", quotes);
+    recordAudit(
+      companyId,
+      req,
+      req.auth.username,
+      "Actualiza Cotizaci\xF3n",
+      `Cotizaci\xF3n #${id} (${q.cliente}) \xB7 Estado: ${prevEstado} \u2192 ${estado}`,
+      {
+        modulo: "pos_ventas",
+        tipo: "editar",
+        entidad: `Cotizaci\xF3n #${id}`,
+        cambios: [{ campo: "Estado", antes: prevEstado, despues: estado }]
+      }
+    );
   }
   res.json(quotes);
 });
@@ -118939,6 +119338,14 @@ app.post("/api/pos/purchases", requireUserAuth, (req, res) => {
   }
   broadcastToCompany(companyId, "actualizar_compras", purchases);
   broadcastToCompany(companyId, "actualizar_inventario", inv);
+  recordAudit(
+    companyId,
+    req,
+    username,
+    "Compra POS",
+    `Compra #${rec.id} \xB7 Proveedor: ${rec.proveedor} \xB7 Total: $${rec.total.toFixed(2)} \xB7 Estado: ${rec.estado} \xB7 ${rec.productos.length} partida(s)${rec.folio_factura ? ` \xB7 Factura: ${rec.folio_factura}` : ""}`,
+    { modulo: "pos_compras", tipo: "compra", entidad: `Compra #${rec.id}`, role: actor?.role }
+  );
   res.json(rec);
 });
 app.post("/api/pos/cash", requireUserAuth, (req, res) => {
@@ -118971,6 +119378,14 @@ app.post("/api/pos/cash", requireUserAuth, (req, res) => {
   caja.push(entry);
   saveJson(p, caja);
   broadcastToCompany(companyId, "actualizar_caja", caja);
+  recordAudit(
+    companyId,
+    req,
+    username,
+    tipo === "Corte" ? "Corte de Caja" : `${tipo} de Caja`,
+    `${tipo} \xB7 $${Number(monto).toFixed(2)} (${entry.metodo_pago}) \xB7 ${entry.concepto}${entry.caja_nombre ? ` \xB7 Caja: ${entry.caja_nombre}` : ""}${tipo === "Corte" && corte_detalle ? ` \xB7 Contado: $${Number(corte_detalle.totalContado || 0).toFixed(2)} \xB7 Dif: $${Number(corte_detalle.totalDiferencia || 0).toFixed(2)}` : ""}`,
+    { modulo: "pos_caja", tipo: tipo === "Salida" ? "cargo" : tipo === "Entrada" ? "abono" : "config", entidad: entry.caja_nombre || "Caja" }
+  );
   res.json(caja);
 });
 app.get("/api/pos/orders", requireUserAuth, (req, res) => {
@@ -119002,6 +119417,14 @@ app.post("/api/pos/orders", requireUserAuth, (req, res) => {
   };
   orders.push(order);
   saveJson(p, orders);
+  recordAudit(
+    companyId,
+    req,
+    username,
+    "Crea Pedido POS",
+    `Pedido #${nextId} \xB7 Cliente: ${order.cliente} \xB7 Total: $${order.total.toFixed(2)} \xB7 ${order.productos.length} partida(s)`,
+    { modulo: "pos_ventas", tipo: "crear", entidad: `Pedido #${nextId}` }
+  );
   res.json(orders);
 });
 app.patch("/api/pos/orders/:id", requireUserAuth, (req, res) => {
@@ -119012,8 +119435,22 @@ app.patch("/api/pos/orders/:id", requireUserAuth, (req, res) => {
   const orders = loadJson(p, []);
   const found = orders.find((o) => o.id === id);
   if (found && estado) {
+    const prevEstado = found.estado;
     found.estado = estado;
     saveJson(p, orders);
+    recordAudit(
+      companyId,
+      req,
+      req.auth.username,
+      "Actualiza Pedido POS",
+      `Pedido #${id} (${found.cliente}) \xB7 Estado: ${prevEstado} \u2192 ${estado}`,
+      {
+        modulo: "pos_ventas",
+        tipo: "editar",
+        entidad: `Pedido #${id}`,
+        cambios: [{ campo: "Estado", antes: prevEstado, despues: estado }]
+      }
+    );
   }
   res.json(orders);
 });
@@ -119021,8 +119458,20 @@ app.delete("/api/pos/orders/:id", requireUserAuth, (req, res) => {
   const companyId = req.auth.companyId;
   const id = Number(req.params.id);
   const p = getCompanyFile(companyId, "logs/pedidos_pos.json");
-  const orders = loadJson(p, []).filter((o) => o.id !== id);
+  const prevOrders = loadJson(p, []);
+  const targetOrder = prevOrders.find((o) => o.id === id);
+  const orders = prevOrders.filter((o) => o.id !== id);
   saveJson(p, orders);
+  if (targetOrder) {
+    recordAudit(
+      companyId,
+      req,
+      req.auth.username,
+      "Elimina Pedido POS",
+      `Elimin\xF3 pedido #${id} (${targetOrder.cliente}) \xB7 Total: $${Number(targetOrder.total || 0).toFixed(2)}`,
+      { modulo: "pos_ventas", tipo: "eliminar", entidad: `Pedido #${id}` }
+    );
+  }
   res.json(orders);
 });
 app.get("/api/pos/cfdi-requests", requireUserAuth, (req, res) => {
@@ -119754,6 +120203,14 @@ app.post("/api/restaurant/tables/:id/close", requireUserAuth, (req, res) => {
   const remaining = mesas.filter((m2) => m2.id !== req.params.id);
   saveJson(mesasPath, remaining);
   broadcastToCompany(companyId, "actualizar_mesas_restaurante", remaining);
+  recordAudit(
+    companyId,
+    req,
+    username,
+    "Cobro Mesa Restaurante",
+    `Mesa: ${mesa.nombre} \xB7 Total: $${Number(mesa.total || 0).toFixed(2)} \xB7 Pago: ${metodo_pago || "Efectivo"} \xB7 ${(mesa.platillos || []).length} platillo(s)`,
+    { modulo: "restaurante", tipo: "pago", entidad: mesa.nombre }
+  );
   res.json(remaining);
 });
 app.post("/api/restaurant/day-menu", requireAdmin, (req, res) => {
@@ -119821,6 +120278,14 @@ app.post("/api/restaurant/menu-items", requireUserAuth, (req, res) => {
   }
   saveJson(p, items);
   broadcastToCompany(companyId, "actualizar_menu_restaurante", items);
+  recordAudit(
+    companyId,
+    req,
+    username,
+    body.id ? "Modifica Platillo Men\xFA" : "Crea Platillo Men\xFA",
+    `${body.nombre.trim()} (${validCat}) \xB7 Precio $${Math.max(0, Number(body.precio || 0)).toFixed(2)}`,
+    { modulo: "restaurante", tipo: body.id ? "editar" : "crear", entidad: body.nombre.trim() }
+  );
   res.json(items);
 });
 app.delete("/api/restaurant/menu-items/:id", requireUserAuth, (req, res) => {
@@ -119833,9 +120298,21 @@ app.delete("/api/restaurant/menu-items/:id", requireUserAuth, (req, res) => {
     return;
   }
   const p = getCompanyFile(companyId, "config/restaurante_menu.json");
-  const items = loadJson(p, []).filter((i2) => i2.id !== req.params.id);
+  const prevItems = loadJson(p, []);
+  const removedItem = prevItems.find((i2) => i2.id === req.params.id);
+  const items = prevItems.filter((i2) => i2.id !== req.params.id);
   saveJson(p, items);
   broadcastToCompany(companyId, "actualizar_menu_restaurante", items);
+  if (removedItem) {
+    recordAudit(
+      companyId,
+      req,
+      username,
+      "Elimina Platillo Men\xFA",
+      `Elimin\xF3 "${removedItem.nombre}" (${removedItem.categoria})`,
+      { modulo: "restaurante", tipo: "eliminar", entidad: removedItem.nombre }
+    );
+  }
   res.json(items);
 });
 function isCompanyGymEnabled(companyId) {
@@ -120048,6 +120525,14 @@ app.post("/api/gym/members/:id/payment", requireUserAuth, (req, res) => {
   saveJson(cajaPath, caja);
   broadcastToCompany(companyId, "actualizar_caja", caja);
   broadcastGymState(companyId);
+  recordAudit(
+    companyId,
+    req,
+    actor,
+    "Pago Membres\xEDa Gimnasio",
+    `Socio: ${member.nombre} \xB7 Monto: $${payAmount.toFixed(2)} (${payEntry.metodoPago}) \xB7 ${payEntry.concepto} \xB7 Vence: ${member.fechaVencimiento}`,
+    { modulo: "gimnasio", tipo: "pago", entidad: member.nombre }
+  );
   res.json(member);
 });
 app.delete("/api/gym/members/:id", requireUserAuth, (req, res) => {
@@ -120057,9 +120542,21 @@ app.delete("/api/gym/members/:id", requireUserAuth, (req, res) => {
     return;
   }
   const membersPath = getCompanyFile(companyId, "gym/members.json");
-  const members = loadJson(membersPath, []).filter((m2) => m2.id !== req.params.id);
+  const prevMembers = loadJson(membersPath, []);
+  const removedMember = prevMembers.find((m2) => m2.id === req.params.id);
+  const members = prevMembers.filter((m2) => m2.id !== req.params.id);
   saveJson(membersPath, members);
   broadcastGymState(companyId);
+  if (removedMember) {
+    recordAudit(
+      companyId,
+      req,
+      req.auth.username,
+      "Elimina Socio Gimnasio",
+      `Elimin\xF3 membres\xEDa de "${removedMember.nombre}"`,
+      { modulo: "gimnasio", tipo: "eliminar", entidad: removedMember.nombre }
+    );
+  }
   res.json({ success: true });
 });
 app.post("/api/gym/promos", requireAdmin, (req, res) => {
@@ -120098,9 +120595,21 @@ app.post("/api/gym/promos", requireAdmin, (req, res) => {
 app.delete("/api/gym/promos/:id", requireAdmin, (req, res) => {
   const companyId = req.auth.companyId;
   const p = getCompanyFile(companyId, "gym/promos.json");
-  const promos = loadJson(p, []).filter((x2) => x2.id !== req.params.id);
+  const prevPromos = loadJson(p, []);
+  const removedPromo = prevPromos.find((x2) => x2.id === req.params.id);
+  const promos = prevPromos.filter((x2) => x2.id !== req.params.id);
   saveJson(p, promos);
   broadcastGymState(companyId);
+  if (removedPromo) {
+    recordAudit(
+      companyId,
+      req,
+      req.auth.username,
+      "Elimina Promo Gimnasio",
+      `Elimin\xF3 promoci\xF3n "${removedPromo.nombre}"`,
+      { modulo: "gimnasio", tipo: "eliminar", entidad: removedPromo.nombre }
+    );
+  }
   res.json({ success: true });
 });
 app.post("/api/gym/routines", requireUserAuth, (req, res) => {
@@ -120363,6 +120872,15 @@ app.post("/api/accounting/expenses", requireAdmin, (req, res) => {
   });
   saveJson(p, expenses);
   broadcastToCompany(companyId, "actualizar_contabilidad", expenses);
+  const newExpTotal = expenses.reduce((s2, e2) => s2 + Number(e2.monto || 0), 0);
+  recordAudit(
+    companyId,
+    req,
+    username,
+    "Gasto Contabilidad",
+    `Registr\xF3 egreso [${categoria}] "${concepto.trim()}" por $${Number(monto).toFixed(2)} \xB7 Total acumulado: $${newExpTotal.toFixed(2)}`,
+    { modulo: "contabilidad", tipo: "cargo", entidad: `${categoria} \xB7 ${concepto.trim()}` }
+  );
   res.json(expenses);
 });
 app.post("/api/accounting/employee-accounts", requireUserAuth, (req, res) => {
@@ -120390,6 +120908,7 @@ app.post("/api/accounting/employee-accounts", requireUserAuth, (req, res) => {
   }
   const p = getCompanyFile(companyId, "logs/cuentas_empleados.json");
   const accounts = loadJson(p, []);
+  const prevEmpBal = accounts.filter((e2) => e2.empleado === empleado).reduce((sum, e2) => sum + (e2.tipo === "Cargo" ? Number(e2.monto || 0) : -Number(e2.monto || 0)), 0);
   accounts.push({
     id: `${Date.now()}`,
     fecha_hora: formatDateTime12h(/* @__PURE__ */ new Date()),
@@ -120400,8 +120919,23 @@ app.post("/api/accounting/employee-accounts", requireUserAuth, (req, res) => {
     ...metodo ? { metodo } : {},
     usuario: username
   });
+  const nextEmpBal = prevEmpBal + (tipo === "Cargo" ? Number(monto) : -Number(monto));
   saveJson(p, accounts);
   broadcastToCompany(companyId, "actualizar_cuentas_emp", accounts);
+  recordAudit(
+    companyId,
+    req,
+    username,
+    tipo === "Cargo" ? "Cargo / Pr\xE9stamo Empleado" : "Abono Empleado (Contabilidad)",
+    `Empleado: ${empleado} \xB7 ${tipo}: $${Number(monto).toFixed(2)}${metodo ? ` (${metodo})` : ""} \xB7 Motivo: "${concepto.trim()}" \xB7 Saldo: $${prevEmpBal.toFixed(2)} \u2192 $${nextEmpBal.toFixed(2)}`,
+    {
+      modulo: "contabilidad",
+      tipo: tipo === "Cargo" ? "cargo" : "abono",
+      entidad: empleado,
+      role: actor?.role,
+      cambios: [{ campo: "Saldo Empleado", antes: `$${prevEmpBal.toFixed(2)}`, despues: `$${nextEmpBal.toFixed(2)}` }]
+    }
+  );
   res.json(accounts);
 });
 app.get("/api/admin/users", requireAdmin, (req, res) => {
@@ -120496,6 +121030,14 @@ app.post("/api/admin/users", requireAdmin, (req, res) => {
       });
       return;
     }
+    const prevUserSnap = {
+      nombre: existing.nombre,
+      role: existing.role,
+      correo: existing.correo || "",
+      telefono: existing.telefono || "",
+      direccion: existing.direccion || "",
+      modulos: listEnabledModulos(existing.modulos).join(", ")
+    };
     existing.nombre = cleanNombre;
     existing.role = assignedRole;
     existing.telefono = telefono ?? existing.telefono ?? "";
@@ -120505,8 +121047,36 @@ app.post("/api/admin/users", requireAdmin, (req, res) => {
     if (password?.trim()) existing.passwordHash = hashPassword(password.trim());
     saveUser(companyId, existing);
     broadcastToUser(companyId, existing.nombre, "usuario_actualizado", sanitizeUserPublic(existing));
-    const audit = appendAudit(companyId, actor, "Gesti\xF3n Usuarios", `Edit\xF3 perfil/permisos de: ${existing.nombre}`);
-    broadcastToCompany(companyId, "actualizar_auditoria", audit);
+    const userChanges = diffGenericFields(
+      prevUserSnap,
+      {
+        nombre: existing.nombre,
+        role: existing.role,
+        correo: existing.correo || "",
+        telefono: existing.telefono || "",
+        direccion: existing.direccion || "",
+        modulos: listEnabledModulos(existing.modulos).join(", ")
+      },
+      [
+        { key: "nombre", label: "Nombre" },
+        { key: "role", label: "Rol" },
+        { key: "correo", label: "Correo Gmail" },
+        { key: "telefono", label: "Tel\xE9fono" },
+        { key: "direccion", label: "Direcci\xF3n" },
+        { key: "modulos", label: "M\xF3dulos Activos" }
+      ]
+    );
+    if (password?.trim()) {
+      userChanges.push({ campo: "Contrase\xF1a", antes: "\u2022\u2022\u2022\u2022\u2022\u2022", despues: "Actualizada" });
+    }
+    recordAudit(
+      companyId,
+      req,
+      actor,
+      "Modifica Usuario",
+      `Edit\xF3 usuario "${existing.nombre}" (Rol: ${existing.role})${userChanges.length ? ` \xB7 ${userChanges.length} cambio(s)` : ""}`,
+      { modulo: "usuarios", tipo: "editar", entidad: existing.nombre, cambios: userChanges }
+    );
   } else {
     if (!password?.trim()) {
       res.status(400).json({ error: "Contrase\xF1a obligatoria para usuario nuevo" });
@@ -120552,8 +121122,15 @@ app.post("/api/admin/users", requireAdmin, (req, res) => {
       }
     };
     saveUser(companyId, newUser);
-    const audit = appendAudit(companyId, actor, "Gesti\xF3n Usuarios", `Cre\xF3 al usuario: ${newUser.nombre}`);
-    broadcastToCompany(companyId, "actualizar_auditoria", audit);
+    const activeMods = listEnabledModulos(newUser.modulos);
+    recordAudit(
+      companyId,
+      req,
+      actor,
+      "Crea Usuario",
+      `Cre\xF3 al usuario "${newUser.nombre}" \xB7 Rol: ${newUser.role}${newUser.correo ? ` \xB7 Correo: ${newUser.correo}` : ""}${activeMods.length ? ` \xB7 Permisos: ${activeMods.join(", ")}` : ""}`,
+      { modulo: "usuarios", tipo: "crear", entidad: newUser.nombre }
+    );
   }
   const updated = loadCompanyUsers(companyId).filter((u) => u.status !== "baja");
   broadcastToCompany(
@@ -120587,13 +121164,19 @@ app.post("/api/admin/users/:id/unlink-email", requireAdmin, (req, res) => {
   target.correo = "";
   saveUser(companyId, target);
   broadcastToUser(companyId, target.nombre, "usuario_actualizado", sanitizeUserPublic(target));
-  const audit = appendAudit(
+  recordAudit(
     companyId,
+    req,
     actor,
-    "Gesti\xF3n Usuarios",
-    `Desvincul\xF3 el correo (${previousEmail || "ninguno"}) de: ${target.nombre}`
+    "Desvincula Correo Usuario",
+    `Desvincul\xF3 el correo (${previousEmail || "ninguno"}) de "${target.nombre}"`,
+    {
+      modulo: "usuarios",
+      tipo: "permiso",
+      entidad: target.nombre,
+      cambios: [{ campo: "Correo Gmail", antes: previousEmail || "\u2014", despues: "\u2014" }]
+    }
   );
-  broadcastToCompany(companyId, "actualizar_auditoria", audit);
   const updated = loadCompanyUsers(companyId).filter((u) => u.status !== "baja");
   broadcastToCompany(
     companyId,
@@ -120626,13 +121209,22 @@ app.post("/api/admin/users/:id/deactivate", requireAdmin, (req, res) => {
   target.status = "baja";
   target.correo = "";
   saveUser(companyId, target);
-  const audit = appendAudit(
+  recordAudit(
     companyId,
+    req,
     actor,
-    "Gesti\xF3n Usuarios",
-    `Dio de baja a ${target.nombre} y desvincul\xF3 correo (${previousEmail || "ninguno"})`
+    "Baja de Usuario",
+    `Dio de baja a "${target.nombre}" (Rol: ${target.role}) y desvincul\xF3 correo (${previousEmail || "ninguno"})`,
+    {
+      modulo: "usuarios",
+      tipo: "eliminar",
+      entidad: target.nombre,
+      cambios: [
+        { campo: "Estatus", antes: "activo", despues: "baja" },
+        { campo: "Correo Gmail", antes: previousEmail || "\u2014", despues: "\u2014" }
+      ]
+    }
   );
-  broadcastToCompany(companyId, "actualizar_auditoria", audit);
   const updated = loadCompanyUsers(companyId).filter((u) => u.status !== "baja");
   broadcastToCompany(
     companyId,
@@ -120662,8 +121254,14 @@ app.delete("/api/admin/users/:id", requireAdmin, (req, res) => {
     return;
   }
   deleteUserFile(companyId, target.id || target.nombre);
-  const audit = appendAudit(companyId, actor, "Gesti\xF3n Usuarios", `Elimin\xF3 al usuario: ${target.nombre}`);
-  broadcastToCompany(companyId, "actualizar_auditoria", audit);
+  recordAudit(
+    companyId,
+    req,
+    actor,
+    "Elimina Usuario",
+    `Elimin\xF3 definitivamente al usuario "${target.nombre}" (Rol: ${target.role}${target.correo ? `, Correo: ${target.correo}` : ""})`,
+    { modulo: "usuarios", tipo: "eliminar", entidad: target.nombre }
+  );
   const updated = loadCompanyUsers(companyId).filter((u) => u.status !== "baja");
   broadcastToCompany(
     companyId,
@@ -120690,6 +121288,34 @@ app.post("/api/admin/system-config", requireAdmin, (req, res) => {
   }
   saveJson(p, updated);
   broadcastToCompany(companyId, "sys_actualizado", updated);
+  const cfgChanges = diffGenericFields(
+    current,
+    updated,
+    [
+      { key: "color_bg", label: "Color Fondo" },
+      { key: "color_panel", label: "Color Panel" },
+      { key: "color_accent", label: "Color Acento" },
+      { key: "logo", label: "Logotipo" },
+      { key: "hora_limpieza", label: "Hora Limpieza" },
+      { key: "default_notif_duration", label: "Duraci\xF3n Alertas (s)" },
+      { key: "default_alert_sound", label: "Sonido Alerta" },
+      { key: "default_calendar_sound", label: "Sonido Calendario" },
+      { key: "default_chat_sound", label: "Sonido Chat" },
+      { key: "dashboard_finalized_mode", label: "Limpieza Finalizadas" },
+      { key: "dashboard_finalized_retention_minutes", label: "Retenci\xF3n Finalizadas (min)" },
+      { key: "tasks_enable_progress_pct", label: "Progreso % Tareas" }
+    ]
+  );
+  if (cfgChanges.length > 0) {
+    recordAudit(
+      companyId,
+      req,
+      req.auth.username,
+      "Configuraci\xF3n del Sistema",
+      `Actualiz\xF3 ${cfgChanges.length} ajuste(s) del sistema`,
+      { modulo: "configuracion", tipo: "config", entidad: "Sistema", cambios: cfgChanges }
+    );
+  }
   res.json(updated);
 });
 app.post("/api/admin/renew-internal", requireAdmin, (req, res) => {
@@ -120709,6 +121335,7 @@ app.post("/api/admin/renew-internal", requireAdmin, (req, res) => {
     return;
   }
   const foundKey = keys[idx];
+  const prevExpiry = comp.vencimiento || "\u2014";
   const now = /* @__PURE__ */ new Date();
   let base = comp.vencimiento ? /* @__PURE__ */ new Date(`${comp.vencimiento}T00:00:00`) : now;
   if (Number.isNaN(base.getTime()) || base < now) base = now;
@@ -120719,6 +121346,19 @@ app.post("/api/admin/renew-internal", requireAdmin, (req, res) => {
   saveCompanies(companies);
   keys.splice(idx, 1);
   saveKeys(keys);
+  recordAudit(
+    companyId,
+    req,
+    req.auth.username,
+    "Renovaci\xF3n de Licencia",
+    `Renov\xF3 ${comp.nombre} por ${foundKey.meses} mes(es) \xB7 Vencimiento: ${prevExpiry} \u2192 ${comp.vencimiento}`,
+    {
+      modulo: "empresas",
+      tipo: "editar",
+      entidad: comp.nombre,
+      cambios: [{ campo: "Vencimiento", antes: prevExpiry, despues: comp.vencimiento }]
+    }
+  );
   res.json({ vencimiento: comp.vencimiento });
 });
 function sanitizeCompanyList(companies) {

@@ -698,11 +698,64 @@ export interface RestaurantMenuItem {
   disponible?: boolean;
 }
 
+export interface AuditFieldChange {
+  campo: string;
+  antes: string;
+  despues: string;
+}
+
+export type AuditModuleId =
+  | 'sesiones'
+  | 'contabilidad'
+  | 'usuarios'
+  | 'pos_inventario'
+  | 'pos_ventas'
+  | 'pos_compras'
+  | 'pos_caja'
+  | 'pos_clientes'
+  | 'pos_proveedores'
+  | 'pos_rutas'
+  | 'pos_config'
+  | 'restaurante'
+  | 'gimnasio'
+  | 'cyber'
+  | 'archivos'
+  | 'calendario'
+  | 'tareas'
+  | 'chat'
+  | 'configuracion'
+  | 'empresas'
+  | 'sistema';
+
+export type AuditActionType =
+  | 'crear'
+  | 'editar'
+  | 'eliminar'
+  | 'abono'
+  | 'cargo'
+  | 'pago'
+  | 'venta'
+  | 'compra'
+  | 'devolucion'
+  | 'sesion'
+  | 'permiso'
+  | 'config'
+  | 'otro';
+
 export interface AuditEntry {
+  id?: string;
+  fecha?: string;
   fecha_hora: string;
+  ts?: number;
   usuario: string;
+  usuario_role?: string;
+  modulo?: AuditModuleId;
+  tipo?: AuditActionType;
   accion: string;
+  entidad?: string;
   detalle: string;
+  cambios?: AuditFieldChange[];
+  ip?: string;
 }
 
 export interface BreakStatus {
