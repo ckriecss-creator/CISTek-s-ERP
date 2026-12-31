@@ -38,6 +38,7 @@ import {
 import { TailscaleConfigSection } from '../components/TailscaleConfigSection';
 import { ServerPromoteSection } from '../components/ServerPromoteSection';
 import { SessionAuditPanel } from '../components/SessionAuditPanel';
+import { UserAvatar } from '../components/UserAvatar';
 import {
   DEFAULT_ALERT_SOUND_ID,
   DEFAULT_CALENDAR_SOUND_ID,
@@ -1237,11 +1238,13 @@ export const AdminModule: React.FC<AdminModuleProps> = ({
                 key={u.id}
                 className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5 dark:border-slate-800 dark:bg-slate-950"
               >
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2">
-                    <span className="font-bold text-slate-900 dark:text-white">{u.nombre}</span>
-                    <span className="font-mono text-xs text-blue-600 dark:text-blue-400">{u.role}</span>
-                  </div>
+                <div className="flex min-w-0 items-center gap-3">
+                  <UserAvatar name={u.nombre} userId={u.id} foto={u.foto} size="lg" />
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className="font-bold text-slate-900 dark:text-white">{u.nombre}</span>
+                      <span className="font-mono text-xs text-blue-600 dark:text-blue-400">{u.role}</span>
+                    </div>
                   <div className="text-xs text-slate-500">
                     {u.correo ? (
                       <span className="text-emerald-600 dark:text-emerald-400">
@@ -1283,6 +1286,7 @@ export const AdminModule: React.FC<AdminModuleProps> = ({
                         )}
                       </>
                     )}
+                  </div>
                   </div>
                 </div>
                 <div className="flex items-center gap-1.5">

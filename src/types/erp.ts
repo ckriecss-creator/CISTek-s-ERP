@@ -374,6 +374,30 @@ export interface ProductItem {
   stock: number;
 }
 
+export type ProductHistoryAction = 'crear' | 'editar' | 'eliminar' | 'stock' | 'importar';
+
+export interface ProductHistoryChange {
+  campo: string;
+  antes: string;
+  despues: string;
+}
+
+export interface ProductHistoryEntry {
+  id: string;
+  fecha: string;
+  fecha_hora: string;
+  ts: number;
+  accion: ProductHistoryAction;
+  producto_codigo: string;
+  producto_descripcion: string;
+  usuario: string;
+  usuario_id?: string;
+  usuario_role?: string;
+  origen: string;
+  resumen: string;
+  cambios?: ProductHistoryChange[];
+}
+
 export interface ClientItem {
   clave: string;
   nombre: string;
@@ -793,7 +817,14 @@ export interface BootstrapData {
   company: PublicCompany;
   me: PublicUser;
   sys: SystemConfig;
-  usuarios: Array<{ nombre: string; correo: string; role: UserRole; modulos?: ModulePermissions }>;
+  usuarios: Array<{
+    id?: string;
+    nombre: string;
+    correo: string;
+    role: UserRole;
+    modulos?: ModulePermissions;
+    foto?: string;
+  }>;
   onlineUsers: string[];
   breaks: Record<string, BreakStatus>;
   alertas: AlertItem[];
@@ -814,6 +845,7 @@ export interface BootstrapData {
   contabilidad: AccountingExpense[];
   auditoria: AuditEntry[];
   sesionesLog?: SessionLogEntry[];
+  priorSessionToday?: boolean;
   mesasRestaurante: RestaurantTable[];
   pedidosRestaurante: RestaurantOrder[];
   menuDia: DayMenu;

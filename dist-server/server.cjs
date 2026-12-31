@@ -113514,6 +113514,73 @@ function appendSessionLog(companyId, entry) {
   }
   return trimmed;
 }
+var POS_PRODUCT_HISTORY_FILE = "logs/pos_productos_historial.json";
+function fmtHistVal(v) {
+  if (v === void 0 || v === null || v === "") return "";
+  if (typeof v === "boolean") return v ? "S\xED" : "No";
+  if (typeof v === "number") return Number.isInteger(v) ? String(v) : v.toFixed(2);
+  if (Array.isArray(v)) {
+    return v.map((item) => {
+      if (item === null || item === void 0) return "";
+      if (typeof item === "object") {
+        const obj = item;
+        if ("prov" in obj) {
+          return `${String(obj.prov || "")}: $${Number(obj.costo_sin_impuesto || 0).toFixed(2)}`;
+        }
+        return JSON.stringify(obj);
+      }
+      return String(item);
+    }).filter(Boolean).join(", ");
+  }
+  return String(v);
+}
+function diffProductFields(prev, next) {
+  const fields = [
+    { key: "codigo", label: "C\xF3digo" },
+    { key: "descripcion", label: "Descripci\xF3n" },
+    { key: "caracteristicas", label: "Caracter\xEDsticas" },
+    { key: "departamento", label: "Departamento" },
+    { key: "categoria", label: "Categor\xEDa" },
+    { key: "unidad", label: "Unidad" },
+    { key: "control_inventario", label: "Control Inventario" },
+    { key: "impuestos", label: "IVA %" },
+    { key: "costo_neto", label: "Costo Neto", isMoney: true },
+    { key: "precio_1", label: "Precio 1", isMoney: true },
+    { key: "precios_con_impuesto", label: "Precios c/IVA" },
+    { key: "precios", label: "Precios s/IVA" },
+    { key: "utilidades", label: "Utilidades %" },
+    { key: "stock", label: "Stock" },
+    { key: "codigos", label: "C\xF3digos Alt." },
+    { key: "fotos", label: "Fotos" },
+    { key: "proveedores_costos", label: "Proveedores/Costos" }
+  ];
+  const changes = [];
+  for (const f3 of fields) {
+    const a = f3.isMoney ? `$${Number(prev[f3.key] ?? 0).toFixed(2)}` : fmtHistVal(prev[f3.key]);
+    const b = f3.isMoney ? `$${Number(next[f3.key] ?? 0).toFixed(2)}` : fmtHistVal(next[f3.key]);
+    if (a !== b) {
+      changes.push({ campo: f3.label, antes: a, despues: b });
+    }
+  }
+  return changes;
+}
+function appendPosProductHistory(companyId, entry) {
+  const now = /* @__PURE__ */ new Date();
+  const rec = {
+    id: `ph_${now.getTime()}_${import_crypto4.default.randomBytes(3).toString("hex")}`,
+    fecha: formatDate10(now),
+    fecha_hora: formatDateTime12h(now),
+    ts: now.getTime(),
+    ...entry
+  };
+  const logPath = getCompanyFile(companyId, POS_PRODUCT_HISTORY_FILE);
+  const list = loadJson(logPath, []);
+  list.unshift(rec);
+  const trimmed = list.length > 5e3 ? list.slice(0, 5e3) : list;
+  saveJson(logPath, trimmed);
+  broadcastToCompany(companyId, "actualizar_pos_productos_historial", { id: rec.id, ts: rec.ts });
+  return trimmed;
+}
 function getFirebaseWebApiKey() {
   const candidates = [
     import_path6.default.join(DATA_DIR, "firebase-applet-config.json"),
@@ -115027,7 +115094,19 @@ app.post("/api/user/profile-photo", requireUserAuth, (req, res) => {
   }
   saveUser(companyId, user);
   const sanitized = sanitizeUserPublic(user);
-  broadcastToUser(companyId, user.nombre, "usuario_actualizado", sanitized);
+  broadcastToCompany(companyId, "usuario_actualizado", sanitized);
+  broadcastToCompany(
+    companyId,
+    "usuarios_chat_actualizados",
+    loadCompanyUsers(companyId).filter((u) => u.status !== "baja").map((u) => ({
+      id: u.id,
+      nombre: u.nombre,
+      correo: u.correo,
+      role: u.role,
+      modulos: u.modulos,
+      foto: u.foto || ""
+    }))
+  );
   const audit = appendAudit(
     companyId,
     user.nombre,
@@ -115537,10 +115616,12 @@ app.get("/api/bootstrap", requireUserAuth, (req, res) => {
     me: me ? sanitizeUserPublic(me) : null,
     sys: loadJson(getCompanyFile(companyId, "config/sistema.json"), {}),
     usuarios: users.filter((u) => u.status !== "baja").map((u) => ({
+      id: u.id,
       nombre: u.nombre,
       correo: u.correo,
       role: u.role,
-      modulos: u.modulos
+      modulos: u.modulos,
+      foto: u.foto || ""
     })),
     onlineUsers: Array.from(onlineUsers.get(companyId) || []),
     breaks: activeBreaks.get(companyId) || {},
@@ -115575,6 +115656,14 @@ app.get("/api/bootstrap", requireUserAuth, (req, res) => {
     contabilidad: canAdmin || Boolean(me?.modulos?.contabilidad) ? loadJson(getCompanyFile(companyId, "logs/contabilidad.json"), []) : [],
     auditoria: canViewSessions ? loadJson(getCompanyFile(companyId, "logs/auditoria.json"), []) : [],
     sesionesLog: canViewSessions ? loadJson(getCompanyFile(companyId, "logs/sesiones_salidas.json"), []) : [],
+    priorSessionToday: (() => {
+      const today10 = formatDate10(/* @__PURE__ */ new Date());
+      const allSess = loadJson(getCompanyFile(companyId, "logs/sesiones_salidas.json"), []);
+      const todayLogins = allSess.filter(
+        (s2) => s2.tipo === "inicio_sesion" && s2.fecha === today10 && (s2.usuario || "").trim().toLowerCase() === username.trim().toLowerCase()
+      );
+      return todayLogins.length >= 2;
+    })(),
     mesasRestaurante: loadJson(
       getCompanyFile(companyId, "logs/restaurante_mesas.json"),
       []
@@ -116176,6 +116265,7 @@ var BACKUP_SECTION_FILES = /* @__PURE__ */ new Set([
   "logs/cuentas_empleados.json",
   "logs/envios_digitales.json",
   "logs/pedidos_pos.json",
+  "logs/pos_productos_historial.json",
   "logs/restaurante_historial.json",
   "logs/restaurante_mesas.json",
   "logs/restaurante_pedidos.json",
@@ -117884,17 +117974,68 @@ app.post("/api/pos/products", requireUserAuth, (req, res) => {
   const cleanItem = { ...item, codigo: item.codigo.trim(), codigos: itemCodes };
   const idx = inv.findIndex((x2) => x2.codigo.trim().toLowerCase() === normMain);
   if (idx >= 0) {
-    inv[idx] = { ...inv[idx], ...cleanItem, stock: inv[idx].stock ?? 0 };
+    const prevProd = { ...inv[idx] };
+    const updatedProd = { ...inv[idx], ...cleanItem, stock: inv[idx].stock ?? 0 };
+    inv[idx] = updatedProd;
+    const changes = diffProductFields(prevProd, updatedProd);
+    appendPosProductHistory(companyId, {
+      accion: "editar",
+      producto_codigo: updatedProd.codigo,
+      producto_descripcion: updatedProd.descripcion,
+      usuario: username,
+      usuario_id: actor?.id,
+      usuario_role: actor?.role,
+      origen: "Cat\xE1logo POS",
+      resumen: changes.length > 0 ? `Modific\xF3 ${changes.length} campo(s) del producto.` : "Guard\xF3 el producto sin cambios en valores.",
+      cambios: changes
+    });
     const audit = appendAudit(companyId, username, "Modifica Producto", `${cleanItem.codigo} - ${cleanItem.descripcion}`);
     broadcastToCompany(companyId, "actualizar_auditoria", audit);
   } else {
-    inv.push({ ...cleanItem, stock: cleanItem.stock ?? 0 });
+    const createdProd = { ...cleanItem, stock: cleanItem.stock ?? 0 };
+    inv.push(createdProd);
+    appendPosProductHistory(companyId, {
+      accion: "crear",
+      producto_codigo: createdProd.codigo,
+      producto_descripcion: createdProd.descripcion,
+      usuario: username,
+      usuario_id: actor?.id,
+      usuario_role: actor?.role,
+      origen: "Cat\xE1logo POS",
+      resumen: `Alta de producto \xB7 Precio $${Number(createdProd.precio_1 || 0).toFixed(2)} \xB7 Costo $${Number(createdProd.costo_neto || 0).toFixed(2)} \xB7 Stock ${createdProd.stock ?? 0}`
+    });
     const audit = appendAudit(companyId, username, "Crea Producto", `${cleanItem.codigo} - ${cleanItem.descripcion}`);
     broadcastToCompany(companyId, "actualizar_auditoria", audit);
   }
   saveJson(p, inv);
   broadcastToCompany(companyId, "actualizar_inventario", inv);
   res.json(inv);
+});
+app.get("/api/pos/productos-historial", requireUserAuth, (req, res) => {
+  const companyId = req.auth.companyId;
+  const limitRaw = Number(req.query.limit || 500);
+  const limit = Number.isFinite(limitRaw) ? Math.max(1, Math.min(2e3, limitRaw)) : 500;
+  const q = String(req.query.q || "").trim().toLowerCase();
+  const accion = String(req.query.accion || "").trim().toLowerCase();
+  const codigo = String(req.query.codigo || "").trim().toLowerCase();
+  const list = loadJson(getCompanyFile(companyId, POS_PRODUCT_HISTORY_FILE), []);
+  const filtered = list.filter((e2) => {
+    if (accion && accion !== "todos" && e2.accion !== accion) return false;
+    if (codigo && e2.producto_codigo.toLowerCase() !== codigo) return false;
+    if (q) {
+      const hay = [
+        e2.producto_codigo,
+        e2.producto_descripcion,
+        e2.usuario,
+        e2.origen,
+        e2.resumen,
+        ...(e2.cambios || []).map((c) => `${c.campo} ${c.antes} ${c.despues}`)
+      ].join(" ").toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+  res.json(filtered.slice(0, limit));
 });
 app.delete("/api/pos/products/:codigo", requireUserAuth, (req, res) => {
   const companyId = req.auth.companyId;
@@ -117907,8 +118048,22 @@ app.delete("/api/pos/products/:codigo", requireUserAuth, (req, res) => {
     return;
   }
   const p = getCompanyFile(companyId, "config/inventario.json");
-  const inv = loadJson(p, []).filter((x2) => x2.codigo !== req.params.codigo);
+  const currentInv = loadJson(p, []);
+  const removed = currentInv.find((x2) => x2.codigo === req.params.codigo);
+  const inv = currentInv.filter((x2) => x2.codigo !== req.params.codigo);
   saveJson(p, inv);
+  if (removed) {
+    appendPosProductHistory(companyId, {
+      accion: "eliminar",
+      producto_codigo: removed.codigo,
+      producto_descripcion: removed.descripcion,
+      usuario: username,
+      usuario_id: actor?.id,
+      usuario_role: actor?.role,
+      origen: "Cat\xE1logo POS",
+      resumen: `Producto eliminado \xB7 Precio $${Number(removed.precio_1 || 0).toFixed(2)} \xB7 Stock ${removed.stock ?? 0}`
+    });
+  }
   const audit = appendAudit(companyId, username, "Elimina Producto", `C\xF3digo: ${req.params.codigo}`);
   broadcastToCompany(companyId, "actualizar_inventario", inv);
   broadcastToCompany(companyId, "actualizar_auditoria", audit);
@@ -118069,15 +118224,41 @@ app.post("/api/pos/products/bulk", requireUserAuth, (req, res) => {
       if (mode === "skip_existing") {
         skipped++;
       } else {
-        inv[idx] = {
+        const prevProd = { ...inv[idx] };
+        const updatedProd = {
           ...inv[idx],
           ...normalized,
           fotos: normalized.fotos.length > 0 ? normalized.fotos : inv[idx].fotos || []
         };
+        inv[idx] = updatedProd;
+        const changes = diffProductFields(prevProd, updatedProd);
+        if (changes.length > 0) {
+          appendPosProductHistory(companyId, {
+            accion: "importar",
+            producto_codigo: updatedProd.codigo,
+            producto_descripcion: updatedProd.descripcion,
+            usuario: username,
+            usuario_id: actor?.id,
+            usuario_role: actor?.role,
+            origen: "Importaci\xF3n Masiva / IA",
+            resumen: `Actualizado por importaci\xF3n (${changes.length} campo(s)).`,
+            cambios: changes
+          });
+        }
         updated++;
       }
     } else {
       inv.push(normalized);
+      appendPosProductHistory(companyId, {
+        accion: "importar",
+        producto_codigo: normalized.codigo,
+        producto_descripcion: normalized.descripcion,
+        usuario: username,
+        usuario_id: actor?.id,
+        usuario_role: actor?.role,
+        origen: "Importaci\xF3n Masiva / IA",
+        resumen: `Alta por importaci\xF3n \xB7 Precio $${Number(normalized.precio_1 || 0).toFixed(2)} \xB7 Stock ${normalized.stock ?? 0}`
+      });
       created++;
     }
   }
@@ -118659,6 +118840,7 @@ app.post("/api/pos/purchases", requireUserAuth, (req, res) => {
     const provCode = String(line.clave_proveedor || "").trim();
     const costWithTax = Number((netUnitCost * (1 + taxPct / 100)).toFixed(2));
     if (existing) {
+      const prevSnapshot = { ...existing };
       existing.stock = Number(((existing.stock || 0) + Number(line.cantidad)).toFixed(3));
       existing.costo_neto = netUnitCost;
       if (line.unidad) existing.unidad = line.unidad;
@@ -118685,11 +118867,23 @@ app.post("/api/pos/purchases", requireUserAuth, (req, res) => {
       if (Array.isArray(line.utilidades) && line.utilidades.length > 0) {
         existing.utilidades = line.utilidades.map((n) => Number(n || 0));
       }
+      const changes = diffProductFields(prevSnapshot, existing);
+      appendPosProductHistory(companyId, {
+        accion: "stock",
+        producto_codigo: existing.codigo,
+        producto_descripcion: existing.descripcion,
+        usuario: username,
+        usuario_id: actor?.id,
+        usuario_role: actor?.role,
+        origen: `Compra #${rec.id} (${rec.proveedor})`,
+        resumen: `Entrada +${Number(line.cantidad)} ${existing.unidad || "PZA"} por compra${rec.folio_factura ? ` \xB7 Folio ${rec.folio_factura}` : ""}`,
+        cambios: changes
+      });
     } else {
       const utils2 = Array.isArray(line.utilidades) && line.utilidades.length > 0 ? line.utilidades.map((n) => Number(n || 0)) : defaultTiers.map((t2) => Number(t2.utilidadPct || 0));
       const noTaxPrices = Array.isArray(line.precios) && line.precios.length > 0 ? line.precios.map((n) => Number(n || 0)) : utils2.map((u) => Number((netUnitCost * (1 + u / 100)).toFixed(2)));
       const withTaxPrices = Array.isArray(line.precios_con_impuesto) && line.precios_con_impuesto.length > 0 ? line.precios_con_impuesto.map((n) => Number(n || 0)) : noTaxPrices.map((np) => Number((np * (1 + taxPct / 100)).toFixed(2)));
-      inv.push({
+      const newProd = {
         codigo: line.codigo,
         codigos: Array.from(new Set([line.codigo, provCode].filter(Boolean))),
         fotos: [],
@@ -118712,6 +118906,17 @@ app.post("/api/pos/purchases", requireUserAuth, (req, res) => {
         utilidades: utils2,
         precio_1: Number(withTaxPrices[0] || 0),
         stock: Number(line.cantidad)
+      };
+      inv.push(newProd);
+      appendPosProductHistory(companyId, {
+        accion: "crear",
+        producto_codigo: newProd.codigo,
+        producto_descripcion: newProd.descripcion,
+        usuario: username,
+        usuario_id: actor?.id,
+        usuario_role: actor?.role,
+        origen: `Compra #${rec.id} (${rec.proveedor})`,
+        resumen: `Alta desde compra \xB7 +${newProd.stock} ${newProd.unidad} \xB7 Precio $${Number(newProd.precio_1 || 0).toFixed(2)}`
       });
     }
   }
@@ -120354,7 +120559,14 @@ app.post("/api/admin/users", requireAdmin, (req, res) => {
   broadcastToCompany(
     companyId,
     "usuarios_chat_actualizados",
-    updated.map((u) => ({ nombre: u.nombre, correo: u.correo, role: u.role, modulos: u.modulos }))
+    updated.map((u) => ({
+      id: u.id,
+      nombre: u.nombre,
+      correo: u.correo,
+      role: u.role,
+      modulos: u.modulos,
+      foto: u.foto || ""
+    }))
   );
   res.json(updated.map(sanitizeUserPublic));
 });
@@ -120386,7 +120598,14 @@ app.post("/api/admin/users/:id/unlink-email", requireAdmin, (req, res) => {
   broadcastToCompany(
     companyId,
     "usuarios_chat_actualizados",
-    updated.map((u) => ({ nombre: u.nombre, correo: u.correo, role: u.role, modulos: u.modulos }))
+    updated.map((u) => ({
+      id: u.id,
+      nombre: u.nombre,
+      correo: u.correo,
+      role: u.role,
+      modulos: u.modulos,
+      foto: u.foto || ""
+    }))
   );
   res.json(updated.map(sanitizeUserPublic));
 });
@@ -120418,7 +120637,14 @@ app.post("/api/admin/users/:id/deactivate", requireAdmin, (req, res) => {
   broadcastToCompany(
     companyId,
     "usuarios_chat_actualizados",
-    updated.map((u) => ({ nombre: u.nombre, correo: u.correo, role: u.role, modulos: u.modulos }))
+    updated.map((u) => ({
+      id: u.id,
+      nombre: u.nombre,
+      correo: u.correo,
+      role: u.role,
+      modulos: u.modulos,
+      foto: u.foto || ""
+    }))
   );
   res.json(updated.map(sanitizeUserPublic));
 });
@@ -120442,7 +120668,14 @@ app.delete("/api/admin/users/:id", requireAdmin, (req, res) => {
   broadcastToCompany(
     companyId,
     "usuarios_chat_actualizados",
-    updated.map((u) => ({ nombre: u.nombre, correo: u.correo, role: u.role, modulos: u.modulos }))
+    updated.map((u) => ({
+      id: u.id,
+      nombre: u.nombre,
+      correo: u.correo,
+      role: u.role,
+      modulos: u.modulos,
+      foto: u.foto || ""
+    }))
   );
   res.json(updated.map(sanitizeUserPublic));
 });

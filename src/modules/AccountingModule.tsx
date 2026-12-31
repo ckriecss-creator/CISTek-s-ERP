@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { BookOpen, DollarSign, Users } from 'lucide-react';
 import { apiRequest } from '../lib/api';
 import { SessionAuditPanel } from '../components/SessionAuditPanel';
+import { UserAvatar } from '../components/UserAvatar';
 import type {
   AccountLedgerEntry,
   AccountingExpense,
@@ -186,12 +187,15 @@ export const AccountingModule: React.FC<AccountingModuleProps> = ({
                   key={g.id}
                   className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 dark:border-slate-800 dark:bg-slate-950"
                 >
-                  <div className="min-w-0">
-                    <div className="truncate text-sm font-semibold text-slate-900 dark:text-white">
-                      {g.categoria} · {g.concepto}
-                    </div>
-                    <div className="font-mono text-[11px] text-slate-500 tabular-nums">
-                      {g.fecha_hora} · {g.usuario}
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <UserAvatar name={g.usuario} size="md" />
+                    <div className="min-w-0">
+                      <div className="truncate text-sm font-semibold text-slate-900 dark:text-white">
+                        {g.categoria} · {g.concepto}
+                      </div>
+                      <div className="font-mono text-[11px] text-slate-500 tabular-nums">
+                        {g.fecha_hora} · {g.usuario}
+                      </div>
                     </div>
                   </div>
                   <span className="font-mono text-sm font-bold text-red-600 tabular-nums dark:text-red-400">

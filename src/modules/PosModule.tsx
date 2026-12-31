@@ -8,6 +8,7 @@ import {
   DollarSign,
   Edit3,
   FileText,
+  History,
   Image as ImageIcon,
   Monitor,
   MoreVertical,
@@ -37,6 +38,8 @@ import { PosReceiptModal } from '../components/PosReceiptModal';
 import { PosRegisterGateModal } from '../components/PosRegisterGateModal';
 import { PosRoutesPanel } from '../components/PosRoutesPanel';
 import { PosSettingsHub } from '../components/PosSettingsHub';
+import { PosProductHistoryPanel } from '../components/PosProductHistoryPanel';
+import { UserAvatar } from '../components/UserAvatar';
 import { ProductAiImportModal } from '../components/ProductAiImportModal';
 import { PurchaseLineEntryModal } from '../components/PurchaseLineEntryModal';
 import {
@@ -87,6 +90,7 @@ interface PosModuleProps {
   cuentasEmp?: AccountLedgerEntry[];
   livePosSettings?: PosSettingsConfig | null;
   liveRoutes?: DeliveryRouteRecord[] | null;
+  productHistorySignal?: number;
   onLocalBootstrapUpdate?: (updater: (prev: BootstrapData) => BootstrapData) => void;
   notify: (title: string, msg: string) => void;
 }
@@ -94,6 +98,7 @@ interface PosModuleProps {
 type PosTab =
   | 'ventas'
   | 'catalogo'
+  | 'historial_productos'
   | 'clientes'
   | 'proveedores'
   | 'caja'
@@ -144,6 +149,7 @@ export const PosModule: React.FC<PosModuleProps> = ({
   cuentasEmp = [],
   livePosSettings,
   liveRoutes,
+  productHistorySignal = 0,
   onLocalBootstrapUpdate,
   notify,
 }) => {
@@ -161,6 +167,7 @@ export const PosModule: React.FC<PosModuleProps> = ({
     if (role === 'repartidor' && !isAdmin && !modulos?.ventas) return 'rutas';
     return canSell ? 'ventas' : canInvPur ? 'catalogo' : 'rutas';
   });
+  const [historyCodigoFilter, setHistoryCodigoFilter] = useState('');
 
   // ==========================================
   // 1. VENTAS RÁPIDAS STATE
@@ -1563,6 +1570,7 @@ export const PosModule: React.FC<PosModuleProps> = ({
   const allTabDefs: Array<{ key: PosTab; label: string; icon: React.FC<{ className?: string }>; allowed: boolean }> = [
     { key: 'ventas', label: 'Ventas', icon: ShoppingCart, allowed: canSell },
     { key: 'catalogo', label: 'Catálogo', icon: Package, allowed: canInvPur },
+    { key: 'historial_productos', label: 'Historial Prod.', icon: History, allowed: isAdmin || canInvPur || canSell },
     { key: 'clientes', label: 'Clientes', icon: Users, allowed: canSell },
     { key: 'proveedores', label: 'Proveedores', icon: Truck, allowed: canInvPur },
     { key: 'caja', label: 'Caja', icon: Wallet, allowed: canSell },
@@ -2349,6 +2357,17 @@ export const PosModule: React.FC<PosModuleProps> = ({
                       <div className="inline-flex gap-1">
                         <button
                           type="button"
+                          title="Ver historial de cambios de este producto"
+                          onClick={() => {
+                            setHistoryCodigoFilter(p.codigo);
+                            setActiveTab('historial_productos');
+                          }}
+                          className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+                        >
+                          <History className="h-4 w-4" />
+                        </button>
+                        <button
+                          type="button"
                           onClick={() => openEditProduct(p)}
                           className="flex h-9 w-9 items-center justify-center rounded-lg text-blue-600 hover:bg-blue-50 dark:text-blue-400 dark:hover:bg-blue-950/30"
                         >
@@ -2369,6 +2388,17 @@ export const PosModule: React.FC<PosModuleProps> = ({
             </table>
           </div>
         </div>
+      )}
+
+      {/* ==========================================
+          2B. HISTORIAL DE PRODUCTOS
+          ========================================== */}
+      {activeTab === 'historial_productos' && (
+        <PosProductHistoryPanel
+          initialCodigoFilter={historyCodigoFilter}
+          onClearInitialFilter={() => setHistoryCodigoFilter('')}
+          liveSignal={productHistorySignal}
+        />
       )}
 
       {/* ==========================================
@@ -2837,9 +2867,12 @@ export const PosModule: React.FC<PosModuleProps> = ({
                         </span>
                       )}
                     </div>
-                    <div className="font-mono text-[11px] text-slate-500 tabular-nums">
-                      {m.fecha_hora} · {m.metodo_pago} · {m.usuario}
-                      {m.caja_nombre ? ` · ${m.caja_nombre}` : ''}
+                    <div className="flex items-center gap-1.5 font-mono text-[11px] text-slate-500 tabular-nums">
+                      <UserAvatar name={m.usuario} size="xs" />
+                      <span>
+                        {m.fecha_hora} · {m.metodo_pago} · {m.usuario}
+                        {m.caja_nombre ? ` · ${m.caja_nombre}` : ''}
+                      </span>
                     </div>
                   </div>
                   <span

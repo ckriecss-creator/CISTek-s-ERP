@@ -42,6 +42,7 @@ import type { LatestUpdatesResponse } from './lib/updater';
 import { CalculatorModal } from './components/CalculatorModal';
 import { ChatPanel } from './components/ChatPanel';
 import { CyberTerminalView } from './components/CyberTerminalView';
+import { DailyBootSplash } from './components/DailyBootSplash';
 import { ExitMenuModal } from './components/ExitMenuModal';
 import { FirstRunTailscaleModal } from './components/FirstRunTailscaleModal';
 import { HelpdeskModal } from './components/HelpdeskModal';
@@ -49,6 +50,7 @@ import { LoginScreen } from './components/LoginScreen';
 import { PreferencesModal } from './components/PreferencesModal';
 import { SidebarNav } from './components/SidebarNav';
 import { UpdateBanner } from './components/UpdateBanner';
+import { UserDirectoryProvider } from './components/UserAvatar';
 import { AccountingModule } from './modules/AccountingModule';
 import { AdminModule } from './modules/AdminModule';
 import { CalendarModule } from './modules/CalendarModule';
@@ -150,6 +152,9 @@ export default function App() {
   const [livePosSettings, setLivePosSettings] = useState<PosSettingsConfig | null>(null);
   const [liveRoutes, setLiveRoutes] = useState<DeliveryRouteRecord[] | null>(null);
   const [chatReloadSignal, setChatReloadSignal] = useState<{ conv: string; ts: number } | null>(null);
+  const [posProductHistorySignal, setPosProductHistorySignal] = useState(0);
+  const [showDailySplash, setShowDailySplash] = useState(false);
+  const dailySplashCheckedRef = useRef<string>('');
 
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimerRef = useRef<number | null>(null);
@@ -286,6 +291,34 @@ export default function App() {
   useEffect(() => {
     applyTypographyToDocument(effectivePrefs.font, effectivePrefs.font_scale);
   }, [effectivePrefs.font, effectivePrefs.font_scale]);
+
+  // Windows-style daily welcome splash — ONLY on the user's first login of the day
+  useEffect(() => {
+    if (!state?.company?.id || !state?.me?.nombre) return;
+    const now = new Date();
+    const todayKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    const userKey = (state.me.id || state.me.nombre).trim().toLowerCase();
+    const checkId = `${state.company.id}:${userKey}:${todayKey}`;
+    if (dailySplashCheckedRef.current === checkId) return;
+    dailySplashCheckedRef.current = checkId;
+
+    const storageKey = `cistek_daily_boot_${state.company.id}_${userKey}`;
+    let alreadyShownToday = false;
+    try {
+      alreadyShownToday = localStorage.getItem(storageKey) === todayKey;
+    } catch {
+      alreadyShownToday = false;
+    }
+    const hadPriorServerLogin = Boolean(state.priorSessionToday);
+    if (!alreadyShownToday && !hadPriorServerLogin) {
+      setShowDailySplash(true);
+    }
+    try {
+      localStorage.setItem(storageKey, todayKey);
+    } catch {
+      // Ignore storage errors
+    }
+  }, [state?.company?.id, state?.me?.id, state?.me?.nombre, state?.priorSessionToday]);
 
   // Guard active module against company rented activity or user permissions
   useEffect(() => {
@@ -594,7 +627,22 @@ export default function App() {
                 return { ...prev, me: { ...prev.me, prefs: payload as UserPreferences } };
               case 'usuario_actualizado': {
                 const updatedUser = payload as PublicUser;
-                return updatedUser.nombre === prev.me.nombre ? { ...prev, me: updatedUser } : prev;
+                const matchesMe =
+                  (updatedUser.id && prev.me.id && updatedUser.id === prev.me.id) ||
+                  updatedUser.nombre.trim().toLowerCase() === prev.me.nombre.trim().toLowerCase();
+                const nextUsuarios = prev.usuarios.map((u) => {
+                  const match =
+                    (updatedUser.id && u.id && updatedUser.id === u.id) ||
+                    u.nombre.trim().toLowerCase() === updatedUser.nombre.trim().toLowerCase();
+                  return match
+                    ? { ...u, id: updatedUser.id ?? u.id, foto: updatedUser.foto || '', role: updatedUser.role, correo: updatedUser.correo }
+                    : u;
+                });
+                return {
+                  ...prev,
+                  me: matchesMe ? updatedUser : prev.me,
+                  usuarios: nextUsuarios,
+                };
               }
               case 'compania_actualizada': {
                 const partial = payload as Partial<PublicCompany>;
@@ -663,6 +711,9 @@ export default function App() {
                   ),
                 };
               }
+              case 'actualizar_pos_productos_historial':
+                setPosProductHistorySignal((n) => n + 1);
+                return prev;
               case 'usuarios_chat_actualizados':
                 return { ...prev, usuarios: payload as BootstrapData['usuarios'] };
               case 'sys_actualizado':
@@ -1245,6 +1296,13 @@ export default function App() {
   };
 
   return (
+    <UserDirectoryProvider
+      companyId={company.id}
+      users={[
+        ...state.usuarios,
+        { id: me.id, nombre: me.nombre, foto: me.foto || '', role: me.role },
+      ]}
+    >
     <div
       className={`cistek-app-shell flex h-[100dvh] max-h-[100dvh] flex-col overflow-hidden bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100 ${desktopLayoutClass}`}
       style={
@@ -1257,6 +1315,16 @@ export default function App() {
           : undefined
       }
     >
+      <DailyBootSplash
+        visible={showDailySplash}
+        companyId={company.id}
+        companyName={company.nombre}
+        companyLogo={sys.logo}
+        userName={me.nombre}
+        userRole={me.role}
+        userFoto={me.foto}
+        onFinish={() => setShowDailySplash(false)}
+      />
       <SidebarNav
         activeModule={activeModule}
         onSelectModule={setActiveModule}
@@ -1381,7 +1449,20 @@ export default function App() {
               setState((prev) => (prev ? { ...prev, me: updatedUser } : prev))
             }
             onUserUpdated={(updatedUser) =>
-              setState((prev) => (prev ? { ...prev, me: updatedUser } : prev))
+              setState((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      me: updatedUser,
+                      usuarios: prev.usuarios.map((u) =>
+                        (updatedUser.id && u.id && updatedUser.id === u.id) ||
+                        u.nombre.trim().toLowerCase() === updatedUser.nombre.trim().toLowerCase()
+                          ? { ...u, id: updatedUser.id ?? u.id, foto: updatedUser.foto || '' }
+                          : u
+                      ),
+                    }
+                  : prev
+              )
             }
             onSavePrefs={async (nextPrefs) => {
               const saved = await apiRequest<UserPreferences>('/api/user/prefs', {
@@ -1440,6 +1521,7 @@ export default function App() {
             cuentasEmp={state.cuentasEmp}
             livePosSettings={livePosSettings}
             liveRoutes={liveRoutes}
+            productHistorySignal={posProductHistorySignal}
             onLocalBootstrapUpdate={(updater) =>
               setState((prev) => (prev ? updater(prev) : prev))
             }
@@ -1938,5 +2020,6 @@ export default function App() {
         </div>
       )}
     </div>
+    </UserDirectoryProvider>
   );
 }

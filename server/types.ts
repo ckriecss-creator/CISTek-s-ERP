@@ -408,6 +408,30 @@ export interface ProductItem {
   stock: number;
 }
 
+export type ProductHistoryAction = 'crear' | 'editar' | 'eliminar' | 'stock' | 'importar';
+
+export interface ProductHistoryChange {
+  campo: string;
+  antes: string;
+  despues: string;
+}
+
+export interface ProductHistoryEntry {
+  id: string;
+  fecha: string;
+  fecha_hora: string;
+  ts: number;
+  accion: ProductHistoryAction;
+  producto_codigo: string;
+  producto_descripcion: string;
+  usuario: string;
+  usuario_id?: string;
+  usuario_role?: string;
+  origen: string;
+  resumen: string;
+  cambios?: ProductHistoryChange[];
+}
+
 export interface ClientItem {
   clave: string;
   nombre: string;

@@ -22,6 +22,7 @@ import { syncTransactionToCloud } from '../lib/cloudMirror';
 import { enqueueOfflineOp, isOfflineNetworkError, makeClientTxId } from '../lib/offlineSync';
 import { DEFAULT_ALERT_SOUND_ID, SOUND_CATALOG, playCatalogSound } from '../lib/soundCatalog';
 import { RecipientSearchSelector } from '../components/RecipientSearchSelector';
+import { UserAvatar } from '../components/UserAvatar';
 import { DashboardLayouts } from './DashboardLayouts';
 import type {
   AlertItem,
@@ -490,7 +491,10 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
         </div>
 
         <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500 dark:text-slate-400">
-          <span>De: {a.emisor}</span>
+          <span className="inline-flex items-center gap-1.5">
+            <UserAvatar name={a.emisor} size="xs" />
+            <span>De: {a.emisor}</span>
+          </span>
           <span aria-hidden="true">·</span>
           <span>Para: {(a.destinatarios || []).join(', ')}</span>
           <span aria-hidden="true">·</span>

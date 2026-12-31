@@ -448,7 +448,7 @@ export const UserPanelModule: React.FC<UserPanelModuleProps> = ({
                 )}
               </div>
               <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                PNG, JPG, WEBP o GIF (máx. 5 MB). Se mostrará en el menú lateral.
+                PNG, JPG, WEBP o GIF (máx. 5 MB). Se actualiza en tu menú, chat y todos tus registros y movimientos.
               </p>
             </div>
           </div>

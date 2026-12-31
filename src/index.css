@@ -111,6 +111,57 @@
   color: #ffffff;
 }
 
+@keyframes cistek-boot-rise {
+  0% {
+    opacity: 0;
+    transform: translateY(18px) scale(0.96);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes cistek-boot-orbit {
+  0% {
+    transform: rotate(0deg);
+    opacity: 1;
+  }
+  70% {
+    transform: rotate(310deg);
+    opacity: 1;
+  }
+  100% {
+    transform: rotate(360deg);
+    opacity: 0.9;
+  }
+}
+
+@keyframes cistek-boot-shimmer {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(250%);
+  }
+}
+
+.cistek-boot-rise {
+  animation: cistek-boot-rise 650ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.cistek-boot-rise-delay {
+  animation: cistek-boot-rise 650ms cubic-bezier(0.22, 1, 0.36, 1) 180ms both;
+}
+
+.cistek-boot-dot {
+  animation: cistek-boot-orbit 2.1s cubic-bezier(0.65, 0.05, 0.36, 1) infinite;
+}
+
+.cistek-boot-shimmer {
+  animation: cistek-boot-shimmer 1.7s ease-in-out infinite;
+}
+
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }

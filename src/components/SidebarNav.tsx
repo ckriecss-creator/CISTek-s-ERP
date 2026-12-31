@@ -31,7 +31,6 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
-import { buildUploadUrl } from '../lib/api';
 import type { SeasonalThemeDef } from '../lib/themes';
 import type {
   DashboardLayoutId,
@@ -42,6 +41,7 @@ import type {
 } from '../types/erp';
 import { PWAInstallButton } from './PWAInstallButton';
 import { BrandLogoBubbles } from './BrandLogoBubbles';
+import { UserAvatar } from './UserAvatar';
 import { getBundledAppVersion } from '../lib/updater';
 import { isNativeAndroid } from '../lib/notifications';
 
@@ -500,6 +500,14 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
                   layout="row"
                   surface="accent"
                 />
+                <UserAvatar
+                  name={user.nombre}
+                  userId={user.id}
+                  foto={user.foto}
+                  companyId={company.id}
+                  size="md"
+                  className="ring-2 ring-white/50"
+                />
                 <div className="min-w-0">
                   <div className="truncate text-sm font-bold text-white">
                     {user.nombre}
@@ -713,15 +721,24 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
                 onClick={() => handleSelect('inicio')}
                 title={`${company.nombre} · CISTek ERP`}
               />
-              <div className="min-w-0 leading-tight">
-                <div className="max-w-[320px] truncate text-sm font-extrabold text-slate-900 dark:text-white xl:max-w-[460px]">
-                  {activeModule === 'inicio' ? company.nombre : `${company.nombre} · ${activeSectionTitle}`}
-                </div>
-                {dashboardLayout !== 'compacto' && (
-                  <div className="truncate text-[10px] font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400">
-                    {user.nombre} · {user.role}
+              <div className="flex items-center gap-2">
+                <UserAvatar
+                  name={user.nombre}
+                  userId={user.id}
+                  foto={user.foto}
+                  companyId={company.id}
+                  size={dashboardLayout === 'compacto' ? 'sm' : 'md'}
+                />
+                <div className="min-w-0 leading-tight">
+                  <div className="max-w-[300px] truncate text-sm font-extrabold text-slate-900 dark:text-white xl:max-w-[440px]">
+                    {activeModule === 'inicio' ? company.nombre : `${company.nombre} · ${activeSectionTitle}`}
                   </div>
-                )}
+                  {dashboardLayout !== 'compacto' && (
+                    <div className="truncate text-[10px] font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400">
+                      {user.nombre} · {user.role}
+                    </div>
+                  )}
+                </div>
               </div>
             </div>
 
@@ -995,14 +1012,15 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
             {/* User info box */}
             {!isCompactRail && (
               <div className="flex items-center justify-center gap-2 text-left">
-                {user.foto && (
-                  <img
-                    src={buildUploadUrl(company.id, user.foto)}
-                    alt={user.nombre}
-                    className="h-9 w-9 shrink-0 rounded-full border-2 border-[var(--cistek-accent)] object-cover shadow-xs"
-                  />
-                )}
-                <div className={user.foto ? 'min-w-0' : 'min-w-0 text-center'}>
+                <UserAvatar
+                  name={user.nombre}
+                  userId={user.id}
+                  foto={user.foto}
+                  companyId={company.id}
+                  size="lg"
+                  className="border-2 border-[var(--cistek-accent)]"
+                />
+                <div className="min-w-0">
                   <div className="truncate text-sm font-bold text-amber-700 dark:text-yellow-400">
                     {user.nombre}
                   </div>

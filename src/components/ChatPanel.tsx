@@ -32,6 +32,7 @@ import {
 } from 'lucide-react';
 import { apiRequest, buildUploadUrl, uploadFile } from '../lib/api';
 import { enqueueOfflineOp, isOfflineNetworkError, makeClientTxId } from '../lib/offlineSync';
+import { UserAvatar } from './UserAvatar';
 import type {
   ChatAiActionSummary,
   ChatMessage,
@@ -77,10 +78,6 @@ const EMOJIS = [
   '📦', '🛒', '💳', '🧾', '🍽️', '☕', '🏋️', '💪',
   '🇲🇽', '🌮', '🎄', '🎆', '💀', '🌼', '🎊', '🌹',
 ];
-
-function getInitials(name: string): string {
-  return name.slice(0, 2).toUpperCase();
-}
 
 function formatDuration(sec: number): string {
   const m = Math.floor(sec / 60);
@@ -810,7 +807,11 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
                   className="flex min-h-[58px] w-full items-center gap-3 rounded-xl px-3 py-2 text-left transition-colors hover:bg-slate-100 dark:hover:bg-slate-800/70"
                 >
                   <div className="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-blue-600 text-sm font-bold text-white">
-                    {item.id === 'GENERAL' ? <Users className="h-5 w-5" /> : getInitials(item.name)}
+                    {item.id === 'GENERAL' ? (
+                      <Users className="h-5 w-5" />
+                    ) : (
+                      <UserAvatar name={item.name} size="lg" className="h-11 w-11 text-sm" />
+                    )}
                     {isOnline && (
                       <span
                         title="En línea"
@@ -1068,8 +1069,9 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
                       }`}
                     >
                       {!isMe && (
-                        <div className="mb-0.5 text-[11px] font-semibold text-amber-600 dark:text-amber-400">
-                          {m.emisor}
+                        <div className="mb-1 flex items-center gap-1.5 text-[11px] font-semibold text-amber-600 dark:text-amber-400">
+                          <UserAvatar name={m.emisor} size="xs" />
+                          <span>{m.emisor}</span>
                         </div>
                       )}
 
@@ -1519,9 +1521,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
                   onClick={() => void handleForwardTo(u.nombre)}
                   className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800"
                 >
-                  <span className="flex h-6 w-6 items-center justify-center rounded-full bg-blue-600 text-[10px] text-white">
-                    {getInitials(u.nombre)}
-                  </span>
+                  <UserAvatar name={u.nombre} size="sm" />
                   <span className="truncate">{u.nombre}</span>
                 </button>
               ))}

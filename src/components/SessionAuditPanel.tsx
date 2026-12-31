@@ -11,6 +11,7 @@ import {
   UserCheck,
 } from 'lucide-react';
 import { apiRequest } from '../lib/api';
+import { UserAvatar } from './UserAvatar';
 import type { BreakStatus, SessionLogEntry, SessionLogKind, UserRole } from '../types/erp';
 
 interface SessionAuditPanelProps {
@@ -414,8 +415,13 @@ export const SessionAuditPanel: React.FC<SessionAuditPanelProps> = ({
                       {entry.fecha_hora}
                     </td>
                     <td className="px-3 py-2.5">
-                      <div className="font-bold text-slate-900 dark:text-white">{entry.usuario}</div>
-                      <div className="text-[10px] font-mono text-slate-500">{entry.role}</div>
+                      <div className="flex items-center gap-2">
+                        <UserAvatar name={entry.usuario} size="md" />
+                        <div className="min-w-0">
+                          <div className="truncate font-bold text-slate-900 dark:text-white">{entry.usuario}</div>
+                          <div className="text-[10px] font-mono text-slate-500">{entry.role}</div>
+                        </div>
+                      </div>
                     </td>
                     <td className="whitespace-nowrap px-3 py-2.5">
                       <span
