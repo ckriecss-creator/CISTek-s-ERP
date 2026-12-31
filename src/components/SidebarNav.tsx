@@ -370,13 +370,13 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
     const shapeCls = isFloatingBento
       ? 'rounded-2xl'
       : isOperativoDash
-      ? 'min-h-[48px] rounded-xl text-sm'
+      ? 'min-h-[44px] rounded-xl text-sm'
       : isAnaliticoDash
       ? 'rounded-r-lg rounded-l-none border-l-4'
       : 'rounded-lg';
     const activeCls = isAnaliticoDash
       ? active
-        ? 'border-blue-600 bg-blue-500/15 text-blue-600 dark:text-blue-400'
+        ? 'border-blue-600 bg-blue-500/15 text-blue-700 dark:text-blue-400'
         : `border-transparent ${colorClass} hover:bg-blue-500/10`
       : active
       ? 'bg-blue-600 text-white shadow-sm'
@@ -387,7 +387,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
         type="button"
         title={label}
         onClick={() => handleSelect(key)}
-        className={`mx-2.5 flex min-h-[40px] w-[calc(100%-1.25rem)] items-center gap-3.5 px-4 py-2 text-[13px] font-bold transition-all ${
+        className={`mx-2 flex min-h-[36px] w-[calc(100%-1rem)] items-center gap-3 px-3.5 py-1.5 text-[13px] font-bold transition-all ${
           isCompactRail ? 'justify-center px-0' : ''
         } ${shapeCls} ${activeCls}`}
       >
@@ -518,7 +518,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
               </button>
             </div>
 
-            <nav className="flex-1 space-y-1 overflow-y-auto p-3">
+            <nav className="cistek-nav-scroll flex-1 space-y-1 overflow-y-auto p-3">
               {navItems.map((item) => {
                 const Icon = item.icon;
                 const active = activeModule === item.key;
@@ -696,13 +696,13 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
       {isTopBarDash ? (
         <header className="cistek-panel-menu sticky top-0 z-30 hidden w-full shrink-0 flex-col border-b border-slate-200 shadow-xs dark:border-white/10 lg:flex">
           {seasonalStripeEl}
+          {/* Row 1: Brand + Right Utility Controls */}
           <div
             className={`flex items-center justify-between gap-3 px-4 ${
-              dashboardLayout === 'compacto' ? 'h-12' : 'h-16'
+              dashboardLayout === 'compacto' ? 'h-11' : 'h-14'
             }`}
           >
-            {/* Brand */}
-            <div className="flex shrink-0 items-center gap-3">
+            <div className="flex min-w-0 items-center gap-3">
               <BrandLogoBubbles
                 companyId={company.id}
                 companyName={company.nombre}
@@ -714,44 +714,16 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
                 title={`${company.nombre} · CISTek ERP`}
               />
               <div className="min-w-0 leading-tight">
-                <div className="max-w-[160px] truncate text-xs font-extrabold text-slate-900 dark:text-white">
-                  {activeModule === 'inicio' ? company.nombre : activeSectionTitle}
+                <div className="max-w-[320px] truncate text-sm font-extrabold text-slate-900 dark:text-white xl:max-w-[460px]">
+                  {activeModule === 'inicio' ? company.nombre : `${company.nombre} · ${activeSectionTitle}`}
                 </div>
                 {dashboardLayout !== 'compacto' && (
-                  <div className="truncate text-[10px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                  <div className="truncate text-[10px] font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400">
                     {user.nombre} · {user.role}
                   </div>
                 )}
               </div>
             </div>
-
-            {/* Horizontal Nav */}
-            <nav className="flex min-w-0 flex-1 items-center justify-center gap-1 overflow-x-auto px-2">
-              {navItems.map((item) => {
-                const Icon = item.icon;
-                const active = activeModule === item.key;
-                return (
-                  <button
-                    key={item.key}
-                    type="button"
-                    onClick={() => handleSelect(item.key)}
-                    title={item.label}
-                    className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap font-bold transition-all ${
-                      dashboardLayout === 'compacto'
-                        ? 'h-8 rounded-lg px-2.5 text-[11px]'
-                        : 'h-10 rounded-xl px-3.5 text-xs'
-                    } ${
-                      active
-                        ? 'bg-blue-600 text-white shadow-xs'
-                        : 'text-slate-600 hover:bg-blue-500/10 hover:text-blue-600 dark:text-slate-300 dark:hover:text-white'
-                    }`}
-                  >
-                    <Icon className="h-3.5 w-3.5 shrink-0" />
-                    <span>{item.shortLabel}</span>
-                  </button>
-                );
-              })}
-            </nav>
 
             {/* Right Utility Controls */}
             <div className="flex shrink-0 items-center gap-1.5">
@@ -762,8 +734,8 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
                 title={isFullscreen ? 'Salir de pantalla completa' : 'Pantalla completa (POS táctil)'}
                 className={`flex h-9 w-9 items-center justify-center rounded-xl transition-colors ${
                   isFullscreen
-                    ? 'bg-sky-500/15 text-sky-600 dark:text-sky-400'
-                    : 'text-sky-600 hover:bg-sky-500/10 dark:text-sky-400'
+                    ? 'bg-sky-500/15 text-sky-700 dark:text-sky-400'
+                    : 'text-sky-700 hover:bg-sky-500/10 dark:text-sky-400'
                 }`}
               >
                 {isFullscreen ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
@@ -775,8 +747,8 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
                   title={kioskLocked ? 'Desbloquear Pantalla (Modo Kiosco)' : 'Bloquear Pantalla (Modo Kiosco)'}
                   className={`flex h-9 w-9 items-center justify-center rounded-xl transition-colors ${
                     kioskLocked
-                      ? 'bg-emerald-500/20 text-emerald-600 dark:text-emerald-400'
-                      : 'text-indigo-500 hover:bg-indigo-500/10 dark:text-indigo-400'
+                      ? 'bg-emerald-500/20 text-emerald-700 dark:text-emerald-400'
+                      : 'text-indigo-700 hover:bg-indigo-500/10 dark:text-indigo-400'
                   }`}
                 >
                   {kioskLocked ? <Lock className="h-4 w-4" /> : <Unlock className="h-4 w-4" />}
@@ -785,8 +757,8 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
               <button
                 type="button"
                 onClick={onOpenPreferences}
-                title="Temas y Preferencias"
-                className="flex h-9 w-9 items-center justify-center rounded-xl text-purple-500 hover:bg-purple-500/10 dark:text-purple-400"
+                title="Temas, Fuentes y Preferencias"
+                className="flex h-9 w-9 items-center justify-center rounded-xl text-purple-700 hover:bg-purple-500/10 dark:text-purple-400"
               >
                 <Paintbrush className="h-4 w-4" />
               </button>
@@ -794,7 +766,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
                 type="button"
                 onClick={onOpenHelpdesk}
                 title="Soporte HelpDesk"
-                className="flex h-9 w-9 items-center justify-center rounded-xl text-teal-600 hover:bg-teal-500/10 dark:text-teal-400"
+                className="flex h-9 w-9 items-center justify-center rounded-xl text-teal-700 hover:bg-teal-500/10 dark:text-teal-400"
               >
                 <Headset className="h-4 w-4" />
               </button>
@@ -802,7 +774,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
                 type="button"
                 onClick={onOpenBreak}
                 title="Tomar Break"
-                className="flex h-9 w-9 items-center justify-center rounded-xl text-amber-500 hover:bg-amber-500/10"
+                className="flex h-9 w-9 items-center justify-center rounded-xl text-amber-700 hover:bg-amber-500/10 dark:text-amber-400"
               >
                 <Coffee className="h-4 w-4" />
               </button>
@@ -819,12 +791,14 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
               </button>
             </div>
           </div>
-        </header>
-      ) : isBottomDesktop ? (
-        <aside className="cistek-panel-menu hidden w-full shrink-0 flex-col border-t border-slate-200 dark:border-white/10 lg:flex">
-          {seasonalStripeEl}
-          <div className="flex h-[75px] w-full items-center justify-between gap-4 px-4">
-          <div className="flex items-center gap-2 overflow-x-auto">
+
+          {/* Row 2: Full-width Always-Visible Navigation Ribbon (wraps cleanly, zero clipping, zero scrollbar) */}
+          <nav
+            aria-label="Menú principal"
+            className={`flex w-full flex-wrap items-center justify-center gap-1 border-t border-slate-200/80 dark:border-white/10 ${
+              dashboardLayout === 'compacto' ? 'px-2.5 py-1' : 'px-3 py-1.5'
+            }`}
+          >
             {navItems.map((item) => {
               const Icon = item.icon;
               const active = activeModule === item.key;
@@ -833,58 +807,112 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
                   key={item.key}
                   type="button"
                   onClick={() => handleSelect(item.key)}
-                  className={`flex min-h-[44px] shrink-0 flex-col items-center justify-center gap-1 rounded-lg px-3.5 text-[10px] font-bold whitespace-nowrap transition-colors ${
+                  title={item.label}
+                  className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap font-bold transition-all ${
+                    dashboardLayout === 'compacto'
+                      ? 'min-h-[30px] rounded-lg px-2.5 py-1 text-[11px]'
+                      : 'min-h-[34px] rounded-xl px-3 py-1.5 text-xs'
+                  } ${
                     active
-                      ? 'bg-blue-600 text-white'
-                      : `${item.pcColorClass} hover:bg-blue-600 hover:text-white`
+                      ? 'bg-blue-600 text-white shadow-xs'
+                      : 'text-slate-700 hover:bg-blue-500/10 hover:text-blue-700 dark:text-slate-200 dark:hover:text-white'
                   }`}
                 >
-                  <Icon className="h-4 w-4" />
+                  <Icon className={`h-3.5 w-3.5 shrink-0 ${active ? 'text-white' : item.pcColorClass}`} />
                   <span>{item.shortLabel}</span>
                 </button>
               );
             })}
-          </div>
-          <div className="flex shrink-0 items-center gap-2">
-            <PWAInstallButton compact />
-            <button
-              type="button"
-              onClick={onToggleFullscreen}
-              aria-label={isFullscreen ? 'Salir de pantalla completa' : 'Activar pantalla completa'}
-              title={isFullscreen ? 'Salir de pantalla completa' : 'Pantalla completa (POS táctil)'}
-              className={`flex h-10 w-10 items-center justify-center rounded-lg transition-colors ${
-                isFullscreen
-                  ? 'bg-sky-500/20 text-sky-700 dark:text-sky-400'
-                  : 'text-sky-700 hover:bg-sky-500/10 dark:text-sky-400 dark:hover:bg-slate-800'
-              }`}
-            >
-              {isFullscreen ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
-            </button>
-            <button
-              type="button"
-              onClick={onOpenPreferences}
-              className="flex h-10 w-10 items-center justify-center rounded-lg text-purple-700 hover:bg-purple-500/10 dark:text-purple-400 dark:hover:bg-slate-800"
-              title="Personalizar UI"
-            >
-              <Paintbrush className="h-4 w-4" />
-            </button>
-            <button
-              type="button"
-              onClick={onOpenBreak}
-              className="flex h-10 w-10 items-center justify-center rounded-lg text-amber-700 hover:bg-amber-500/10 dark:text-amber-400 dark:hover:bg-slate-800"
-              title="Tomar Break"
-            >
-              <Coffee className="h-4 w-4" />
-            </button>
-            <button
-              type="button"
-              onClick={onLogout}
-              className="flex h-10 items-center gap-1.5 rounded-lg bg-red-600 px-3 text-xs font-bold text-white hover:bg-red-700"
-            >
-              <LogOut className="h-4 w-4" />
-              <span>Salida</span>
-            </button>
-          </div>
+          </nav>
+        </header>
+      ) : isBottomDesktop ? (
+        <aside className="cistek-panel-menu hidden w-full shrink-0 flex-col border-t border-slate-200 dark:border-white/10 lg:flex">
+          {seasonalStripeEl}
+          <div className="flex min-h-[60px] w-full items-center justify-between gap-3 px-3 py-1.5">
+            <nav aria-label="Menú principal" className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
+              {navItems.map((item) => {
+                const Icon = item.icon;
+                const active = activeModule === item.key;
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    title={item.label}
+                    onClick={() => handleSelect(item.key)}
+                    className={`flex min-h-[42px] shrink-0 flex-col items-center justify-center gap-0.5 rounded-lg px-2.5 py-1 text-[10px] font-bold whitespace-nowrap transition-colors ${
+                      active
+                        ? 'bg-blue-600 text-white shadow-xs'
+                        : `${item.pcColorClass} hover:bg-blue-600 hover:text-white`
+                    }`}
+                  >
+                    <Icon className="h-4 w-4" />
+                    <span>{item.shortLabel}</span>
+                  </button>
+                );
+              })}
+            </nav>
+            <div className="flex shrink-0 items-center gap-1.5">
+              <PWAInstallButton compact />
+              <button
+                type="button"
+                onClick={onToggleFullscreen}
+                aria-label={isFullscreen ? 'Salir de pantalla completa' : 'Activar pantalla completa'}
+                title={isFullscreen ? 'Salir de pantalla completa' : 'Pantalla completa (POS táctil)'}
+                className={`flex h-9 w-9 items-center justify-center rounded-lg transition-colors ${
+                  isFullscreen
+                    ? 'bg-sky-500/20 text-sky-700 dark:text-sky-400'
+                    : 'text-sky-700 hover:bg-sky-500/10 dark:text-sky-400 dark:hover:bg-slate-800'
+                }`}
+              >
+                {isFullscreen ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
+              </button>
+              {onToggleKioskLock && (isAdmin || kioskLocked) && (
+                <button
+                  type="button"
+                  onClick={onToggleKioskLock}
+                  title={kioskLocked ? 'Desbloquear Pantalla (Modo Kiosco)' : 'Bloquear Pantalla (Modo Kiosco)'}
+                  className={`flex h-9 w-9 items-center justify-center rounded-lg transition-colors ${
+                    kioskLocked
+                      ? 'bg-emerald-500/20 text-emerald-700 dark:text-emerald-400'
+                      : 'text-indigo-700 hover:bg-indigo-500/10 dark:text-indigo-400 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  {kioskLocked ? <Lock className="h-4 w-4" /> : <Unlock className="h-4 w-4" />}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={onOpenPreferences}
+                className="flex h-9 w-9 items-center justify-center rounded-lg text-purple-700 hover:bg-purple-500/10 dark:text-purple-400 dark:hover:bg-slate-800"
+                title="Personalizar UI"
+              >
+                <Paintbrush className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                onClick={onOpenHelpdesk}
+                className="flex h-9 w-9 items-center justify-center rounded-lg text-teal-700 hover:bg-teal-500/10 dark:text-teal-400 dark:hover:bg-slate-800"
+                title="Soporte HelpDesk"
+              >
+                <Headset className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                onClick={onOpenBreak}
+                className="flex h-9 w-9 items-center justify-center rounded-lg text-amber-700 hover:bg-amber-500/10 dark:text-amber-400 dark:hover:bg-slate-800"
+                title="Tomar Break"
+              >
+                <Coffee className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                onClick={onLogout}
+                className="flex h-9 items-center gap-1.5 rounded-lg bg-red-600 px-3 text-xs font-bold text-white hover:bg-red-700"
+              >
+                <LogOut className="h-4 w-4" />
+                <span>Salida</span>
+              </button>
+            </div>
           </div>
         </aside>
       ) : (
@@ -916,13 +944,13 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
           )}
 
           {/* .nav-top */}
-          <div className="shrink-0 border-b border-slate-200 px-3 pt-5 pb-4 dark:border-white/10">
-            <div className="mb-3 flex min-h-[56px] flex-col items-center justify-center gap-2">
+          <div className="shrink-0 border-b border-slate-200 px-3 pt-3 pb-2.5 dark:border-white/10">
+            <div className="mb-2 flex min-h-[44px] flex-col items-center justify-center gap-1.5">
               <BrandLogoBubbles
                 companyId={company.id}
                 companyName={company.nombre}
                 companyLogo={sys.logo}
-                size={isCompactRail ? 'md' : 'lg'}
+                size={isCompactRail ? 'sm' : 'md'}
                 layout={isCompactRail ? 'stacked' : 'row'}
                 surface="panel"
                 onClick={() => setCollapsed((c) => !c)}
@@ -941,49 +969,53 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
               </div>
             )}
 
-            {/* Compact sidebar clock shown when not on Inicio & not collapsed (matching original) */}
+            {/* Compact sidebar clock shown when not on Inicio & not collapsed */}
             {activeModule !== 'inicio' && !isCompactRail && (
-              <div className="mb-3 rounded-lg border border-slate-200 bg-slate-100/70 p-2.5 text-center dark:border-white/10 dark:bg-white/5">
-                <div className="text-[10px] font-medium uppercase text-slate-500 dark:text-slate-400">
+              <div className="mb-2 rounded-lg border border-slate-200 bg-slate-100/70 px-2 py-1.5 text-center dark:border-white/10 dark:bg-white/5">
+                <div className="text-[10px] font-medium uppercase text-slate-600 dark:text-slate-400">
                   {dateStr}
                 </div>
-                <div className="font-mono text-xl font-bold tracking-wider text-slate-900 tabular-nums dark:text-white">
-                  {timeStr}
-                  {ampm && (
-                    <small className="ml-1 text-[11px] font-normal text-slate-500 dark:text-slate-400">
-                      {ampm}
-                    </small>
-                  )}
-                </div>
-                <div className="mt-0.5 inline-flex items-center gap-1 text-[11px] font-semibold text-sky-500">
-                  <Cloud className="h-3 w-3" />
-                  <span className="tabular-nums">{weatherTemp}</span>
+                <div className="flex items-center justify-center gap-2">
+                  <div className="font-mono text-base font-bold tracking-wider text-slate-900 tabular-nums dark:text-white">
+                    {timeStr}
+                    {ampm && (
+                      <small className="ml-0.5 text-[10px] font-normal text-slate-600 dark:text-slate-400">
+                        {ampm}
+                      </small>
+                    )}
+                  </div>
+                  <div className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-sky-700 dark:text-sky-400">
+                    <Cloud className="h-3 w-3" />
+                    <span className="tabular-nums">{weatherTemp}</span>
+                  </div>
                 </div>
               </div>
             )}
 
             {/* User info box */}
             {!isCompactRail && (
-              <div className="flex flex-col items-center gap-1.5 text-center">
+              <div className="flex items-center justify-center gap-2 text-left">
                 {user.foto && (
                   <img
                     src={buildUploadUrl(company.id, user.foto)}
                     alt={user.nombre}
-                    className="h-12 w-12 rounded-full border-2 border-[var(--cistek-accent)] object-cover shadow-xs"
+                    className="h-9 w-9 shrink-0 rounded-full border-2 border-[var(--cistek-accent)] object-cover shadow-xs"
                   />
                 )}
-                <div className="max-w-full truncate text-base font-bold text-amber-700 dark:text-yellow-400">
-                  {user.nombre}
+                <div className={user.foto ? 'min-w-0' : 'min-w-0 text-center'}>
+                  <div className="truncate text-sm font-bold text-amber-700 dark:text-yellow-400">
+                    {user.nombre}
+                  </div>
+                  <small className="block truncate text-[10px] font-medium uppercase tracking-wider text-slate-600 dark:text-slate-400">
+                    {user.role}
+                  </small>
                 </div>
-                <small className="block truncate text-[10px] font-medium uppercase tracking-wider text-slate-600 dark:text-slate-400">
-                  {user.role}
-                </small>
               </div>
             )}
           </div>
 
           {/* .nav-scroll */}
-          <nav className="flex-1 space-y-1 overflow-y-auto py-3">
+          <nav aria-label="Menú principal" className="cistek-nav-scroll flex-1 space-y-0.5 overflow-y-auto py-2">
             {!isPureGymMember &&
               renderDesktopNavBtn('inicio', 'Dashboard Operativo', LayoutDashboard, 'text-slate-700 dark:text-slate-300')}
             {hasGymAccess &&
@@ -999,15 +1031,15 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
               type="button"
               title="Personalizar UI"
               onClick={onOpenPreferences}
-              className={`mx-2.5 flex min-h-[40px] w-[calc(100%-1.25rem)] items-center gap-3.5 px-4 py-2 text-[13px] font-bold text-purple-700 transition-colors hover:bg-blue-600 hover:text-white dark:text-purple-400 ${
-                isFloatingBento ? 'rounded-2xl' : 'rounded-lg'
+              className={`mx-2 flex min-h-[36px] w-[calc(100%-1rem)] items-center gap-3 px-3.5 py-1.5 text-[13px] font-bold text-purple-700 transition-colors hover:bg-blue-600 hover:text-white dark:text-purple-400 ${
+                isFloatingBento ? 'rounded-2xl' : isAnaliticoDash ? 'rounded-r-lg rounded-l-none border-l-4 border-transparent' : 'rounded-lg'
               } ${isCompactRail ? 'justify-center px-0' : ''}`}
             >
               <Paintbrush className="h-4 w-4 shrink-0" />
               {!isCompactRail && <span className="truncate">Personalizar UI</span>}
             </button>
 
-            <div className="my-2 border-b border-slate-200 dark:border-white/10" />
+            <div className="my-1.5 border-b border-slate-200 dark:border-white/10" />
 
             {navItems
               .filter((i) => !['inicio', 'gimnasio', 'usuario', 'contabilidad', 'admin', 'actualizaciones'].includes(i.key))
@@ -1015,29 +1047,29 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
 
             {(hasAccountingAccess || (isAdmin && cMods.configuracion) || canManageUpdates) && (
               <>
-                <div className="my-2 border-b border-slate-200 dark:border-white/10" />
+                <div className="my-1.5 border-b border-slate-200 dark:border-white/10" />
                 {hasAccountingAccess &&
                   renderDesktopNavBtn(
                     'contabilidad',
                     canSessionsOnly ? 'Sesiones y Salidas' : 'Contabilidad',
                     BookOpen,
-                    'text-emerald-500 dark:text-emerald-400'
+                    'text-emerald-700 dark:text-emerald-400'
                   )}
                 {isAdmin && cMods.configuracion &&
-                  renderDesktopNavBtn('admin', 'Configuración', Settings, 'text-green-600 dark:text-green-400')}
+                  renderDesktopNavBtn('admin', 'Configuración', Settings, 'text-green-700 dark:text-green-400')}
                 {canManageUpdates &&
-                  renderDesktopNavBtn('actualizaciones', 'Actualizaciones', CloudDownload, 'text-sky-500 dark:text-sky-400')}
+                  renderDesktopNavBtn('actualizaciones', 'Actualizaciones', CloudDownload, 'text-sky-700 dark:text-sky-400')}
               </>
             )}
 
-            <div className="my-2 border-b border-slate-200 dark:border-white/10" />
+            <div className="my-1.5 border-b border-slate-200 dark:border-white/10" />
 
             <button
               type="button"
               title="Soporte HelpDesk"
               onClick={onOpenHelpdesk}
-              className={`mx-2.5 flex min-h-[40px] w-[calc(100%-1.25rem)] items-center gap-3.5 px-4 py-2 text-[13px] font-bold text-teal-600 transition-colors hover:bg-blue-600 hover:text-white dark:text-teal-400 ${
-                isFloatingBento ? 'rounded-2xl' : 'rounded-lg'
+              className={`mx-2 flex min-h-[36px] w-[calc(100%-1rem)] items-center gap-3 px-3.5 py-1.5 text-[13px] font-bold text-teal-700 transition-colors hover:bg-blue-600 hover:text-white dark:text-teal-400 ${
+                isFloatingBento ? 'rounded-2xl' : isAnaliticoDash ? 'rounded-r-lg rounded-l-none border-l-4 border-transparent' : 'rounded-lg'
               } ${isCompactRail ? 'justify-center px-0' : ''}`}
             >
               <Headset className="h-4 w-4 shrink-0" />
@@ -1049,70 +1081,102 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
             </button>
           </nav>
 
-          {/* .nav-footer */}
-          <div className="shrink-0 space-y-2 border-t border-slate-200 p-3 dark:border-white/10">
+          {/* .nav-footer (compact to maximize visible menu items) */}
+          <div className="shrink-0 space-y-1.5 border-t border-slate-200 p-2.5 dark:border-white/10">
             {!isCompactRail && <PWAInstallButton />}
-            <button
-              type="button"
-              aria-label={isFullscreen ? 'Salir de pantalla completa' : 'Activar pantalla completa'}
-              title={isFullscreen ? 'Salir de pantalla completa' : 'Pantalla completa (POS táctil)'}
-              onClick={onToggleFullscreen}
-              className={`flex min-h-[40px] w-full items-center gap-3 px-3 text-[13px] font-bold transition-colors ${
-                isFullscreen
-                  ? 'bg-sky-500/15 text-sky-600 dark:text-sky-400'
-                  : 'text-sky-600 hover:bg-sky-500/10 dark:text-sky-400'
-              } ${isFloatingBento ? 'rounded-2xl' : 'rounded-lg'} ${
-                isCompactRail ? 'justify-center' : ''
-              }`}
-            >
-              {isFullscreen ? (
-                <Minimize2 className="h-4 w-4 shrink-0" />
-              ) : (
-                <Maximize2 className="h-4 w-4 shrink-0" />
-              )}
-              {!isCompactRail && (
-                <span className="truncate">{isFullscreen ? 'Salir Pantalla' : 'Pantalla Completa'}</span>
-              )}
-            </button>
-            {onToggleKioskLock && (isAdmin || kioskLocked) && (
-              <button
-                type="button"
-                title={kioskLocked ? 'Desbloquear Pantalla (Modo Kiosco)' : 'Bloquear Pantalla (Modo Kiosco)'}
-                onClick={onToggleKioskLock}
-                className={`flex min-h-[40px] w-full items-center gap-3 px-3 text-[13px] font-bold transition-colors ${
-                  kioskLocked
-                    ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
-                    : 'text-indigo-500 hover:bg-indigo-500/10 dark:text-indigo-400'
-                } ${isFloatingBento ? 'rounded-2xl' : 'rounded-lg'} ${
-                  isCompactRail ? 'justify-center' : ''
+            {isCompactRail ? (
+              <div className="flex flex-col items-center gap-1">
+                <button
+                  type="button"
+                  aria-label={isFullscreen ? 'Salir de pantalla completa' : 'Activar pantalla completa'}
+                  title={isFullscreen ? 'Salir de pantalla completa' : 'Pantalla completa (POS táctil)'}
+                  onClick={onToggleFullscreen}
+                  className={`flex h-9 w-9 items-center justify-center transition-colors ${
+                    isFullscreen
+                      ? 'bg-sky-500/15 text-sky-700 dark:text-sky-400'
+                      : 'text-sky-700 hover:bg-sky-500/10 dark:text-sky-400'
+                  } ${isFloatingBento ? 'rounded-2xl' : 'rounded-lg'}`}
+                >
+                  {isFullscreen ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
+                </button>
+                {onToggleKioskLock && (isAdmin || kioskLocked) && (
+                  <button
+                    type="button"
+                    title={kioskLocked ? 'Desbloquear Pantalla (Modo Kiosco)' : 'Bloquear Pantalla (Modo Kiosco)'}
+                    onClick={onToggleKioskLock}
+                    className={`flex h-9 w-9 items-center justify-center transition-colors ${
+                      kioskLocked
+                        ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400'
+                        : 'text-indigo-700 hover:bg-indigo-500/10 dark:text-indigo-400'
+                    } ${isFloatingBento ? 'rounded-2xl' : 'rounded-lg'}`}
+                  >
+                    {kioskLocked ? <Lock className="h-4 w-4" /> : <Unlock className="h-4 w-4" />}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  title="Tomar Break"
+                  onClick={onOpenBreak}
+                  className={`flex h-9 w-9 items-center justify-center text-amber-700 transition-colors hover:bg-amber-500/10 dark:text-amber-400 ${
+                    isFloatingBento ? 'rounded-2xl' : 'rounded-lg'
+                  }`}
+                >
+                  <Coffee className="h-4 w-4" />
+                </button>
+              </div>
+            ) : (
+              <div
+                className={`grid gap-1 ${
+                  onToggleKioskLock && (isAdmin || kioskLocked) ? 'grid-cols-3' : 'grid-cols-2'
                 }`}
               >
-                {kioskLocked ? (
-                  <Lock className="h-4 w-4 shrink-0" />
-                ) : (
-                  <Unlock className="h-4 w-4 shrink-0" />
+                <button
+                  type="button"
+                  aria-label={isFullscreen ? 'Salir de pantalla completa' : 'Activar pantalla completa'}
+                  title={isFullscreen ? 'Salir de pantalla completa' : 'Pantalla completa (POS táctil)'}
+                  onClick={onToggleFullscreen}
+                  className={`flex min-h-[34px] items-center justify-center gap-1 px-1.5 text-[11px] font-bold transition-colors ${
+                    isFullscreen
+                      ? 'bg-sky-500/15 text-sky-700 dark:text-sky-400'
+                      : 'text-sky-700 hover:bg-sky-500/10 dark:text-sky-400'
+                  } ${isFloatingBento ? 'rounded-xl' : 'rounded-lg'}`}
+                >
+                  {isFullscreen ? <Minimize2 className="h-3.5 w-3.5 shrink-0" /> : <Maximize2 className="h-3.5 w-3.5 shrink-0" />}
+                  <span className="truncate">{isFullscreen ? 'Salir' : 'Pantalla'}</span>
+                </button>
+                {onToggleKioskLock && (isAdmin || kioskLocked) && (
+                  <button
+                    type="button"
+                    title={kioskLocked ? 'Desbloquear Pantalla (Modo Kiosco)' : 'Bloquear Pantalla (Modo Kiosco)'}
+                    onClick={onToggleKioskLock}
+                    className={`flex min-h-[34px] items-center justify-center gap-1 px-1.5 text-[11px] font-bold transition-colors ${
+                      kioskLocked
+                        ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400'
+                        : 'text-indigo-700 hover:bg-indigo-500/10 dark:text-indigo-400'
+                    } ${isFloatingBento ? 'rounded-xl' : 'rounded-lg'}`}
+                  >
+                    {kioskLocked ? <Lock className="h-3.5 w-3.5 shrink-0" /> : <Unlock className="h-3.5 w-3.5 shrink-0" />}
+                    <span className="truncate">Kiosco</span>
+                  </button>
                 )}
-                {!isCompactRail && (
-                  <span className="truncate">{kioskLocked ? 'Kiosco Activo' : 'Bloquear Kiosco'}</span>
-                )}
-              </button>
+                <button
+                  type="button"
+                  title="Tomar Break"
+                  onClick={onOpenBreak}
+                  className={`flex min-h-[34px] items-center justify-center gap-1 px-1.5 text-[11px] font-bold text-amber-700 transition-colors hover:bg-amber-500/10 dark:text-amber-400 ${
+                    isFloatingBento ? 'rounded-xl' : 'rounded-lg'
+                  }`}
+                >
+                  <Coffee className="h-3.5 w-3.5 shrink-0" />
+                  <span className="truncate">Break</span>
+                </button>
+              </div>
             )}
-            <button
-              type="button"
-              title="Tomar Break"
-              onClick={onOpenBreak}
-              className={`flex min-h-[40px] w-full items-center gap-3 px-3 text-[13px] font-bold text-amber-500 transition-colors hover:bg-amber-500/10 ${
-                isFloatingBento ? 'rounded-2xl' : 'rounded-lg'
-              } ${isCompactRail ? 'justify-center' : ''}`}
-            >
-              <Coffee className="h-4 w-4 shrink-0" />
-              {!isCompactRail && <span>Break</span>}
-            </button>
             <button
               type="button"
               title="Cerrar Sesión"
               onClick={onLogout}
-              className={`flex min-h-[42px] w-full items-center justify-center gap-2 bg-red-600 px-3 text-sm font-bold text-white transition-colors hover:bg-red-700 ${
+              className={`flex min-h-[38px] w-full items-center justify-center gap-2 bg-red-600 px-3 text-xs font-bold text-white transition-colors hover:bg-red-700 ${
                 isFloatingBento ? 'rounded-2xl' : 'rounded-lg'
               }`}
             >
@@ -1121,7 +1185,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
             </button>
             <div
               title={`Versión actual: v${getBundledAppVersion()}`}
-              className="text-center font-mono text-[10px] tracking-wide text-slate-400 dark:text-slate-500"
+              className="text-center font-mono text-[10px] leading-none tracking-wide text-slate-500 dark:text-slate-500"
             >
               {isCompactRail ? `v${getBundledAppVersion().split('.').slice(0, 2).join('.')}` : `v${getBundledAppVersion()}`}
             </div>

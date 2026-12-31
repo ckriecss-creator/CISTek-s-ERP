@@ -1282,7 +1282,7 @@ export default function App() {
         canManageUpdates={canManageUpdates}
       />
 
-      <div className={isTopMenuDash ? 'flex min-h-0 min-w-0 flex-1 overflow-hidden' : 'contents'}>
+      <div className={isTopMenuDash || layoutMode === 'layout-bottom' ? 'flex min-h-0 min-w-0 flex-1 overflow-hidden' : 'contents'}>
       <main className="cistek-main-canvas min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain px-3 py-4 pb-24 sm:px-6 sm:py-6 lg:pb-8">
         {effectiveSeasonalTheme && (
           <div

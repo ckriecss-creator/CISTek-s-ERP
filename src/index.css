@@ -59,6 +59,25 @@
   transition: background-color 220ms ease, border-color 220ms ease;
 }
 
+.cistek-nav-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--cistek-accent) 35%, transparent) transparent;
+}
+
+.cistek-nav-scroll::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
+.cistek-nav-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.cistek-nav-scroll::-webkit-scrollbar-thumb {
+  background-color: color-mix(in srgb, var(--cistek-accent) 35%, transparent);
+  border-radius: 9999px;
+}
+
 .cistek-hero-gradient {
   background: linear-gradient(135deg, var(--cistek-accent) 0%, var(--cistek-accent-hover) 100%);
 }
